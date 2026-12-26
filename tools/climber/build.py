@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
 """Build the climber: body, clothes and gear on one skeleton, as a .glb.
 
-Needs Blender's Python module, or Blender itself (5.0 or newer):
+Needs Blender's Python module, or Blender itself (5.0 or newer). Each version of
+the module wants one version of Python (5.3: Python 3.13):
 
     pip install bpy
     python3 tools/climber/build.py                       # all of it
-    blender --background --python tools/climber/build.py # the same
+    blender --background --python tools/climber/build.py # the same (options after a --)
+    godot --headless --path . --import                   # then let Godot see it
 
 writes assets/climber/climber.glb, which can be opened in Blender too, and
 src/entities/player/climber/climber_palette.gd and climber_places.gd: the names
-of its colours, and where gear hangs on the packs.
+of its colours, and where gear hangs on the packs. The three only fit each other.
 
 While working on a part, look at it instead of building everything:
 
-    build.py --look helmet,goggles --views front,three --zoom head --out /tmp/a.png
+    build.py --list                              the names there are
+    build.py --look helmet_light,goggles_up --views front,three --zoom head --out /tmp/a.png
     build.py --look jacket_shell --pose stride
     build.py --look pack_standard,axe_60@axe     a prop hung in its place on the pack
     build.py --look @standard                    everything a loadout puts on
@@ -24,7 +27,9 @@ The parts are in parts/*.py; kit.py is the workbench and rig.py the skeleton.
 import argparse
 import importlib
 import math
+import re
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -110,7 +115,7 @@ def make(name, armature, body, pack=None):
         obj, wrong = make(prop, armature, body)
         at, turn = places.PLACES.get(pack, {}).get(place, ((0, 0, 0), (0, 0, 0)))
         if place not in places.PLACES.get(pack, {}):
-            wrong.append(f"{pack} has no place for {place}")
+            wrong.append(f"{pack} has no place for {place}" if pack else f"{name}: there is no pack to hang it on")
         kit.place(obj, at, turn)
         rig.bind_rigid(obj, "Pack")
         obj.parent = armature
@@ -175,6 +180,11 @@ def write_palette(path):
     path.write_text("\n".join([*lines, "}", ""]), encoding="utf-8")
 
 
+def names_in(path):
+    """The names in a table that write_palette wrote, in their order"""
+    return re.findall(r'^\t&"(\w+)":', path.read_text(encoding="utf-8"), re.MULTILINE)
+
+
 def write_places(path):
     """The same table in Godot's axes, as Transform3D"""
     to_godot = Matrix(((1, 0, 0), (0, 0, 1), (0, -1, 0)))
@@ -208,11 +218,15 @@ def write_places(path):
 
 
 def main():
-    # (Blender passes what follows "--")
-    given = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
+    # (inside Blender only what follows "--" is for this script)
+    if "--" in sys.argv:
+        given = sys.argv[sys.argv.index("--") + 1:]
+    else:
+        given = [] if bpy.app.binary_path else sys.argv[1:]
     parser = argparse.ArgumentParser(description="Build the climber model.")
-    parser.add_argument("--out", type=Path, help="the .glb to write, or the picture with --look")
-    parser.add_argument("--only", help="leave out all but these parts (comma separated)")
+    parser.add_argument("--out", type=Path, help="the .glb to write; with --look the picture"
+                        " (without this: one in the folder for temporary files)")
+    parser.add_argument("--only", help="leave out all but these parts (comma separated); needs --out")
     parser.add_argument("--look", help="draw these parts instead of writing the model")
     parser.add_argument("--pose", default="rest", help="for --look: " + ", ".join(rig.POSES))
     parser.add_argument("--views", default="front,three,right,back", help="for --look: " + ", ".join(look.VIEWS))
@@ -220,12 +234,19 @@ def main():
     parser.add_argument("--size", type=int, default=420, help="for --look: width of each view")
     parser.add_argument("--fine", action="store_true", help="for --look: smoother edges, four times slower")
     parser.add_argument("--body", action="store_true", help="for --look: show the mannequin too")
-    parser.add_argument("--with-body", action="store_true", help="put the mannequin into the .glb as well (for trying out movement)")
-    parser.add_argument("--tables", action="store_true", help="write only the game's tables of colours and places")
+    parser.add_argument("--with-body", action="store_true", help="put the mannequin into the .glb as well"
+                        " (for trying out movement); needs --out")
+    parser.add_argument("--tables", action="store_true", help="write only the game's tables of colours and places"
+                        " (not after adding or removing a colour)")
     parser.add_argument("--list", action="store_true", help="name the parts")
     options = parser.parse_args(given)
+    if (options.only or options.with_body) and not (options.out or options.look):
+        parser.error("--only and --with-body make a .glb that is not the game's: say where to with --out")
 
     if options.tables:
+        # The model points at colours by their number and by how many there are
+        if PALETTE_GD.exists() and names_in(PALETTE_GD) != palette.SLOTS:
+            sys.exit("The names in palette.py are not those the model was built with: build all of it, without --tables")
         write_palette(PALETTE_GD)
         write_places(PLACES_GD)
         return
@@ -233,7 +254,8 @@ def main():
     if options.list:
         for spec in parts.values():
             kind = "prop" if spec.prop else "over" if spec.over else "worn"
-            print(f"{spec.name:22} {kind:5} {spec.budget:6}  {spec.doc.splitlines()[0] if spec.doc else ''}")
+            for name in names_of({spec.name: spec}):
+                print(f"{name:22} {kind:5} {spec.budget:6}  {spec.doc.splitlines()[0] if spec.doc else ''}")
         return
     everything = names_of(parts)
     if options.look and options.look.startswith("@"):
@@ -257,11 +279,13 @@ def main():
         objects.append(obj)
         problems += wrong
     if options.look:
-        out = options.out or Path("look.png")
+        out = options.out or Path(tempfile.gettempdir()) / "climber_look.png"
         rig.pose(armature, rig.POSES[options.pose])
         body.hide_render = not options.body
         look.sheet(out, options.views.split(","), options.zoom, options.size, 2 if options.fine else 1)
         print(f"[climber] {out} after {time.time() - started:.0f} s")
+        for problem in problems:
+            print(f"[climber] {problem}")
         return
     if options.with_body:
         kit.reduce(body, 5000, keep_look=False)
@@ -270,7 +294,7 @@ def main():
         objects.append(body)
     out = options.out or GLB
     write_glb(out, armature, objects)
-    if out == GLB:
+    if out.resolve() == GLB:
         write_palette(PALETTE_GD)
         write_places(PLACES_GD)
     print(f"[climber] {out}: {len(objects)} parts, {sum(kit.count(o) for o in objects)} triangles, "

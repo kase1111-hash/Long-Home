@@ -6,7 +6,7 @@ Long-Home is an atmospheric, narrative-driven mountaineering descent simulation 
 
 **Philosophy:** "The game is about consequence, not conquest. You don't win by reaching the summit. You win by returning intact, having made good decisions."
 
-**Status:** v0.1.0-alpha | 147 GDScript files | boots to the menu and plays end to end
+**Status:** v0.1.0-alpha | 164 GDScript files | boots to the menu and plays end to end
 (summit → base camp → resolution → post-game) with procedural terrain, sky, clouds, weather
 particles, a climber and a full set of synthesized sound effects
 
@@ -56,8 +56,8 @@ src/
 ├── core/               # Singletons, data classes (EventBus, ServiceLocator, RunContext)
 │   └── data/           # Core data structures (RunContext, BodyState, GearState, etc.)
 ├── entities/
-│   └── player/         # Player controller, components, surface particles
-│       └── climber/    # The climber as seen: model, outfit, pose, one file per kind of movement
+│   └── player/         # Player controller, components, surface particles (11 files)
+│       └── climber/    # The climber as seen: model, outfit, pose, one file per kind of movement (18 files)
 ├── systems/            # Game systems
 │   ├── descent_goal.gd # Base camp marker + run completion (win condition; retreats on a full route)
 │   ├── summit_goal.gd  # Summit cairn + full-route summit check
@@ -81,10 +81,10 @@ src/
 │   │                   # and the Ambient/Player/Gear/Hazard/UI managers (10 files)
 │   ├── tutorial/       # Onboarding (4 files)
 │   ├── save/           # Persistence (5 files)
-│   ├── replay/         # Recording and playback (5 files)
+│   ├── replay/         # Recording and playback (6 files)
 │   ├── streaming/      # OBS integration (1 file)
 │   └── web/            # BrowserHost: what a browser asks of the game (web builds only)
-├── ui/                 # User interface (18 files, incl. hud/descent_hud.gd)
+├── ui/                 # User interface (24 files, incl. hud/descent_hud.gd)
 ├── data/               # Gear and mountain databases (2 files)
 └── scenes/             # Scene management (1 file)
 assets/audio/           # Every sound effect: <folder>/<id>_<NN>.wav (+ .import); see its README
@@ -287,14 +287,18 @@ in the 3D world; `tests/smoke_full_route.gd` asserts there is no `Label3D` on th
   a screen its starting focus; every screen Main shows needs one, or a gamepad cannot use it.
 - **The recording and the replay.** `RecordingService` records the run on its own clock
   (`real_time_elapsed`), only in DESCENT and once the climber is out, and keeps the last run in
-  memory. `RecordingData.loss_time()` says when control was lost for good (INF for a run that
-  came home or was abandoned); replays and highlights keep clear of everything from there on.
-  `ReplayPlayer` is the clock and the rules (what may be wound, sped up, re-framed;
-  the one take of a fatal run), `ReplayStage` shows a moment (the game's own climber node with
-  its controller asleep and only its animation and slide spray awake, the hour and weather of
-  that moment, its own camera), `ReplayScreen` is the controls. `Main._show_replay` / `_hide_replay` put them up
-  and take them down; `end()` restores everything `begin()` took. `HighlightGenerator` picks
-  highlights by the spec's rules (SPEC-SHEET 17).
+  memory. It samples after the climber's animation (`process_priority`), so that a frame holds the
+  body as it was shown. `RecordingData.loss_time()` says when control was lost for good (INF for a
+  run that came home or was abandoned); replays and highlights keep clear of everything from there
+  on. `ReplayPlayer` is the clock and the rules (what may be wound, sped up, re-framed; the one
+  take of a fatal run), `ReplayStage` shows a moment (the game's own climber node with its
+  controller asleep and only its animation and slide spray awake, the hour and weather of that
+  moment, its own camera), `ReplayScreen` is the controls. `Main._show_replay` / `_hide_replay`
+  put them up and take them down; `end()` restores everything `begin()` took. Wound to a moment,
+  the climber's body first goes through the moments before it (`ReplayPlayer.RUN_UP`), so that it
+  is in the middle of what it was doing; a paused replay stands still
+  (`PlayerAnimationController.time_scale` is 0). `HighlightGenerator` picks highlights by the
+  spec's rules (SPEC-SHEET 17).
 - **The climber as seen** (`src/entities/player/climber/`). There are no clips: every frame a
   pose is computed and the skeleton bent into it. `PlayerAnimationController` reads
   `ClimberSense` (what the body is doing: an `Activity`, slope, speed, what is carried), runs
@@ -304,14 +308,19 @@ in the 3D world; `tests/smoke_full_route.gd` asserts there is no `Label3D` on th
   gives the `ClimberPose` to `ClimberRig` (two-bone reach for arms and legs). Feet that are down
   are kept in the world, not in the pose. `ClimberActivity`'s header has the rules.
   - *Nothing may ask for a random number or read input here*: a replay shows the same climber
-    from the record alone (`ClimberSense.to_record`, in every recorded frame as `body`).
+    from the record alone (`ClimberSense.to_record` and `condition_to_record`, in every recorded
+    frame as `body` and `condition`; the gear set out with is in the recording's `metadata`). What
+    a service knows may only be read while `sense.puppet` is false, and only as an extra.
   - `ClimberOutfit` dresses the climber in what `GearState` says is carried, and dresses anew
     when that changes (it polls: nothing signals it). Variants are told apart by weight, so a
     new item in `gear_database.gd` needs a row in its tables; `test_climber` says when a part
     is missing. What is worn is merged into one mesh (one surface to draw, not twenty).
   - Colours are texels of a small strip: `ClimberModel.recolour({&"jacket_main": Color.TEAL})`.
     `climber.glb`, `climber_palette.gd` and `climber_places.gd` are written by the same run of
-    `tools/climber/build.py` and only fit each other.
+    `tools/climber/build.py` and only fit each other. The README there has the list of what a new
+    axe or a new set of clothes needs, table by table.
+  - `ClimberRopeWork` draws the rope (nothing else does), and a foot that comes down emits
+    `footstep_triggered`, which is what `FootstepSystem` plays and `PlayerSurfaceEffects` puffs.
 - **A run that is over.** The replay moves the real climber node about, so nothing may take a
   climber for a live one unless a run is going: gate on `GameStateManager.is_run_active()`
   (as `FatalityDetector`, `FatalEventManager`, `AvalancheSystem`, `CrevasseSystem`,
@@ -370,12 +379,6 @@ godot --headless --audio-driver Dummy --path . -s res://tests/test_front_end.gd 
 godot --headless --audio-driver Dummy --path . -s res://tests/test_replay.gd         # recording, replay, highlights, fatal-run rules
 godot --headless --audio-driver Dummy --path . -s res://tests/test_browser.gd        # BrowserHost, with a stand-in page
 godot --headless --audio-driver Dummy --path . -s res://tests/test_climber.gd        # the climber: parts for every loadout, poses, planted feet
-
-# Pictures of the climber in any movement (its header lists the scenes and options)
-godot --path . -s res://tests/climber_studio.gd -- --scenes=walk,downhill --out=/tmp/climber.png
-
-# Rebuild the climber's model after a change in tools/climber (needs `pip install bpy`)
-python3 tools/climber/build.py
 godot --headless --audio-driver Dummy --path . -s res://tests/test_continue.gd -- --phase=save      # then the same with
 godot --headless --audio-driver Dummy --path . -s res://tests/test_continue.gd -- --phase=continue  # --phase=continue (two launches)
 xvfb-run -a -s "-screen 0 1280x720x24" godot --path . --rendering-driver opengl3 \
@@ -383,12 +386,20 @@ xvfb-run -a -s "-screen 0 1280x720x24" godot --path . --rendering-driver opengl3
 xvfb-run -a -s "-screen 0 1280x720x24" godot --path . --rendering-driver opengl3 \
   --audio-driver Dummy -s res://tests/screenshot_tour.gd -- --out=/tmp/shots --hide-ui \
   --weather=STORM --wind=GALE --settle=400 --slide   # descent renders; also --time, --temperature
+xvfb-run -a -s "-screen 0 1280x720x24" godot --path . --rendering-driver opengl3 \
+  --audio-driver Dummy -s res://tests/climber_studio.gd -- --out=/tmp/climber.png \
+  --scenes=walk,downhill   # the climber in any movement, from any side (its header has the rest)
 python tests/test_gdscript_validation.py
 python tests/test_procedural_generation.py
 python tests/test_audio_assets.py                 # sound files and the ids the code asks for agree
 
 # The game as a web page in build/web (Python 3.9+; the first time it downloads Godot 4.7.2)
 python3 tools/web/build.py --serve                # --debug for script errors with file and line
+
+# The climber's model after a change in tools/climber (needs bpy, see the README there), then
+# let Godot import it; first look at a part with --look <name> (--list names them)
+python3 tools/climber/build.py
+godot --headless --path . --import
 
 # Sound effects (Python 3.9+ and numpy), then let Godot import what changed
 python tools/sfx/generate.py                      # render assets/audio (--list, --check -v, --sheet out.png <words>)

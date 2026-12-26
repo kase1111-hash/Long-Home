@@ -176,6 +176,12 @@ func sole(side: int) -> Transform3D:
 	return Transform3D(Basis(_turn[foot]), _at[foot] - _turn[foot] * Vector3(0.0, ANKLE, 0.0))
 
 
+## The point of the sole under a foot at rest: what is modelled on a boot there is
+## with sole() as far as it is from this
+func rest_sole(side: int) -> Vector3:
+	return _rest_at[_of(side, FOOT)] - Vector3(0.0, ANKLE, 0.0)
+
+
 ## Where things fixed to the pack have gone, after apply(): multiply their place
 ## at rest by this
 func on_pack() -> Transform3D:

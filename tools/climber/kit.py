@@ -255,7 +255,7 @@ def ball(at, radius, n=16, name="ball"):
     return settle(obj)
 
 
-def outline(points, thick, name="plate", bevel=0.0, up=(0, 0, 1)):
+def outline(points, thick, name="plate", bevel=0.0):
     """A flat plate cut to a closed outline of (x, y), centred on its plane,
     facing z: a pick, an adze, a carabiner's blank, a crampon's frame"""
     mesh = bmesh.new()

@@ -2,7 +2,7 @@
 
 This document provides implementation guidance for each game system, showing what has been built and how to extend it.
 
-**Implementation Status:** All 16 major systems have scaffolding in place across 139 GDScript files. Most systems are fully implemented; the Tutorial system is structural with placeholder content, and Audio is complete with a synthesized sound set. See per-system status below.
+**Implementation Status:** All 16 major systems have scaffolding in place across 164 GDScript files. Most systems are fully implemented; the Tutorial system is structural with placeholder content, and Audio is complete with a synthesized sound set. See per-system status below.
 
 ---
 
@@ -42,23 +42,23 @@ src/
 │       ├── gear_state.gd
 │       ├── start_conditions.gd
 │       └── injury.gd
-├── entities/player/                   # 9 files
+├── entities/player/                   # 11 files, and 18 in climber/
 ├── systems/
 │   ├── audio/                         # 10 files
 │   ├── body/                          # 4 files
 │   ├── sliding/                       # 5 files
 │   ├── rope/                          # 7 files
-│   ├── terrain/                       # 8 files
-│   ├── environment/                   # 5 files
+│   ├── terrain/                       # 13 files
+│   ├── environment/                   # 8 files
 │   ├── risk/                          # 5 files
 │   ├── drone/                         # 5 files
 │   ├── camera_director/               # 5 files
 │   ├── fatal_event/                   # 5 files
-│   ├── replay/                        # 5 files
+│   ├── replay/                        # 6 files
 │   ├── tutorial/                      # 4 files
 │   ├── save/                          # 5 files
 │   └── streaming/                     # 1 file
-├── ui/                                # 17 files
+├── ui/                                # 24 files
 ├── data/                              # 2 files
 └── scenes/                            # 1 file
 ```
@@ -248,13 +248,13 @@ USGS DEM Data → Parser → HeightmapGenerator → TerrainMesh → PhysicsColli
 
 ## 3. Player Controller
 
-**Status:** ✅ Implemented (9 files)
+**Status:** ✅ Implemented (11 files, and 18 in `climber/`)
 
 **Files:**
 - `src/entities/player/player_controller.gd` - Main CharacterBody3D
 - `src/entities/player/player_movement.gd` - Movement physics
 - `src/entities/player/player_input.gd` - Input handling
-- `src/entities/player/player_animation_controller.gd` - Animation state
+- `src/entities/player/player_animation_controller.gd` - Which movement the climber shows, and the easing between two
 - `src/entities/player/player_camera.gd` - First-person perspective
 - `src/entities/player/player_state_machine.gd` - State management
 - `src/entities/player/posture_system.gd` - Stance & stability
@@ -1300,7 +1300,7 @@ and re-render), then ask for the id from the manager that owns the event. Use
 1. Create `ReplayRecorder`:
    ```
    RecordedData:
-   ├── PlayerState (position, velocity, state) @ 30fps
+   ├── PlayerState (position, velocity, state, what the body did and how it was) @ 30fps
    ├── CameraState @ 30fps
    ├── Events (slides, falls, rope, decisions)
    ├── AudioState (for reconstruction)
@@ -1481,25 +1481,31 @@ The following areas are planned for future development:
 | Category | File Count |
 |----------|------------|
 | Core Architecture | 9 |
-| Player Entity | 9 |
-| Audio Systems | 9 |
-| Terrain Systems | 8 |
+| Player Entity (18 of them the climber) | 29 |
+| Audio Systems | 10 |
+| Terrain Systems | 13 |
 | Rope Systems | 7 |
 | Camera Director | 5 |
 | Drone Systems | 5 |
 | Fatal Event | 5 |
-| Replay Systems | 5 |
+| Replay Systems | 6 |
 | Risk Systems | 5 |
 | Save Systems | 5 |
-| Environment | 5 |
+| Environment | 8 |
 | Sliding Systems | 5 |
 | Body Systems | 4 |
 | Tutorial Systems | 4 |
-| UI Systems | 17 |
+| UI Systems | 24 |
 | Data Systems | 2 |
 | Streaming | 1 |
 | Scenes | 1 |
-| **Total** | **111** |
+| Avalanche | 6 |
+| Planning | 4 |
+| Settings | 2 |
+| Goals | 2 |
+| Glacier | 1 |
+| Web | 1 |
+| **Total** | **164** |
 
 ---
 

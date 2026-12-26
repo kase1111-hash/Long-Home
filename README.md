@@ -60,7 +60,7 @@ As a first-person mountain survival experience, Long-Home combines realistic ter
 | System | Status | Description |
 |--------|--------|-------------|
 | **Terrain & World** | Complete | Procedural 640 m mountains per peak (DEM loading optional), rendered meshes + collision, slope analysis, 11 surface types, 6 terrain zones; low-poly forests, krummholz, snags, boulders and talus placed from the terrain, with colliders; glaciers with icefalls, moraines and open or snow-bridged crevasses |
-| **Footing & Movement** | Complete | One traction model for boots, crampons, axe and hands: Tobler walking pace, grip-margin slips, slow face-in downclimbing, timed crampon changes, landing impacts |
+| **Footing & Movement** | Complete | One traction model for boots, crampons, axe and hands: Tobler walking pace, grip-margin slips, slow face-in downclimbing, timed crampon changes, landing impacts; a jointed climber in the clothes and with the gear that was packed, animated for each of these movements and for how tired, cold or hurt they are |
 | **Glaciers & Crevasses** | Complete | Probing ahead with the axe, snow bridges that give way under load and warmth, falls into the slot carved into the terrain, front-pointing out or waiting for a rescue |
 | **Avalanches** | Complete | A daily snowpack and bulletin (five-level danger, avalanche problems by aspect and elevation), human-triggered and natural slabs, sluffs, wet slides and serac falls run as Voellmy flows over the terrain, crowns and debris carved in, being caught, the airbag, burial and digging out, snow pits |
 | **Sliding Mechanics** | Complete | Slope-plane glissade physics with braking, crampon catches and rock impacts; physical self-arrest; snow spray or dust trails the climber |
@@ -76,7 +76,7 @@ As a first-person mountain survival experience, Long-Home combines realistic ter
 | **User Interface** | Complete | Minimalist UI across all game phases plus a small descent HUD and control hints; settings for sound, display, camera and controls; a Logbook of the lifetime record. Every key and gamepad button can be rebound, and the whole game, menus included, plays on a gamepad (tried with simulated input only, not yet with a controller in hand) |
 | **Tutorial System** | Structural | Framework exists; instructor dialogue and interactions incomplete |
 | **Audio Design** | Complete | 123 synthesized sound effects (no music): wind in layers that follow its strength, breath and heartbeat that follow the climber, footsteps for every surface and footwear, sliding, skis, rope, anchors, avalanches and crevasses. Tuned by measurement, not yet by ear; recordings drop in by file name |
-| **Streaming & Replay** | Partial | A run just finished can be watched again on the mountain (three cameras, speed, a timeline, the day's moments and highlights; a run that ended in a fatal event under the spec's rules for one) and replayed on the topo map. An optional run timer with splits. OBS integration. Recordings are not kept on disk, so only the run just finished can be watched; the rope and moving snow are not redrawn in a replay |
+| **Streaming & Replay** | Partial | A run just finished can be watched again on the mountain (three cameras, speed, a timeline, the day's moments and highlights; a run that ended in a fatal event under the spec's rules for one) and replayed on the topo map. An optional run timer with splits. OBS integration. Recordings are not kept on disk, so only the run just finished can be watched; an avalanche is not run again in a replay |
 | **Save & Progression** | Complete | Route memory, run history, player profile, achievements and skills; Save and Quit from the pause menu sets a descent aside and Continue picks it up, also after closing the game, with the mountain as it was left (one run at a time, used up when continued) |
 
 ---
@@ -139,7 +139,7 @@ python3 tools/web/build.py --serve
 ```
 
 This makes `build/web` and serves it on your own machine; open the address it prints. The
-folder is plain files (about 19 MB) that any web host can serve. It needs Python 3.9 or newer
+folder is plain files (about 22 MB) that any web host can serve. It needs Python 3.9 or newer
 and git, in a clone of the repository. The page has the controls, buttons that start a descent on any mountain without the
 menus, and **Copy test report**, which collects the build, the browser, the graphics card, where
 the climber is and the game's last messages for a bug report.
@@ -238,6 +238,12 @@ godot --headless --audio-driver Dummy --path . -s res://tests/test_continue.gd -
 mkdir -p /tmp/tour && xvfb-run -a -s "-screen 0 1280x720x24" \
   godot --path . --rendering-driver opengl3 --audio-driver Dummy \
   -s res://tests/ui_tour.gd -- --out=/tmp/tour
+
+# Pictures of the climber in any movement, from any side, without a mountain (the script's header
+# lists the scenes and options)
+xvfb-run -a -s "-screen 0 1280x720x24" \
+  godot --path . --rendering-driver opengl3 --audio-driver Dummy \
+  -s res://tests/climber_studio.gd -- --scenes=walk,downhill --out=/tmp/climber.png
 
 # Render the descent itself to PNGs (supports --weather=STORM, --time=18.5, --hide-ui,
 # --slide, and --gear for skiing, a downclimb, a glissade and a rappel)
@@ -357,14 +363,15 @@ probed. So does the recording of the day so far, so the replay at the end is of 
 
 The summary of a finished run has two ways to look at it again.
 
-**Watch it again** replays the run on the mountain: the climber where they were, in the light
-and the weather of that hour. There are three cameras (behind the climber, the film crew's
-drone as it flew and looked on the day, and from across the slope), speeds from half to eight
-times, and a timeline to wind along (the replay stands still while you hold it). **Moments**
-lists what the day recorded and its highlights, and jumps to them. Highlights are long
-glissades you chose and stopped, slips caught with the axe, the rope going out, the weather
-turning, and getting home after trouble; they are named for the place and what was done
-("Upper Face - Weather Turn"), never for the danger, and no slide you did not choose is one.
+**Watch it again** replays the run on the mountain: the climber where they were, doing what they
+did and carrying what they still had, in the light and the weather of that hour. There are three
+cameras (behind the climber, the film crew's drone as it flew and looked on the day, and from
+across the slope), speeds from half to eight times, and a timeline to wind along (the replay
+stands still while you hold it). **Moments** lists what the day recorded and its highlights, and
+jumps to them. Highlights are long glissades you chose and stopped, slips caught with the axe,
+the rope going out, the weather turning, and getting home after trouble; they are named for the
+place and what was done ("Upper Face - Weather Turn"), never for the danger, and no slide you
+did not choose is one.
 
 A run that ended in a fatal event is replayed under rules of its own (SPEC-SHEET 11 and 17):
 normal speed and one camera, the drone, which on the day already kept its distance. The replay
@@ -377,8 +384,8 @@ filed as not returned, but nothing fatal is in it: it replays like any other.)
 travelled, with the key moments on a timeline.
 
 Only the run just finished can be watched: recordings are kept in memory (and with a run set
-aside), not in the logbook. The rope and moving snow are not drawn again in a replay, and the
-mountain is shown as the run left it.
+aside), not in the logbook. An avalanche is not run again in a replay (the climber it carried
+is), and the mountain is shown as the run left it.
 
 **The run timer** (Settings > Display, off by default) shows the time played, with your
 fastest return on that mountain. It splits at a quarter, half and three quarters of the way
@@ -558,6 +565,22 @@ Plan both legs; lines with an abseil pitch cannot be climbed on foot. The summit
 prayer flags and no marker; standing on top turns you round. Walk back into camp without the
 summit and the run ends as a retreat: home safe, a fraction of the points.
 
+### The climber
+
+You see the climber from behind, and they are worth a look: no gauge says how they are doing.
+
+- **What was packed is what is worn.** Three sets of clothes, gloves or mittens, hat or helmet,
+  goggles or glasses, the size of the pack, the length of the axe: all of it follows the gear
+  check. What is not in use hangs on the pack and the harness, and what is lost or left behind
+  on the mountain is gone from there.
+- **How they are doing shows.** A tired climber lets the head hang, takes shorter steps and heaves
+  for breath. A cold one shivers, and hugs themselves when they stand still. A hurt leg limps.
+- **The feet know the slope.** They are set down on the ground that is there and stay where they
+  are put, with the axe for a stick; on foot, every step you hear is one you see.
+
+The movement is computed, not played back from clips, and the model is built by scripts:
+`tools/climber/README.md` says how to change a colour, an axe or a jacket.
+
 ### What you hear
 
 There is no music. Everything you hear has a source on the mountain, and most of it is telling
@@ -569,8 +592,9 @@ you something.
 - **Breath** is the fatigue gauge. It quickens and deepens with tiredness, steep ground, thin air
   and fright; at the limit every breath is a gasp. A heartbeat only appears when things are
   going badly: a slide getting away from you, a fall, a burial.
-- **Footsteps** are the ground: firm snow crunches, soft snow is muffled, ice ticks, scree
-  clatters. Crampons change the sound, so you can hear what is on your feet.
+- **Footsteps** come as the climber's feet come down, and are the ground: firm snow crunches, soft
+  snow is muffled, ice ticks, scree clatters. Crampons change the sound, so you can hear what is
+  on your feet.
 - **Sliding and skis** are heard by speed: the scrape rises in level and pitch, the air starts
   to rush past, and the axe drags when you brake or arrest.
 - **Rope work** has its mechanics: flaking the rope, building the anchor it is built from (a nut
@@ -601,16 +625,20 @@ Long-Home/
 │   │       └── injury.gd             # Injury data class
 │   │
 │   ├── entities/
-│   │   └── player/                   # Player controller (9 components)
+│   │   └── player/                   # Player controller and its components (11 files)
 │   │       ├── player_controller.gd  # Main CharacterBody3D
 │   │       ├── player_movement.gd    # Movement physics
 │   │       ├── player_input.gd       # Input handling
 │   │       ├── player_animation_controller.gd  # Which animation, and when
-│   │       ├── climber/              # The climber: model, outfit, poses, one file per kind of movement
+│   │       ├── climber/              # The climber: model, outfit, poses, one file per kind of
+│   │       │                         # movement (18 files)
 │   │       ├── player_camera.gd      # Third-person chase camera
 │   │       ├── player.tscn
 │   │       ├── player_state_machine.gd
 │   │       ├── posture_system.gd     # Stance & posture
+│   │       ├── traction_model.gd     # What holds and what slides: every footing number
+│   │       ├── ski_physics.gd        # Skis and splitboard
+│   │       ├── surface_effects.gd    # Snow spray, dust, footstep puffs
 │   │       └── footstep_system.gd    # Footstep audio
 │   │
 │   ├── systems/                      # Game mechanics
@@ -680,7 +708,7 @@ Long-Home/
 │                                     # screenshot_tour, test_route_scoring, smoke_full_route,
 │                                     # test_scatter, test_glacier, test_avalanche, test_audio,
 │                                     # test_front_end, test_continue, test_replay, test_browser,
-│                                     # test_climber)
+│                                     # test_climber), climber_studio (pictures of the climber)
 │                                     # and Python validators
 ├── SPEC-SHEET.md                     # Complete game specification
 ├── PROGRAMMING-ROADMAP.md            # Implementation guide
@@ -796,10 +824,10 @@ All feedback is diegetic - no numerical displays.
 
 | Variable | Diegetic Expression |
 |----------|---------------------|
-| Fatigue | Breathing audio, camera sway, delayed inputs |
-| Cold Exposure | Frost on screen, shivering animations |
-| Hydration | Hand animation clumsiness |
-| Injuries | Localized movement penalties |
+| Fatigue | Breathing audio, camera sway, delayed inputs; a hanging head, short steps, a heaving chest |
+| Cold Exposure | Frost on screen, shivering; stiff hands on boots and rope |
+| Hydration | None of its own yet (it counts toward the overall condition) |
+| Injuries | Localized movement penalties; a limp |
 
 **Self-Check Action:** Player can stop to check condition, revealing descriptive messages like:
 - *"Legs burning. Pace unsustainable."*
@@ -820,6 +848,7 @@ All feedback is diegetic - no numerical displays.
 | [SECURITY.md](SECURITY.md) | Security policy and vulnerability reporting |
 | [claude.md](claude.md) | Quick developer reference for the codebase |
 | [assets/audio/README.md](assets/audio/README.md) | The sound effects: how they are named, replaced and regenerated |
+| [tools/climber/README.md](tools/climber/README.md) | The climber's model: how it is built, and how a colour, an axe or a jacket is changed or added |
 
 ---
 
@@ -854,6 +883,7 @@ All feedback is diegetic - no numerical displays.
 - [x] A saved run keeps the mountain as it was left (debris, fallen bridges, probe holes)
 - [x] Key and gamepad-button rebinding; gamepad play, menus included
 - [x] The replay on the mountain, with the day's moments and highlights
+- [x] A jointed climber, dressed in what was packed, with computed animation for every movement
 - [x] A browser build for trying the game out (tested in Chromium; not yet in Firefox or Safari)
 
 ### Partial / Structural
@@ -861,7 +891,7 @@ All feedback is diegetic - no numerical displays.
 - [ ] Tutorial system (framework exists; instructor dialogue incomplete)
 - [ ] Scout drone (diegetic easy-mode drone not yet implemented)
 - [ ] Replays of earlier runs (only the run just finished can be watched: recordings are not
-      kept on disk), and the rope and moving snow in a replay
+      kept on disk), and the moving snow of an avalanche in a replay
 - [ ] Gamepad: triggers, vibration, waypoints on the planning map without a mouse; a pass
       with a real controller
 

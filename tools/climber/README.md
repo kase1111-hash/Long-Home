@@ -1,19 +1,33 @@
 # The climber's model
 
 The climber, their clothes and all their gear, as Python that Blender runs. It
-builds one file, `assets/climber/climber.glb`: a skeleton, everything that can be
-worn on it, and everything that can be held or hung on a pack. The game decides
-what is shown (`src/entities/player/climber/climber_outfit.gd`) and moves it
+builds `assets/climber/climber.glb`: a skeleton, everything that can be worn on it,
+and everything that can be held or hung on a pack. The game decides what is shown
+(`src/entities/player/climber/climber_outfit.gd`) and moves it
 (`player_animation_controller.gd`).
 
 ```
-pip install bpy                    # Blender as a Python module, 5.0 or newer
-python3 tools/climber/build.py     # writes the .glb, ~1-2 minutes
+pip install bpy                    # Blender as a Python module, 5.0 or newer; each
+                                   # version wants one Python (5.3: Python 3.13)
+python3 tools/climber/build.py     # all of it, 1-2 minutes
+godot --headless --path . --import # then let Godot see the new model
 ```
 
-`climber.glb` is committed, so nobody needs any of this to play or build the
-game. It also opens in Blender (File > Import > glTF); a model changed by hand
-there can be exported over it, as long as the names of the parts and bones stay.
+A build writes three files, which only fit each other: commit them together.
+
+| File | What the game has from it |
+|---|---|
+| `assets/climber/climber.glb` | the skeleton and the parts |
+| `src/entities/player/climber/climber_palette.gd` | the names and values of the colours |
+| `src/entities/player/climber/climber_places.gd` | where gear hangs on the packs |
+
+They are committed, so nobody needs any of this to play or build the game. The
+.glb also opens in Blender (File > Import > glTF); a model changed by hand there can
+be exported over it, as long as the names of the parts and bones stay.
+
+After a change of nothing but a colour's value in `palette.py` or a place in
+`places.py`, `build.py --tables` writes the two tables without building the model. A
+colour more or less, or in another order, needs the whole build.
 
 | File | What is in it |
 |---|---|
@@ -28,6 +42,7 @@ there can be exported over it, as long as the names of the parts and bones stay.
 ## Looking at a part
 
 ```
+build.py --list                    the names of the parts
 build.py --look helmet_light --zoom head --views front,three,right,back --out /tmp/helmet.png
 build.py --look jacket_shell,harness_shell --pose highstep
 build.py --look axe_60 --zoom prop --views right,front,top
@@ -35,10 +50,45 @@ build.py --look pack_standard,axe_60@axe --zoom pack --views back,right
 build.py --look @standard --pose stride --fine
 ```
 
+`--look` draws parts instead of building the model, into `--out` or the folder for
+temporary files, and says what is wrong with them.
+
+`--views`: front, three, right, behind, back, backleft, left, threeleft, top, under.
 `--zoom`: all, torso, head, chest, hips, legs, feet, hand, pack for things in their
 place on the body; small (25 cm), prop (90 cm), long (2 m) for things modelled at
-the origin. `--pose`: rest, stand, stride, highstep, sit, reach. `--body` shows the
+the origin. `--pose`: rest, stand, stride, highstep, sit, reach. `--size`: pixels
+across each view. `--fine`: smoother edges, four times slower. `--body` shows the
 mannequin as well.
+
+## Adding a part
+
+A part is a function with `@kit.part` in one of `parts/*.py`: `kit.py`'s header says
+how that works, and `parts/clothes_shell.py` is the pattern for clothes (its tools for
+sleeves, seams and zips are there for the others). Once it is modelled the game still
+has to be told when to show it. The kinds of one piece of gear are told apart by their
+weight, so every table in `climber_outfit.gd` goes from the lightest to the heaviest,
+and its last row has no limit (`INF`).
+
+Another axe, say `axe_80`:
+
+1. `axe_80` in `parts/hardware.py`, with `prop=True`; look at it on every pack, as in
+   `--look pack_light,axe_80@axe --zoom pack --views back,right`
+2. its row in `AXES` in `climber_outfit.gd`
+3. its length in `AXE_LENGTHS` in `climber_props.gd`: the hand and the spike go by it
+4. the variant, with its weight, in `src/data/gear_database.gd`
+
+Another set of clothes, say `storm`:
+
+1. `jacket_storm` and `trousers_storm` in a file of their own in `parts/`
+2. `storm` in `LAYERS` in `kit.py`: everything worn over clothes is made for it too
+3. how far down the sleeve the watch sits, in `WATCH_AT` in `parts/on_the_body.py`
+4. its row in `CLOTHES` in `climber_outfit.gd`, and an entry in `COLOURS` (empty for
+   the palette's own) and in `WATCH_COVERED_BY` there
+5. the variant, with its weight, in `src/data/gear_database.gd`
+
+Gloves, helmets, crampons and ropes go like the axe, without the third step. Then
+build all of it, import, and run `tests/test_climber.gd`: it dresses the climber in
+every variant there is and names the parts that are missing.
 
 ## Rules a part keeps
 
@@ -112,7 +162,7 @@ they are usually gripped, shaft down along -z, business end toward +y):
 | `shovel_stowed` | 600 | middle of the blade | blade and shaft side by side, for the outside of a pack |
 | `probe` | 300 | 1.1 m above the tip | 2.4 m |
 | `crampons_stowed` | 1500 | middle | a pair strapped sole to sole |
-| `rope_coil_short`, `rope_coil_long` | 2200, 2800 | middle | a mountaineer's coil, 30-40 m and 50-60 m |
+| `rope_coil_short`, `rope_coil_long` | 2200, 2800 | middle | a mountaineer's coil: a rope of up to 50 m, and one of 60 m or more |
 | `rope_hank` | 700 | middle, where a fist closes round it | a handful of loops, hanging |
 | `bivy_roll` | 900 | middle | mat with the sack rolled in it, along x, 0.46 m |
 | `guidebook` | 160 | middle | a small book, 12 x 18 cm |

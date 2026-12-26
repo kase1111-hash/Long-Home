@@ -694,6 +694,9 @@ func reset_for_new_run() -> void:
 	var pivot := camera_pivot as PlayerCamera
 	if pivot != null:
 		pivot.snap_behind_player()
+	var body := get_node_or_null("AnimationController") as PlayerAnimationController
+	if body != null:
+		body.cut()
 
 	print("[PlayerController] Reset for new run")
 

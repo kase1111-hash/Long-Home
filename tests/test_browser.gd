@@ -119,6 +119,13 @@ func _run() -> void:
 	_expect(is_equal_approx(AudioServer.get_bus_volume_db(0), loud), "the sound is as loud as before the wait")
 	_expect(_state() == "DESCENT" and host._prompt.visible, "without the mouse the game goes on, and says how to give it")
 
+	# The rehearsal behind the note: once out of all lamplight, and the lamps back
+	var lamps := (_main.get("world") as Node).find_children("*", "OmniLight3D", true, false).filter(func(one: OmniLight3D) -> bool: return one.visible)
+	host.rehearse(_main.get("world"))
+	_expect(not lamps.is_empty() and lamps.all(func(one: OmniLight3D) -> bool: return not one.visible), "the rehearsal draws without the lamps (%d)" % lamps.size())
+	await _wait(8)
+	_expect(lamps.all(func(one: OmniLight3D) -> bool: return one.visible), "and lights them again")
+
 	# Nothing may happen by chance from here on
 	_main.player.posture.micro_slip_probability_scale = 0.0
 	await _until(func() -> bool: return _main.get_suspend_block_reason().is_empty(), 10.0)

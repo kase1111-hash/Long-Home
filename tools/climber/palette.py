@@ -6,7 +6,10 @@ is how one jacket model comes in any colourway, and how the whole climber
 is drawn with a single material. The colours here are the defaults: what the
 .glb shows when it is opened in Blender, and what the game starts from.
 
-Names are only ever appended (their order is the strip's order).
+Other values for the names there are need only `build.py --tables`. A name more
+or less moves every colour, because a face points at its texel by the share of
+the strip before it: build the .glb again (all of build.py) and have Godot import
+it. New names go at the end.
 """
 
 # name: (sRGB hex, roughness, metallic)

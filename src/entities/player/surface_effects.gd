@@ -167,6 +167,27 @@ func stop() -> void:
 			emitter.emitting = false
 
 
+## How fast the snow flies: a replay's speed, 0 hangs it in the air
+func set_speed(speed: float) -> void:
+	for emitter in _all_emitters():
+		emitter.speed_scale = speed
+
+
+## Take everything out of the air at once
+func clear() -> void:
+	for emitter in _all_emitters():
+		emitter.restart()
+		emitter.emitting = false
+
+
+func _all_emitters() -> Array[CPUParticles3D]:
+	var emitters: Array[CPUParticles3D] = []
+	if _spray != null:
+		emitters.append_array([_spray, _dust, _step_puff])
+		emitters.append_array(_bursts)
+	return emitters
+
+
 # =============================================================================
 # CONTINUOUS PLUMES
 # =============================================================================

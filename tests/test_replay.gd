@@ -263,6 +263,11 @@ func _test_a_run_that_came_home() -> void:
 	await _seconds(3.0)
 	Input.action_release("move_forward")
 	await _seconds(0.5)
+	# Down to the boots with the crampons, and better of it halfway through
+	player.toggle_crampons()
+	await _seconds(3.5)
+	player.toggle_crampons()
+	await _seconds(0.5)
 	var walked_to: Vector3 = player.global_position
 	var played: float = run.real_time_elapsed
 
@@ -275,6 +280,9 @@ func _test_a_run_that_came_home() -> void:
 		return
 	var frames: Array = recording.frames
 	var last: Object = frames[frames.size() - 1]
+	# (Else the first frame of a run has the body and the pack of the last one.)
+	_expect(recorder.process_priority > (player.get_node("AnimationController") as Node).process_priority,
+		"a frame is taken after the climber's body has been seen to")
 	_expect(frames[0].timestamp < 1.0 and absf(last.timestamp - played) < 0.2, "on the run's own clock (%.2f s to %.2f s; the run is at %.2f)" % [frames[0].timestamp, last.timestamp, played])
 	var in_order := true
 	for i in range(1, frames.size()):
@@ -314,9 +322,14 @@ func _test_a_run_that_came_home() -> void:
 
 	# --- home, and to the day's summary ------------------------------------------
 	var terrain: Object = _locator.get_service("TerrainService")
+	(_main.get("physical_map") as Node).call("open_map")
+	await _seconds(1.0)
+	_expect(bool(player.get_node("AnimationController").get("sense").get("map_open")), "the map is out on the way in")
 	player.global_position = terrain.goal_position + Vector3(0, 1, 0)
 	await _wait(40)
 	_expect(int(_state_manager.current_state) == int(states["RESOLUTION"]), "the run comes home")
+	_expect(_main.get("physical_map") == null and not bool(player.get_node("AnimationController").get("sense").get("map_open")),
+		"and the map is put away with it")
 	_state_manager.transition_to(int(states["POST_GAME"]))
 	await _wait(10)
 	var post_game: Control = _main.get("post_game_screen")
@@ -363,6 +376,15 @@ func _test_a_run_that_came_home() -> void:
 	var hour: float = run.start_conditions.time_of_day + probe_at * 10.0 / 3600.0
 	_expect(absf(time.current_time - hour) < 0.01, "at the hour it was (%.3f)" % time.current_time)
 	_expect(int(player.footwear) == int(frames[150].footwear), "with what they had on their feet")
+	var shown_sense: Object = player.get_node("AnimationController").get("sense")
+	_expect(frames[150].condition != 0 and int(shown_sense.get("recorded_condition")) == int(frames[150].condition), "and as tired, cold and hurt as they were")
+	var effects: Node = player.get_node("SurfaceEffects")
+	var emitters: Array = effects.call("_all_emitters")
+	_expect(not emitters.is_empty() and emitters.all(func(one: Object) -> bool: return is_zero_approx(one.speed_scale)), "the snow in the air stands still with them")
+	for one: CPUParticles3D in emitters:
+		one.emitting = true
+	replays.seek(probe_at + 0.5)
+	_expect(emitters.all(func(one: Object) -> bool: return not one.emitting), "and is gone when the replay is wound on")
 	replays.seek(last.timestamp - 1.0)
 	await _wait(2)
 	_expect(int(player.footwear) == int(_enums.Footwear["BOOTS"]), "and later in the day, in the boots they changed into")
@@ -375,6 +397,8 @@ func _test_a_run_that_came_home() -> void:
 	await _wait(2)
 	_expect(player.global_position.distance_to(far.player_position) < 0.05 and stage.camera.global_position.distance_to(player.global_position) < 12.0,
 		"wound to the far end of the mountain, the camera goes with the climber (%.1f m off)" % stage.camera.global_position.distance_to(player.global_position))
+
+	await _check_the_body_when_wound(player, replays, frames)
 
 	# Playing: the clock runs at the speed asked for, and the climber with it
 	replays.seek(frames[30].timestamp)
@@ -498,6 +522,7 @@ func _test_a_run_that_came_home() -> void:
 	_expect(absf(time.current_time - clock_before) < 0.05 and not time.is_paused and int(weather.current_weather) == weather_before and weather.is_processing(),
 		"the hour and the weather are the present's again (%.2f, was %.2f)" % [time.current_time, clock_before])
 	_expect(root.get_viewport().get_camera_3d() == camera_before, "and so is the camera")
+	_expect(emitters.all(func(one: Object) -> bool: return is_equal_approx(one.speed_scale, 1.0)), "and the snow flies at its own speed")
 	_expect(run.path_history.size() == path_before and is_equal_approx(run.distance_traveled, distance_before), "watching changed nothing in the run")
 	_expect(run.incidents.size() == record_before[0] and run.decisions.size() == record_before[1] and run.body_state.to_save().hash() == body_before.hash(),
 		"nor in its record, nor in the climber's body")
@@ -511,6 +536,57 @@ func _test_a_run_that_came_home() -> void:
 # =============================================================================
 # A RUN THAT ENDED IN A FATAL EVENT
 # =============================================================================
+
+## Wound by hand the replay stands still, and the climber's body has to be right
+## all the same: in the middle of what they were doing, in one piece
+func _check_the_body_when_wound(player: Node3D, replays: Node, frames: Array) -> void:
+	var body: Node = player.get_node("AnimationController")
+	var rig: Object = (body.get("model") as Object).get("rig")
+	var activities: Dictionary = (body.get("sense") as Object).get_script().get_script_constant_map()["Activity"]
+	var steps := [0]
+	var count := func(_foot: StringName, _surface: int) -> void: steps[0] += 1
+	body.connect("footstep_triggered", count)
+
+	# A stretch on foot, at a walk
+	var walking := -1
+	for i in range(30, frames.size() - 30):
+		if range(i - 30, i + 30, 6).all(func(j: int) -> bool: return (frames[j].body.x & 0xFF) == activities["ON_FOOT"] and frames[j].player_velocity.length() > 0.8):
+			walking = i
+			break
+	_expect(walking > 0, "the run has a stretch on foot (from frame %d)" % walking)
+	var apart := 0.0
+	var reach := 0.0
+	var hips := INF
+	for i in 8:
+		replays.seek(frames[maxi(walking, 0)].timestamp - 0.8 + 0.2 * i)
+		await _wait(2)
+		var left: Vector3 = rig.call("joint", &"LeftFoot")
+		var right: Vector3 = rig.call("joint", &"RightFoot")
+		var middle: Vector3 = rig.call("joint", &"Hips")
+		apart = maxf(apart, Vector2(left.x - right.x, left.z - right.z).length())
+		reach = maxf(reach, maxf(left.distance_to(middle), right.distance_to(middle)))
+		hips = minf(hips, middle.y)
+	_expect(apart > 0.35 and reach < 0.95 and hips > 0.7,
+		"wound along a walk, the climber is in mid-stride (feet %.2f m apart, legs up to %.2f m, hips at %.2f m)" % [apart, reach, hips])
+
+	# From there straight to where they change their footwear, and back
+	var kneeling := -1
+	for i in frames.size():
+		if (frames[i].body.x & 0xFF) == activities["GEAR"] and frames[i].body.y > 400:
+			kneeling = i
+			break
+	_expect(kneeling > 0, "and one where they see to their boots (from frame %d)" % kneeling)
+	replays.seek(frames[maxi(kneeling, 0)].timestamp)
+	await _wait(2)
+	var down: float = (rig.call("joint", &"Hips") as Vector3).y
+	_expect(float(body.get("state_blend")) >= 1.0 and down < 0.75, "wound to that, they are down at their boots (hips at %.2f m)" % down)
+	replays.seek(frames[maxi(walking, 0)].timestamp)
+	await _wait(2)
+	var up: float = (rig.call("joint", &"Hips") as Vector3).y
+	_expect(up > down + 0.1 and up > 0.75, "and wound back, on their feet again (hips at %.2f m)" % up)
+	body.disconnect("footstep_triggered", count)
+	_expect(steps[0] == 0, "without a footstep to be heard (%d)" % steps[0])
+
 
 func _test_a_fatal_run() -> void:
 	var states: Dictionary = _enums.GameState

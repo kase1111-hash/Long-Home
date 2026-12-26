@@ -21,20 +21,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   skis, splitboard, shovel, airbag and the rest. What is not in use hangs on the pack; what is
   lost or left behind on the mountain is gone from it.
 - `tools/climber` builds all of it (`assets/climber/climber.glb`) from Python with Blender's
-  `bpy`; the file is committed, and opens in Blender.
+  `bpy`; the file is committed, and opens in Blender. Its README says what a new colour, axe or
+  set of clothes needs.
 - `tests/test_climber.gd` (every loadout has its parts, every movement gives a sound pose,
   planted feet stay put) and `tests/climber_studio.gd` (pictures of any movement).
 
 ### Changed (the climber)
 
-- The recording of a run keeps what the climber was doing and carrying, so a replay shows it.
-  Recordings from before still play.
-- A paused replay stands still.
+- The recording of a run keeps what the climber was doing and carrying and how tired, cold or
+  hurt they were at the time, so a replay shows it. Recordings from before still play.
+- A paused replay stands still, the snow in the air too, and wound by hand it shows the climber
+  in the middle of what they were doing.
+- The browser build draws the climber and the rope once in lamplight and once out of it before
+  a run begins, so that neither is made to wait for in the middle of one.
 
 ### Fixed (the climber)
 
 - Climbing down, the climber turned from side to side as the slope went over and under 45
   degrees. They now stay turned to the face until it is clearly easier.
+- On sharp turns and over an edge the feet were left behind until the climber stood in the
+  splits, and on setting off again and after a self-arrest they were thrown about. Steps now
+  follow a turn and go short at an edge.
+- The rope: an anchor that fails its test is left for the next one instead of being worked at
+  again, one given up early is not shown finished, a thrown rope lies down the slope and not up
+  it, and a rope that sticks is seen to stick.
+- Steps on a rappel and up a crevasse's wall were heard twice.
+- Crampons go from the pack onto one boot after the other, and off the same way. On skis the
+  poles stay in the hands when the climber collapses, and ski boots stay on when a binding
+  breaks.
+- Out of a crevasse or on top of a face the climber stands up instead of crouching in the air.
+- A climber who comes out of an avalanche or is dug out rises from the snow in one piece, in a
+  slow replay too.
+- A run that ended with the map open left it over the replay and in the climber's hands for the
+  next one, and the first moment of a recording showed the end of the run before.
 
 ### Removed
 
@@ -158,7 +177,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and continued is timed in one piece. Bests filed the old way are not read.
 - The streaming and replay status in the README said "complete" when none of it was on
   screen. It now says what is there and what is not: only the run just finished can be
-  watched, and the rope and moving snow are not drawn again.
+  watched, and an avalanche is not run again.
 - **The recording is the run's.** Frames and events are timed on the run's own clock (seconds
   played), only while the descent is on and the climber is out on the mountain, one frame a
   tick. Nothing is written at the end of a run: every run used to leave a JSON file of several

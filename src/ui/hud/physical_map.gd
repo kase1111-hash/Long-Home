@@ -629,6 +629,13 @@ func close_map() -> void:
 	)
 
 
+## The run ended with the map still open: it is out of the climber's hands too
+func _exit_tree() -> void:
+	if is_open:
+		is_open = false
+		EventBus.map_closed.emit()
+
+
 func toggle_map() -> void:
 	if is_open:
 		close_map()

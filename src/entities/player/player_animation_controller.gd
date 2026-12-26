@@ -66,8 +66,15 @@ var _wanted := ClimberPose.new()
 var _before := ClimberPose.new()
 var _shown := ClimberPose.new()
 
+## How deep in the snow each sole was when the easing began
+var _sunk: Array[float] = [0.0, 0.0]
+
 var _overlays: ClimberOverlays
 var _asleep: bool = true
+
+## Winding a replay goes through the seconds before the moment shown: nobody is
+## to hear the steps in them
+var _silent: bool = false
 
 
 # =============================================================================
@@ -146,7 +153,12 @@ func _process(delta: float) -> void:
 		# Seen again: a new run, or a replay. Nothing carries over.
 		_asleep = false
 		sense.reset()
-	sense.update(delta * time_scale)
+	_animate(delta * time_scale)
+
+
+## Move the body on by this many seconds
+func _animate(seconds: float) -> void:
+	sense.update(seconds)
 	outfit.update(sense)
 	_choose_activity()
 	_wanted.stand()
@@ -180,6 +192,13 @@ func _choose_activity() -> void:
 			_activity.leave()
 		_activity = next
 	_before.copy_from(_shown)
+	# Under the snow the climber's node stands higher than anywhere else: what is
+	# shown stays where it was while the node goes there and back
+	if sense.activity == ClimberSense.Activity.BURIED or was == ClimberSense.Activity.BURIED:
+		_before.figure.origin.y -= sense.moved.y
+	for side in 2:
+		var sole := _before.figure * _before.feet[side].at
+		_sunk[side] = maxf(sense.ground_at(sole) - sole.y, 0.0) if was == ClimberSense.Activity.BURIED else 0.0
 	_ease_time = maxf(_activity.ease_in(sense, was), 0.01)
 	state_blend = 0.0
 	_activity.enter(sense, _shown)
@@ -193,6 +212,25 @@ func _ease(delta: float) -> void:
 		current_anim_state = target_anim_state
 	else:
 		_shown.blend(_before, _wanted, state_blend * state_blend * (3.0 - 2.0 * state_blend))
+	var falls := sense.activity == ClimberSense.Activity.FALL
+	if falls or state_blend < 1.0:
+		_keep_soles_up(falls)
+
+
+## The ground comes up under hanging legs, and a pose eased out of is kept as it
+## was around a climber who may have dropped since (off a rope, off a ledge) or
+## been turned round: the soles do not go through the snow for that. They may be
+## as deep in it as the pose eased into has them.
+func _keep_soles_up(falls: bool) -> void:
+	for side in 2:
+		var at := _shown.figure * _shown.feet[side].at
+		var goal := _wanted.figure * _wanted.feet[side].at
+		var depth := 0.0 if falls else minf(goal.y - sense.ground_at(goal), 0.0)
+		depth = minf(depth, -_sunk[side] * (1.0 - state_blend))
+		var under := sense.ground_at(at) + depth - at.y
+		if under > 0.0:
+			# (straight out of the slope: up would be a long way on a steep one)
+			_shown.feet[side].at = _shown.figure.affine_inverse() * (at + sense.normal * under * sense.normal.y)
 
 
 # =============================================================================
@@ -217,20 +255,41 @@ func _on_player_state_changed(_old_state: GameEnums.PlayerMovementState, new_sta
 func begin_replay(gear: GearState) -> void:
 	sense.recorded_gear = gear
 	sense.has_record = false
+	sense.recorded_condition = 0
 	_asleep = true
 
 
-## What the recording says the body was doing at the moment shown, and how fast
-## the moments go by
-func show_recorded(body: Vector3i, is_recorded: bool, speed: float) -> void:
+## What the recording says the body was doing at the moment shown and how it
+## was, and how fast the moments go by
+func show_recorded(body: Vector3i, condition: int, speed: float) -> void:
 	sense.recorded = body
-	sense.has_record = is_recorded
+	sense.has_record = body != Vector3i.ZERO
+	sense.recorded_condition = condition
 	time_scale = speed
+
+
+## A new run, or a replay wound to another moment: nothing carries over to it
+func cut() -> void:
+	_asleep = true
+
+
+## Go on by this many seconds at once, without a sound: the moments before the
+## one a replay is wound to, so that the body is in the middle of what it does
+func run_up(seconds: float) -> void:
+	if model == null:
+		return
+	if _asleep:
+		_asleep = false
+		sense.reset()
+	_silent = true
+	_animate(seconds)
+	_silent = false
 
 
 func end_replay() -> void:
 	sense.recorded_gear = null
 	sense.has_record = false
+	sense.recorded_condition = 0
 	time_scale = 1.0
 	_asleep = true
 
@@ -263,6 +322,8 @@ func _name_of(state: GameEnums.PlayerMovementState) -> StringName:
 
 
 func _on_foot_planted(side: int) -> void:
+	if _silent:
+		return
 	footstep_triggered.emit(&"left" if side == ClimberPose.LEFT else &"right", sense.surface)
 
 

@@ -28,6 +28,8 @@ class Foot:
 	var toes := 0.0
 	## With skis on: how the ski lies under the sole, when not straight under it
 	var ski := Transform3D.IDENTITY
+	## Where this foot's crampon is, when not where the footwear says
+	var crampon := Crampon.AS_WORN
 
 
 ## A hand. `at` is the middle of the closed fist: where a shaft it holds passes.
@@ -50,6 +52,10 @@ class Hand:
 	## How it lies in the fist (the ClimberProps constants)
 	var held_as := Transform3D.IDENTITY
 
+
+## While crampons are put on or taken off, one boot after the other: on the boot,
+## off it and not on the pack either, or on the pack with the other one
+enum Crampon { AS_WORN, ON, OUT, STOWED }
 
 const LEFT := 0
 const RIGHT := 1
@@ -108,6 +114,7 @@ func stand() -> void:
 		foot.knee = Vector3.ZERO
 		foot.toes = 0.0
 		foot.ski = Transform3D.IDENTITY
+		foot.crampon = Crampon.AS_WORN
 		hang_arm(side)
 
 
@@ -132,10 +139,22 @@ func blend(from: ClimberPose, to: ClimberPose, amount: float) -> void:
 		var foot_b := to.feet[side]
 		foot.at = foot_a.at.lerp(foot_b.at, amount)
 		foot.turn = foot_a.turn.slerp(foot_b.turn, amount)
-		foot.knee = foot_a.knee.lerp(foot_b.knee, amount)
+		if foot_a.knee == Vector3.ZERO and foot_b.knee == Vector3.ZERO:
+			foot.knee = Vector3.ZERO
+		else:
+			foot.knee = from._knee_way(side).lerp(to._knee_way(side), amount)
 		foot.toes = lerpf(foot_a.toes, foot_b.toes, amount)
 		foot.ski = foot_a.ski if foot_a.ski == foot_b.ski else foot_a.ski.interpolate_with(foot_b.ski, amount)
+		foot.crampon = foot_b.crampon if amount >= 0.5 else foot_a.crampon
 		blend_hand(side, from.hands[side], to.hands[side], amount)
+
+
+## Which way a knee points, said or over the toes as ClimberRig has it
+func _knee_way(side: int) -> Vector3:
+	var foot := feet[side]
+	if foot.knee != Vector3.ZERO:
+		return foot.knee.normalized()
+	return (foot.turn * Vector3(0.10 * SIDE[side], 0.35, -1.0) + hips * Vector3(0.0, 0.0, -0.8)).normalized()
 
 
 func blend_hand(side: int, from: Hand, to: Hand, amount: float) -> void:

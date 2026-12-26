@@ -80,6 +80,9 @@ var _has_helmet := true
 var _bivy_size := 1.0
 var _goggles_down := false
 var _blown_up := 0.0
+## The crampons carried, and those there are single ones of
+var _spikes: StringName = &""
+var _apart: StringName = &""
 
 
 func _init(climber: ClimberModel) -> void:
@@ -111,10 +114,11 @@ func update(sense: ClimberSense) -> void:
 	model.wear_extra(&"eyes", eyes)
 	var map_out := sense.is_set(ClimberSense.MAP) or not sense.carries(GameEnums.GearType.TOPO_MAP)
 	model.wear_extra(&"map", &"" if map_out else StringName("map_pocket_%s" % _layer))
-	var spikes: StringName = &""
-	if sense.footwear == GameEnums.Footwear.CRAMPONS:
-		spikes = _kind(sense, GameEnums.GearType.CRAMPONS, CRAMPONS, &"crampons_hybrid")
-	model.wear_extra(&"crampons", spikes)
+	_spikes = _kind(sense, GameEnums.GearType.CRAMPONS, CRAMPONS, &"")
+	if _spikes == &"" and sense.footwear == GameEnums.Footwear.CRAMPONS:
+		_spikes = &"crampons_hybrid"
+	if sense.activity == ClimberSense.Activity.GEAR and not sense.is_set(ClimberSense.ONTO_SKIS):
+		_take_apart(_spikes if _spikes != &"" else &"crampons_hybrid")
 	_blow_up_airbag(sense)
 
 
@@ -130,7 +134,8 @@ func _dress(sense: ClimberSense) -> void:
 		&"head", &"buff",
 		StringName("jacket_%s" % layer), StringName("trousers_%s" % layer),
 		gloves,
-		&"boots_ski" if sense.carries(GameEnums.GearType.SKIS) else &"boots",
+		# (also when the bindings are torn out: the boots stay on)
+		&"boots_ski" if sense.gear != null and sense.gear.get_item(GameEnums.GearType.SKIS) != null else &"boots",
 		helmet if helmet != &"" else &"hat",
 		pack, StringName("straps_%s" % layer),
 	]
@@ -260,10 +265,10 @@ func place(sense: ClimberSense, pose: ClimberPose) -> void:
 					if pose.holds(&"axe"):
 						prop = &""
 				&"rope":
-					if _rope_is_out(sense):
+					if _rope_is_out(sense) or pose.holds(&"rope_hank"):
 						prop = &""
 				&"crampons":
-					if sense.footwear == GameEnums.Footwear.CRAMPONS or pose.holds(&"crampons_stowed"):
+					if _off_the_pack(sense, pose):
 						prop = &""
 				&"shovel":
 					if pose.holds(&"shovel"):
@@ -280,9 +285,69 @@ func place(sense: ClimberSense, pose: ClimberPose) -> void:
 			if spot == &"bivy":
 				at = at * Transform3D(Basis.from_scale(Vector3.ONE * _bivy_size), Vector3.ZERO)
 		model.show_prop(StringName("pack_" + spot), prop, at)
+	_put_on_crampons(sense, pose)
 	model.show_prop(&"left_ski", &"ski" if on_skis else &"", model.rig.sole(ClimberPose.LEFT) * pose.feet[0].ski)
 	model.show_prop(&"right_ski", &"ski" if on_skis else &"", model.rig.sole(ClimberPose.RIGHT) * pose.feet[1].ski)
 	model.show_prop(&"board", &"board" if on_board else &"", _board_under(pose) if on_board else Transform3D.IDENTITY)
+
+
+## Where a foot's crampon is: the pose knows better than the footwear while they
+## are being changed
+func _crampon_of(sense: ClimberSense, foot: ClimberPose.Foot) -> ClimberPose.Crampon:
+	if foot.crampon != ClimberPose.Crampon.AS_WORN:
+		return foot.crampon
+	return ClimberPose.Crampon.ON if sense.footwear == GameEnums.Footwear.CRAMPONS else ClimberPose.Crampon.STOWED
+
+
+func _off_the_pack(sense: ClimberSense, pose: ClimberPose) -> bool:
+	return pose.holds(&"crampons_stowed") or _crampon_of(sense, pose.feet[0]) != ClimberPose.Crampon.STOWED \
+			or _crampon_of(sense, pose.feet[1]) != ClimberPose.Crampon.STOWED
+
+
+## The pair is worn as one; on one boot alone it is a single one
+func _put_on_crampons(sense: ClimberSense, pose: ClimberPose) -> void:
+	var left := _crampon_of(sense, pose.feet[0]) == ClimberPose.Crampon.ON
+	var right := _crampon_of(sense, pose.feet[1]) == ClimberPose.Crampon.ON
+	model.wear_extra(&"crampons", _spikes if left and right else &"")
+	model.wear_extra(&"left_crampon", &"crampon_left" if left and not right else &"")
+	model.wear_extra(&"right_crampon", &"crampon_right" if right and not left else &"")
+
+
+## Single crampons out of the pair that is worn: to wear on one boot alone, and as
+## props to lie in the snow, their origin under the ankle
+func _take_apart(pair: StringName) -> void:
+	if _apart == pair or not model.parts.has(pair):
+		return
+	_apart = pair
+	var surface := (model.parts[pair] as Mesh).surface_get_arrays(0)
+	var loose := surface.duplicate()
+	loose[Mesh.ARRAY_BONES] = null
+	loose[Mesh.ARRAY_WEIGHTS] = null
+	var worn_at: PackedVector3Array = surface[Mesh.ARRAY_VERTEX]
+	var corners: PackedInt32Array = surface[Mesh.ARRAY_INDEX]
+	for side in 2:
+		var s := ClimberPose.SIDE[side]
+		var sole := model.rig.rest_sole(side)
+		var places := PackedVector3Array()
+		places.resize(worn_at.size())
+		for i in worn_at.size():
+			places[i] = worn_at[i] - sole
+		var own := PackedInt32Array()
+		for i in range(0, corners.size(), 3):
+			if worn_at[corners[i]].x * s > 0.0:
+				own.push_back(corners[i])
+				own.push_back(corners[i + 1])
+				own.push_back(corners[i + 2])
+		var key: StringName = &"crampon_left" if side == ClimberPose.LEFT else &"crampon_right"
+		surface[Mesh.ARRAY_INDEX] = own
+		var worn := ArrayMesh.new()
+		worn.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, surface)
+		model.parts[key] = worn
+		loose[Mesh.ARRAY_INDEX] = own
+		loose[Mesh.ARRAY_VERTEX] = places
+		var single := ArrayMesh.new()
+		single.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, loose)
+		model.props[key] = single
 
 
 func _rope_is_out(sense: ClimberSense) -> bool:

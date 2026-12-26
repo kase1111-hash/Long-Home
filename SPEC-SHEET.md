@@ -622,10 +622,10 @@ Players don't "level up." They learn:
 
 | System Variable | UI Expression |
 |-----------------|---------------|
-| Fatigue | Breathing audio, camera sway, delayed inputs |
-| Cold exposure | Frost on screen edges, shivering animations |
+| Fatigue | Breathing audio, camera sway, delayed inputs; a hanging head, a heaving chest |
+| Cold exposure | Frost on screen edges, shivering; stiff hands on boots and rope |
 | Hydration | Hand animation clumsiness |
-| Injury | Localized effects |
+| Injury | Localized effects; a hurt leg limps |
 
 **Explicit info only appears when player stops and "checks themselves."**
 
@@ -1269,7 +1269,9 @@ camp at an alpine start (05:00), fresh, climb to the summit, then get home.
 - **Heart.** Heard only above a tension of 0.4, from 84 to 156 beats a minute: a slide that is
   unstable or lost, a fall, being carried or buried. It rises at once and settles over seconds.
   The slide's "warning" cues are this, never a tone: the spec asks for terrain cues only.
-- **Footsteps.** One per animation step. The sound is the surface's, replaced by crampons on ice
+- **Footsteps.** One for every foot the climber's animation puts down, so what is heard is what is
+  seen; up a crevasse's wall and on the rope the sounds follow the metres climbed or let down
+  instead. The sound is the surface's, replaced by crampons on ice
   and firm snow, and overlaid by crampon scrape on rock and scree. A downclimb plants the axe on
   every other step.
 - **Speed.** Slide, ski and air-rush loops rise in level and pitch with speed; the axe-drag loop
@@ -1293,7 +1295,7 @@ The game continuously records run data for post-game analysis and replay.
 
 | Data Type | Frequency | Purpose |
 |-----------|-----------|---------|
-| Player State | 30 fps | Position, velocity, movement state |
+| Player State | 30 fps | Position, velocity, movement state, footwear, what the body was doing and how tired, hurt and cold it was |
 | Camera State | 30 fps | Drone position, shot intent |
 | Events | On occurrence | Slides, falls, rope deployments, decisions |
 | Audio State | Snapshots | For reconstruction |
