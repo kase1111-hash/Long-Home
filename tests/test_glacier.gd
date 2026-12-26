@@ -225,7 +225,9 @@ func _check_live(terrain: Object) -> void:
 	player.rotation.y = atan2(across.x, across.y)  # face -across: toward the crevasse (model faces -Z)
 	var found: bool = system.probe_ahead(glacier)
 	_expect(found and bridge.probed, "probing finds the hidden crevasse ahead")
-	_expect(terrain.find_children("ProbeHole", "", true, false).size() > 0, "the shaft leaves a hole in the snow")
+	var marks := _probe_marks(terrain)
+	_expect(marks.size() == 1, "the shaft leaves a hole in the snow")
+	var mark_at: Vector3 = marks[0].global_position if not marks.is_empty() else Vector3.ZERO
 	player.rotation.y = atan2(-across.x, -across.y)
 	_expect(not system.probe_ahead(glacier), "probing the other way finds firm snow")
 
@@ -262,6 +264,9 @@ func _check_live(terrain: Object) -> void:
 	_expect(system.in_crevasse == bridge, "the climber is down in the crevasse (%.1f m below the lip)" % (bridge.lip_height_at(mid) - player.global_position.y))
 	var cell: Object = terrain.get_cell_at(Vector3(mid.x, 0, mid.y))
 	_expect(cell != null and cell.surface_type != ICE, "the bottom is the fallen bridge's soft debris")
+	_expect(mark_at.y - terrain.get_height_at(mark_at) > 0.3, "the snow that was probed is gone (%.1f m)" % (mark_at.y - terrain.get_height_at(mark_at)))
+	_expect(_probe_marks(terrain).is_empty(), "and the probe hole with it: none is left over the slot")
+	_expect((system.to_save()["probe_holes"] as PackedVector2Array).is_empty(), "nor in the save")
 
 	# --- Climbing out with axe and crampons
 	if system.in_crevasse == bridge and player.current_state != _enums.PlayerMovementState["INCAPACITATED"]:
@@ -279,6 +284,8 @@ func _check_live(terrain: Object) -> void:
 			"axe and crampons: the climber climbs out over the lip (%.1f m from the slot)" % bridge.distance_to(out))
 		_expect(player.global_position.y > bridge.lip_height_at(out) - 1.0, "and stands on the surface again")
 		_expect(not run.get_decisions_by_type("crevasse_climbed_out").is_empty(), "the climb out is in the run's history")
+
+	_check_marks_on_changed_ground(terrain, system)
 
 	# --- Without axe and crampons: trapped until rescued
 	var open = _gentle_crevasse(terrain, false)
@@ -298,6 +305,35 @@ func _check_live(terrain: Object) -> void:
 		_expect(run.is_complete and run.outcome == _enums.ResolutionType["RESCUE"] and run.end_cause.contains("crevasse"),
 			"with nothing to climb with, the climber waits for a rescue (%s)" % run.end_cause)
 	Engine.time_scale = 1.0
+
+
+## Probe holes where the ground changes as an avalanche changes it: a slab
+## slides off with the snow, debris comes to rest on it, or it only settles
+func _check_marks_on_changed_ground(terrain: Object, system: Object) -> void:
+	var line: PackedVector2Array = terrain.glacier.centreline
+	var at: Vector2 = line[line.size() / 2]
+	for case in [[-0.5, false, "a slab takes the probe hole in it along"], [0.15, false, "debris buries the probe hole under it"],
+			[-0.15, true, "a probe hole stays on snow that only settles"]]:
+		system._leave_probe_hole(at)
+		var delta: float = case[0]
+		terrain.edit_heights(at, 5.0, func(_p: Vector2) -> float: return delta)
+		var marks := _probe_marks(terrain)
+		var saved: PackedVector2Array = system.to_save()["probe_holes"]
+		var kept: bool = case[1]
+		_expect(marks.size() == int(kept) and saved.size() == int(kept), "%s (%d left, %d in the save)" % [case[2], marks.size(), saved.size()])
+		if kept and not marks.is_empty():
+			var gap: float = marks[0].global_position.y - terrain.get_height_at(marks[0].global_position)
+			_expect(gap > 0.0 and gap < 0.03, "and lies on it (%.2f m above)" % gap)
+
+
+## The probe holes to be seen on the mountain (told by their mesh: Godot
+## renames a second "ProbeHole" beside the first)
+func _probe_marks(terrain: Object) -> Array[Node3D]:
+	var marks: Array[Node3D] = []
+	for node in terrain.get_children():
+		if node is MeshInstance3D and node.mesh is CylinderMesh and not node.is_queued_for_deletion():
+			marks.append(node)
+	return marks
 
 
 func GameStateManager_active() -> bool:

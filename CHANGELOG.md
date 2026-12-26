@@ -69,6 +69,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its climber is placed, and the fatal conditions still read the one who had frozen: the next
   descent, or a saved one picked up with Continue, could end before it began.
 - Pausing again within a fraction of a second of going on left the game paused with no menu.
+- A probe hole stayed in the air when the snow it was in fell into the crevasse or slid off with
+  an avalanche, and one buried by debris came back on top of it with Continue. It now goes with
+  its snow.
 
 ### Added (around the descent)
 
