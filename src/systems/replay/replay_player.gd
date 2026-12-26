@@ -179,7 +179,9 @@ func _show() -> void:
 	var a := frames[_frame_index]
 	var b := frames[mini(_frame_index + 1, frames.size() - 1)]
 	var t := clampf((current_timestamp - a.timestamp) / maxf(b.timestamp - a.timestamp, 0.001), 0.0, 1.0)
-	stage.show_frame(a, b, t)
+	# (the body moves at the pace of the recording, and stands still with it)
+	var speed := 1.0 if (is_fatal_run or in_fatal_section) else playback_speed
+	stage.show_frame(a, b, t, speed if state == PlaybackState.PLAYING else 0.0)
 
 
 ## Index of the last frame at or before a time (binary search)
@@ -225,6 +227,7 @@ func toggle() -> void:
 
 func _pause() -> void:
 	state = PlaybackState.PAUSED
+	_show()
 	playback_paused.emit()
 
 
@@ -234,6 +237,7 @@ func _complete() -> void:
 		in_fatal_section = false
 		controls_changed.emit()
 	state = PlaybackState.PAUSED
+	_show()
 	playback_completed.emit()
 
 

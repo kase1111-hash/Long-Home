@@ -34,6 +34,10 @@ const STATUS_INTERVAL := 2.0
 const FADE_OUT := 0.25
 const FADE_IN := 0.6
 
+## Things with a material of their own that are hidden at first join this group,
+## to be drawn once by rehearse()
+const DRAW_AHEAD := &"draw_ahead"
+
 ## Arrows, ticks and circles that Godot's own font does not have
 const SYMBOLS_FONT := "res://assets/fonts/symbols.ttf"
 
@@ -333,10 +337,10 @@ func _fade_sound(from: float, to: float, seconds: float) -> Tween:
 	return _fade
 
 
-## Draw one flake, drop and puff of everything that can fly, tiny, in front of
-## the camera while the note still covers it. A browser makes the program that
-## draws a thing when it is first seen, and that stops the game for a moment:
-## better now than in the first glissade.
+## Draw one flake, drop and puff of everything that can fly, and a bit of all in
+## the group DRAW_AHEAD, tiny, in front of the camera while the note still covers
+## it. A browser makes the program that draws a thing when it is first seen, and
+## that stops the game for a moment: better now than in the first glissade.
 func rehearse(world: Node) -> void:
 	var camera := get_viewport().get_camera_3d()
 	if camera == null:
@@ -361,6 +365,20 @@ func rehearse(world: Node) -> void:
 		camera.add_child(one)
 		one.position = Vector3(0.0, 0.0, -2.0)
 		stand_ins.append(one)
+	# And of whatever is not out yet but will be, like the rope
+	for node in get_tree().get_nodes_in_group(DRAW_AHEAD):
+		var hidden := node as GeometryInstance3D
+		if hidden == null or hidden.material_override == null:
+			continue
+		var bit := MeshInstance3D.new()
+		var box := BoxMesh.new()
+		box.size = Vector3.ONE * 0.002
+		bit.mesh = box
+		bit.material_override = hidden.material_override
+		bit.cast_shadow = hidden.cast_shadow
+		camera.add_child(bit)
+		bit.position = Vector3(0.0, 0.0, -2.0)
+		stand_ins.append(bit)
 	for i in 2:
 		await get_tree().process_frame
 	for one in stand_ins:

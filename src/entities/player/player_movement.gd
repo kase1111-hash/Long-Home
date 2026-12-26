@@ -34,6 +34,15 @@ var max_walk_slope: float = PlayerController.DOWNCLIMB_ENTER_SLOPE
 ## Surface distance of one downclimbing move (a placement and a step)
 var downclimb_move_length: float = 0.45
 
+## Degrees at which a climber turns to face the slope, and at which they turn
+## side-on again
+const FACE_IN_FROM := 45.0
+const FACE_IN_UNTIL := 41.0
+
+## How far across the slope a heading has to point (0 straight up or down it, 1
+## level) for a climber standing side-on to turn that way
+const SIDE_ON_FROM := 0.35
+
 ## Fatigue per metre of height lost or gained while downclimbing
 var downclimb_fatigue_per_metre: float = 0.003
 
@@ -65,6 +74,9 @@ var fatigue_distance: float = 10.0
 ## Phase of the downclimbing placement cycle (radians)
 var climb_phase: float = 0.0
 
+## On a face steep enough to turn in to it
+var _faces_in: bool = false
+
 ## Height at the last downclimbing fatigue tick
 var _climb_reference_height: float = NAN
 
@@ -84,6 +96,7 @@ func reset() -> void:
 	distance_accumulator = 0.0
 	slope_factor = 1.0
 	climb_phase = 0.0
+	_faces_in = false
 	_climb_reference_height = NAN
 
 
@@ -385,13 +398,18 @@ func _orient_on_face(heading: Vector3, delta: float) -> void:
 		return
 	var downhill := cell.slope_direction
 	var target := Vector3.ZERO
-	if cell.slope_angle >= 45.0:
-		target = -downhill  # Face in
+	_faces_in = cell.slope_angle >= (FACE_IN_UNTIL if _faces_in else FACE_IN_FROM)
+	if _faces_in:
+		target = -downhill
 	else:
-		# Side-on: whichever side is nearer the way we are going (or facing)
+		# Side-on: toward the way we are going, when that is across the slope.
+		# Straight up or down, stay on the side we are on: the slope wavers
+		# from cell to cell, and the climber would spin on the spot with it.
 		var side := downhill.cross(Vector3.UP).normalized()
-		var reference := heading if heading.length_squared() > 0.01 else player.get_facing_direction()
-		target = side if side.dot(reference) >= 0.0 else -side
+		var toward := side.dot(heading)
+		if absf(toward) < SIDE_ON_FROM:
+			toward = side.dot(player.get_facing_direction())
+		target = side if toward >= 0.0 else -side
 	_turn_toward(yaw_facing(target), turn_speed * 0.5, delta)
 
 

@@ -56,7 +56,8 @@ src/
 ├── core/               # Singletons, data classes (EventBus, ServiceLocator, RunContext)
 │   └── data/           # Core data structures (RunContext, BodyState, GearState, etc.)
 ├── entities/
-│   └── player/         # Player controller, components, surface particles (10 files)
+│   └── player/         # Player controller, components, surface particles
+│       └── climber/    # The climber as seen: model, outfit, pose, one file per kind of movement
 ├── systems/            # Game systems
 │   ├── descent_goal.gd # Base camp marker + run completion (win condition; retreats on a full route)
 │   ├── summit_goal.gd  # Summit cairn + full-route summit check
@@ -87,7 +88,9 @@ src/
 ├── data/               # Gear and mountain databases (2 files)
 └── scenes/             # Scene management (1 file)
 assets/audio/           # Every sound effect: <folder>/<id>_<NN>.wav (+ .import); see its README
+assets/climber/         # climber.glb: the climber with all clothes and gear (made by tools/climber)
 assets/fonts/           # symbols.ttf: characters Godot's own font lacks, for the browser build
+tools/climber/          # The scripts that build the climber (Python + bpy); the README is the contract
 tools/sfx/              # The synthesizer that renders assets/audio (Python + numpy)
 tools/web/              # The browser build: build.py, export preset, the page around the game
 tests/                  # Godot-native checks (check_scripts, smoke_goal, ui_tour,
@@ -292,6 +295,23 @@ in the 3D world; `tests/smoke_full_route.gd` asserts there is no `Label3D` on th
   that moment, its own camera), `ReplayScreen` is the controls. `Main._show_replay` / `_hide_replay` put them up
   and take them down; `end()` restores everything `begin()` took. `HighlightGenerator` picks
   highlights by the spec's rules (SPEC-SHEET 17).
+- **The climber as seen** (`src/entities/player/climber/`). There are no clips: every frame a
+  pose is computed and the skeleton bent into it. `PlayerAnimationController` reads
+  `ClimberSense` (what the body is doing: an `Activity`, slope, speed, what is carried), runs
+  the `ClimberActivity` for it (`ClimberGait`, `ClimberClimbing`, `ClimberSliding`,
+  `ClimberAvalanche`, `ClimberSkiing`, `ClimberRopeWork`, `ClimberStopped`), eases between two
+  of them, lays `ClimberOverlays` over the result (breath, cold, tiredness, injuries, map) and
+  gives the `ClimberPose` to `ClimberRig` (two-bone reach for arms and legs). Feet that are down
+  are kept in the world, not in the pose. `ClimberActivity`'s header has the rules.
+  - *Nothing may ask for a random number or read input here*: a replay shows the same climber
+    from the record alone (`ClimberSense.to_record`, in every recorded frame as `body`).
+  - `ClimberOutfit` dresses the climber in what `GearState` says is carried, and dresses anew
+    when that changes (it polls: nothing signals it). Variants are told apart by weight, so a
+    new item in `gear_database.gd` needs a row in its tables; `test_climber` says when a part
+    is missing. What is worn is merged into one mesh (one surface to draw, not twenty).
+  - Colours are texels of a small strip: `ClimberModel.recolour({&"jacket_main": Color.TEAL})`.
+    `climber.glb`, `climber_palette.gd` and `climber_places.gd` are written by the same run of
+    `tools/climber/build.py` and only fit each other.
 - **A run that is over.** The replay moves the real climber node about, so nothing may take a
   climber for a live one unless a run is going: gate on `GameStateManager.is_run_active()`
   (as `FatalityDetector`, `FatalEventManager`, `AvalancheSystem`, `CrevasseSystem`,
@@ -315,7 +335,8 @@ to the page through `window.longHome`. Browser facts it rests on:
 - No system fonts: a new symbol on a screen has to be in Godot's own font or in
   `assets/fonts/symbols.ttf` (`test_browser.gd` checks every text in `src/`).
 - A shader is compiled when it is first drawn, which stops the game for a moment: `rehearse`
-  draws every particle effect once before the descent starts.
+  draws every particle effect once before the descent starts, and whatever is in the group
+  `draw_ahead` (join it with anything that has a material of its own and is hidden at first).
 
 ## Common Commands
 
@@ -348,6 +369,13 @@ godot --headless --audio-driver Dummy --path . -s res://tests/test_audio.gd     
 godot --headless --audio-driver Dummy --path . -s res://tests/test_front_end.gd      # logbook, settings, controls, the day, save/continue, timer, drone
 godot --headless --audio-driver Dummy --path . -s res://tests/test_replay.gd         # recording, replay, highlights, fatal-run rules
 godot --headless --audio-driver Dummy --path . -s res://tests/test_browser.gd        # BrowserHost, with a stand-in page
+godot --headless --audio-driver Dummy --path . -s res://tests/test_climber.gd        # the climber: parts for every loadout, poses, planted feet
+
+# Pictures of the climber in any movement (its header lists the scenes and options)
+godot --path . -s res://tests/climber_studio.gd -- --scenes=walk,downhill --out=/tmp/climber.png
+
+# Rebuild the climber's model after a change in tools/climber (needs `pip install bpy`)
+python3 tools/climber/build.py
 godot --headless --audio-driver Dummy --path . -s res://tests/test_continue.gd -- --phase=save      # then the same with
 godot --headless --audio-driver Dummy --path . -s res://tests/test_continue.gd -- --phase=continue  # --phase=continue (two launches)
 xvfb-run -a -s "-screen 0 1280x720x24" godot --path . --rendering-driver opengl3 \
@@ -396,7 +424,7 @@ Godot 4.2 gotchas that bit this project:
 - Collision shapes must be scaled uniformly: the terrain `HeightMapShape3D` scaled (2, 1, 2)
   flipped contact normals and stopped fast bodies dead (heights are now pre-divided instead)
 - A child's `_ready()` cannot `add_child` to its parent (the parent is still adding children);
-  use `call_deferred` (see the gear meshes in `player_animation_controller.gd`)
+  use `call_deferred`
 - Kinematic vertical moves on steep floors: asking for more drop than the slope gives presses
   the body into the face and the physics slides the excess downhill (follow the terrain height
   change instead, as `PlayerMovement._update_downclimbing` does)
@@ -488,6 +516,8 @@ print("[SystemName] Debug message")
 |------|-----------|
 | Player mechanics | `src/entities/player/player_controller.gd`, `player_movement.gd`, `player_state_machine.gd` |
 | Footing, slips, friction numbers | `src/entities/player/traction_model.gd`, `posture_system.gd` |
+| How the climber looks | `src/entities/player/climber/climber_outfit.gd`, `climber_model.gd`; parts, colours: `tools/climber/` |
+| How the climber moves | `src/entities/player/player_animation_controller.gd`, `climber/climber_sense.gd`, `climber/climber_*.gd`; pictures: `tests/climber_studio.gd` |
 | Skis and splitboard | `src/entities/player/ski_physics.gd` (gear in `gear_database.gd`, `gear_state.gd`) |
 | Rope, anchors, rappels | `src/systems/rope/rope_service.gd`, `rappel_controller.gd`, `anchor_detector.gd` |
 | Adding events | `src/core/event_bus.gd` |

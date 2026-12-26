@@ -118,6 +118,7 @@ func begin(recording: RecordingService.RecordingData, run: RunContext) -> bool:
 	player.visible = true
 	if _animation != null:
 		_animation.process_mode = Node.PROCESS_MODE_ALWAYS
+		_animation.begin_replay(_gear_of(recording))
 	if _effects != null:
 		_effects.process_mode = Node.PROCESS_MODE_ALWAYS
 	# The drone itself stays out of its own film
@@ -159,6 +160,7 @@ func end() -> void:
 		player.process_mode = _saved.get("player_process", Node.PROCESS_MODE_INHERIT)
 	if is_instance_valid(_animation):
 		_animation.process_mode = _saved.get("animation_process", Node.PROCESS_MODE_INHERIT)
+		_animation.end_replay()
 	if is_instance_valid(_effects):
 		_effects.process_mode = _saved.get("effects_process", Node.PROCESS_MODE_INHERIT)
 		_effects.stop()
@@ -184,8 +186,9 @@ func end() -> void:
 # SHOWING A MOMENT
 # =============================================================================
 
-## Show the moment a share t (0-1) of the way from recorded frame a to frame b
-func show_frame(a: RecordingService.RecordedFrame, b: RecordingService.RecordedFrame, t: float) -> void:
+## Show the moment a share t (0-1) of the way from recorded frame a to frame b.
+## speed: how fast the recording is going by (1 as it was, 0 standing still)
+func show_frame(a: RecordingService.RecordedFrame, b: RecordingService.RecordedFrame, t: float, speed: float = 1.0) -> void:
 	if not is_open or not is_instance_valid(player):
 		return
 	# A long way between two frames is a jump (the climber was moved, not
@@ -206,6 +209,8 @@ func show_frame(a: RecordingService.RecordedFrame, b: RecordingService.RecordedF
 	player.smooth_velocity = player.velocity
 	player.footwear = (nearer.footwear if nearer.footwear < GameEnums.Footwear.size() else 0) as GameEnums.Footwear
 	player.current_cell = _terrain.get_cell_at(shown_position)
+	if is_instance_valid(_animation):
+		_animation.show_recorded(nearer.body, nearer.body != Vector3i.ZERO, speed)
 	_set_state(nearer.movement_state)
 
 	# The drone's own take, when it was filming
@@ -219,6 +224,12 @@ func show_frame(a: RecordingService.RecordedFrame, b: RecordingService.RecordedF
 	_show_sky(shown_time)
 	if _snap_camera:
 		_place_camera(1.0)
+
+
+## What the climber of a recording had on and with them (null: not recorded)
+func _gear_of(recording: RecordingService.RecordingData) -> GearState:
+	var kept: Variant = recording.metadata.get("gear")
+	return GearState.from_save(kept) if kept is Dictionary else null
 
 
 ## The climber's movement state, told to its animation the way the

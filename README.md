@@ -87,7 +87,8 @@ As a first-person mountain survival experience, Long-Home combines realistic ter
 
 - [Godot Engine 4.2.x](https://godotengine.org/download) (developed and tested with 4.2.2; the
   project uses the Forward+ renderer but also runs with the Compatibility/OpenGL 3 renderer)
-- No external assets are required: terrain, sky, clouds, distant ranges, particles, the climber and base camp are all procedural
+- No external assets are required: terrain, sky, clouds, distant ranges, particles and base camp are
+  procedural; the climber, the clothes and the gear are built by the scripts in `tools/climber`
 
 ### Installation
 
@@ -222,6 +223,10 @@ godot --headless --audio-driver Dummy --path . -s res://tests/test_browser.gd
 # Watching a run again: the recording, the replay on the mountain and its controls, highlights,
 # the rules for a run that ended in a fatal event, and that a run that is over stays over
 godot --headless --audio-driver Dummy --path . -s res://tests/test_replay.gd
+
+# The climber: every loadout has its parts, every movement gives a sound pose, planted feet
+# stay where they are, and a recording keeps what a replay has to show
+godot --headless --audio-driver Dummy --path . -s res://tests/test_climber.gd
 
 # Continue after the game has been closed: two launches, in this order (add --full-route to
 # both to save part-way up a full route). An avalanche and a fallen snow bridge are saved too
@@ -600,13 +605,13 @@ Long-Home/
 │   │       ├── player_controller.gd  # Main CharacterBody3D
 │   │       ├── player_movement.gd    # Movement physics
 │   │       ├── player_input.gd       # Input handling
-│   │       ├── player_animation_controller.gd
+│   │       ├── player_animation_controller.gd  # Which animation, and when
+│   │       ├── climber/              # The climber: model, outfit, poses, one file per kind of movement
 │   │       ├── player_camera.gd      # Third-person chase camera
-│   │       └── player.tscn           # Procedural climber model
+│   │       ├── player.tscn
 │   │       ├── player_state_machine.gd
 │   │       ├── posture_system.gd     # Stance & posture
-│   │       ├── footstep_system.gd    # Footstep audio
-│   │       └── animation_data.gd
+│   │       └── footstep_system.gd    # Footstep audio
 │   │
 │   ├── systems/                      # Game mechanics
 │   │   ├── planning/                 # Guidebook survey, alpine grades, book times, route scoring
@@ -658,9 +663,11 @@ Long-Home/
 │
 ├── assets/
 │   ├── audio/                        # Every sound effect, as <id>_<NN>.wav (see its README)
+│   ├── climber/                      # The climber with all clothes and gear, one file
 │   └── fonts/                        # A few symbols for the browser build, which has no system fonts
 │
 ├── tools/
+│   ├── climber/                      # The scripts that build assets/climber (Python + Blender's bpy)
 │   ├── sfx/                          # The synthesizer that renders assets/audio (Python + numpy)
 │   └── web/                          # The browser build: build.py and the page around the game
 │
@@ -672,7 +679,8 @@ Long-Home/
 ├── tests/                            # Godot-native checks (check_scripts, smoke_goal, ui_tour,
 │                                     # screenshot_tour, test_route_scoring, smoke_full_route,
 │                                     # test_scatter, test_glacier, test_avalanche, test_audio,
-│                                     # test_front_end, test_continue, test_replay, test_browser)
+│                                     # test_front_end, test_continue, test_replay, test_browser,
+│                                     # test_climber)
 │                                     # and Python validators
 ├── SPEC-SHEET.md                     # Complete game specification
 ├── PROGRAMMING-ROADMAP.md            # Implementation guide

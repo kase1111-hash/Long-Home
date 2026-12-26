@@ -424,6 +424,15 @@ func get_stability() -> float:
 	return clampf(stability, 0.15, 1.0)
 
 
+## Down after a crash on the spot, and for how many seconds more
+func is_down() -> bool:
+	return _recovery > 0.0
+
+
+func get_recovery_left() -> float:
+	return _recovery
+
+
 func get_debug_info() -> Dictionary:
 	return {
 		"speed": speed,

@@ -60,6 +60,9 @@ class RecordedFrame:
 	var movement_state: GameEnums.PlayerMovementState
 	## What was on the climber's feet (GameEnums.Footwear)
 	var footwear: int = 0
+	## What the climber's body was doing, for the animation to show again
+	## (ClimberSense.to_record()). Zero in recordings from before it was kept.
+	var body := Vector3i.ZERO
 	## The film crew's drone camera: where it was, which way it looked
 	## (global rotation, radians) and its field of view (0: no camera)
 	var camera_position: Vector3
@@ -75,6 +78,7 @@ class RecordedFrame:
 			"pr": player_rotation,
 			"ms": movement_state,
 			"fw": footwear,
+			"bd": [body.x, body.y, body.z],
 			"cp": [camera_position.x, camera_position.y, camera_position.z],
 			"cr": [camera_rotation.x, camera_rotation.y, camera_rotation.z],
 			"cf": camera_fov,
@@ -96,6 +100,8 @@ class RecordedFrame:
 		frame.camera_rotation = Vector3(cr[0], cr[1], cr[2])
 		frame.camera_fov = data.get("cf", 0.0)
 		frame.footwear = data.get("fw", 0)
+		var bd: Array = data.get("bd", [0, 0, 0])
+		frame.body = Vector3i(bd[0], bd[1], bd[2])
 		frame.is_keyframe = data.get("kf", false)
 		return frame
 
@@ -196,6 +202,7 @@ class RecordingData:
 		var yaws := PackedFloat32Array()
 		var states := PackedByteArray()
 		var feet := PackedByteArray()
+		var bodies := PackedInt32Array()
 		var camera_positions := PackedVector3Array()
 		var camera_rotations := PackedVector3Array()
 		var camera_fovs := PackedFloat32Array()
@@ -205,6 +212,7 @@ class RecordingData:
 		yaws.resize(count)
 		states.resize(count)
 		feet.resize(count)
+		bodies.resize(count * 3)
 		camera_positions.resize(count)
 		camera_rotations.resize(count)
 		camera_fovs.resize(count)
@@ -216,6 +224,9 @@ class RecordingData:
 			yaws[i] = frame.player_rotation
 			states[i] = int(frame.movement_state)
 			feet[i] = frame.footwear
+			bodies[i * 3] = frame.body.x
+			bodies[i * 3 + 1] = frame.body.y
+			bodies[i * 3 + 2] = frame.body.z
 			camera_positions[i] = frame.camera_position
 			camera_rotations[i] = frame.camera_rotation
 			camera_fovs[i] = frame.camera_fov
@@ -233,6 +244,7 @@ class RecordingData:
 			"yaws": yaws,
 			"states": states,
 			"feet": feet,
+			"bodies": bodies,
 			"camera_positions": camera_positions,
 			"camera_rotations": camera_rotations,
 			"camera_fovs": camera_fovs,
@@ -253,6 +265,7 @@ class RecordingData:
 		var yaws: PackedFloat32Array = d["yaws"] if d.get("yaws") is PackedFloat32Array else PackedFloat32Array()
 		var states: PackedByteArray = d["states"] if d.get("states") is PackedByteArray else PackedByteArray()
 		var feet: PackedByteArray = d["feet"] if d.get("feet") is PackedByteArray else PackedByteArray()
+		var bodies: PackedInt32Array = d["bodies"] if d.get("bodies") is PackedInt32Array else PackedInt32Array()
 		var camera_positions: PackedVector3Array = d["camera_positions"] if d.get("camera_positions") is PackedVector3Array else PackedVector3Array()
 		var camera_rotations: PackedVector3Array = d["camera_rotations"] if d.get("camera_rotations") is PackedVector3Array else PackedVector3Array()
 		var camera_fovs: PackedFloat32Array = d["camera_fovs"] if d.get("camera_fovs") is PackedFloat32Array else PackedFloat32Array()
@@ -270,6 +283,8 @@ class RecordingData:
 			var state := int(states[i]) if i < states.size() else 0
 			frame.movement_state = (state if state < GameEnums.PlayerMovementState.size() else 0) as GameEnums.PlayerMovementState
 			frame.footwear = int(feet[i]) if i < feet.size() else 0
+			if i * 3 + 2 < bodies.size():
+				frame.body = Vector3i(bodies[i * 3], bodies[i * 3 + 1], bodies[i * 3 + 2])
 			frame.camera_position = camera_positions[i] if i < camera_positions.size() else Vector3.ZERO
 			frame.camera_rotation = camera_rotations[i] if i < camera_rotations.size() else Vector3.ZERO
 			frame.camera_fov = camera_fovs[i] if i < camera_fovs.size() else 0.0
@@ -439,6 +454,9 @@ func _record_frame(is_keyframe: bool) -> void:
 		frame.player_rotation = player.rotation.y
 		frame.movement_state = player.current_state
 		frame.footwear = int(player.footwear)
+		var animation := player.get_node_or_null("AnimationController") as PlayerAnimationController
+		if animation != null:
+			frame.body = animation.sense.to_record()
 
 	# Camera state: the film crew's drone, as it was looking
 	if is_instance_valid(drone_camera) and drone_camera.is_inside_tree() and record_camera_state:
@@ -489,6 +507,9 @@ func start_recording(run_context: RunContext = null) -> void:
 		if run_context.start_conditions:
 			current_recording.metadata["difficulty"] = run_context.start_conditions.get_difficulty_score()
 		current_recording.metadata["run_id"] = run_context.run_id
+		# What the climber set out with: a run picked up again keeps the first
+		if run_context.gear_state != null and not current_recording.metadata.has("gear"):
+			current_recording.metadata["gear"] = run_context.gear_state.to_save()
 
 	recording_started.emit()
 	print("[RecordingService] Recording started")

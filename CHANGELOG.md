@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (the climber)
+
+- **A new climber**, jointed from the toes to the fingers, in place of the capsules. They walk
+  with their feet planted, lean into the slope and use the axe as a stick on it, and move for
+  everything the game lets them do: climbing down facing in, glissading, tumbling, self-arrest,
+  skis and splitboard, building anchors and going down the rope, being carried and buried by an
+  avalanche, climbing out of a crevasse, resting, reading the map, putting on crampons.
+- **The body shows its condition**: breath, tiredness, cold and injuries can be seen in how the
+  climber stands and moves.
+- **Clothes and gear are modelled one by one** and are what was packed: three sets of layers,
+  gloves and mittens, helmets, packs, harness and rack, crampons, axes of three lengths, ropes,
+  skis, splitboard, shovel, airbag and the rest. What is not in use hangs on the pack; what is
+  lost or left behind on the mountain is gone from it.
+- `tools/climber` builds all of it (`assets/climber/climber.glb`) from Python with Blender's
+  `bpy`; the file is committed, and opens in Blender.
+- `tests/test_climber.gd` (every loadout has its parts, every movement gives a sound pose,
+  planted feet stay put) and `tests/climber_studio.gd` (pictures of any movement).
+
+### Changed (the climber)
+
+- The recording of a run keeps what the climber was doing and carrying, so a replay shows it.
+  Recordings from before still play.
+- A paused replay stands still.
+
+### Fixed (the climber)
+
+- Climbing down, the climber turned from side to side as the slope went over and under 45
+  degrees. They now stay turned to the face until it is clearly easier.
+
+### Removed
+
+- `AnimationData`, a table of clips nothing used.
+
 ### Added (in a browser)
 
 - **The game as a web page.** `python3 tools/web/build.py` builds it into `build/web`: plain
