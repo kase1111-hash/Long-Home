@@ -84,6 +84,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Out of an avalanche and through the mountain.** When a slide came to rest where a climber
+  stood who had got out of it, its debris raised the ground over them, and they fell under it to
+  their death. They are now lifted onto the debris.
 - **A death from cold no longer kills the next climber.** The new run is under way a moment before
   its climber is placed, and the fatal conditions still read the one who had frozen: the next
   descent, or a saved one picked up with Continue, could end before it began.
