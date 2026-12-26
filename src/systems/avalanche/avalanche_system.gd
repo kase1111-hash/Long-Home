@@ -142,7 +142,7 @@ var pending_restore: Dictionary = {}
 var _natural_clock: float = 0.0
 var _icefall_clock: float = 0.0
 var _signs_left: int = 12
-var _cracks: Array[Node3D] = []
+var _cracks: Array[ShootingCracks] = []
 var _rng := RandomNumberGenerator.new()
 
 
@@ -228,6 +228,8 @@ func _reset() -> void:
 func _resolve() -> bool:
 	if not is_instance_valid(terrain_service):
 		terrain_service = ServiceLocator.get_service("TerrainService") as TerrainService
+		if terrain_service != null:
+			terrain_service.terrain_updated.connect(_on_terrain_updated)
 	if not is_instance_valid(player):
 		player = ServiceLocator.get_service("PlayerController") as PlayerController
 	return terrain_service != null and player != null and player.is_inside_tree()
@@ -1124,8 +1126,8 @@ func _shake(amount: float) -> void:
 
 ## Dark crack lines racing out across the snow from the climber
 func _spawn_cracks(origin: Vector3) -> void:
-	var mesh := ArrayMesh.new()
-	var verts := PackedVector3Array()
+	var cracks := ShootingCracks.new()
+	cracks.name = "ShootingCracks"
 	var cell := terrain_service.get_cell_at(origin)
 	var down := Vector2(cell.slope_direction.x, cell.slope_direction.z).normalized() if cell != null else Vector2.DOWN
 	if down.length_squared() < 0.01:
@@ -1139,27 +1141,27 @@ func _spawn_cracks(origin: Vector3) -> void:
 		while travelled < length:
 			dir = dir.rotated(_rng.randf_range(-0.35, 0.35)).normalized()
 			var q := p + dir * 1.0
-			var side := Vector2(-dir.y, dir.x) * 0.04
-			var a := Vector3(p.x, terrain_service.get_height_at(Vector3(p.x, 0.0, p.y)) + 0.03, p.y)
-			var b := Vector3(q.x, terrain_service.get_height_at(Vector3(q.x, 0.0, q.y)) + 0.03, q.y)
-			var s3 := Vector3(side.x, 0.0, side.y)
-			verts.append_array([a - s3, b - s3, b + s3, a - s3, b + s3, a + s3])
+			cracks.add_piece(p, q, terrain_service)
 			p = q
 			travelled += 1.0
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = verts
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	var material := StandardMaterial3D.new()
-	material.albedo_color = Color(0.22, 0.27, 0.34)
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var instance := MeshInstance3D.new()
-	instance.name = "ShootingCracks"
-	instance.mesh = mesh
-	instance.material_override = material
-	add_child(instance)
-	_cracks.append(instance)
+	cracks.draw_lines()
+	add_child(cracks)
+	_cracks.append(cracks)
+
+
+## The ground has changed: a slab slid off, debris came to rest, a bridge
+## fell in. The cracks in that snow are gone with it
+func _on_terrain_updated() -> void:
+	var left: Array[ShootingCracks] = []
+	for cracks in _cracks:
+		if not is_instance_valid(cracks):
+			continue
+		cracks.follow_ground(terrain_service)
+		if cracks.ends.is_empty():
+			cracks.queue_free()
+		else:
+			left.append(cracks)
+	_cracks = left
 
 
 # =============================================================================
@@ -1197,6 +1199,66 @@ func get_activity_text() -> String:
 # =============================================================================
 # VISUALS
 # =============================================================================
+
+## The cracks of one warning: dark lines on the snow, in pieces of a metre
+class ShootingCracks extends MeshInstance3D:
+	## How far above the snow the lines lie, and half their width (metres)
+	const LIFT := 0.03
+	const HALF_WIDTH := 0.04
+	## Ground that drops further than this under a piece took the cracked snow
+	## with it (metres; the thinnest slabs are a little thicker)
+	const DROP := 0.1
+
+	## Where each piece begins and ends, two points a piece
+	var ends: PackedVector3Array = PackedVector3Array()
+
+	func _init() -> void:
+		var material := StandardMaterial3D.new()
+		material.albedo_color = Color(0.22, 0.27, 0.34)
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		material.cull_mode = BaseMaterial3D.CULL_DISABLED
+		material_override = material
+
+	func add_piece(from: Vector2, to: Vector2, terrain: TerrainService) -> void:
+		for p in [from, to]:
+			ends.append(Vector3(p.x, terrain.get_height_at(Vector3(p.x, 0.0, p.y)) + LIFT, p.y))
+
+	## Drop the pieces whose snow slid off or was buried; where it only
+	## settled, they stay on its surface
+	func follow_ground(terrain: TerrainService) -> void:
+		var left := PackedVector3Array()
+		for i in range(0, ends.size(), 2):
+			var from := ends[i]
+			var to := ends[i + 1]
+			var from_ground := terrain.get_height_at(from)
+			var to_ground := terrain.get_height_at(to)
+			var highest := maxf(from.y - from_ground, to.y - to_ground)
+			var lowest := minf(from.y - from_ground, to.y - to_ground)
+			if highest > DROP or lowest < 0.0:
+				continue
+			left.append(Vector3(from.x, from_ground + LIFT, from.z))
+			left.append(Vector3(to.x, to_ground + LIFT, to.z))
+		if left != ends:
+			ends = left
+			draw_lines()
+
+	func draw_lines() -> void:
+		mesh = null
+		if ends.is_empty():
+			return
+		var verts := PackedVector3Array()
+		for i in range(0, ends.size(), 2):
+			var a := ends[i]
+			var b := ends[i + 1]
+			var side := Vector3(a.z - b.z, 0.0, b.x - a.x).normalized() * HALF_WIDTH
+			verts.append_array([a - side, b - side, b + side, a - side, b + side, a + side])
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = verts
+		var lines := ArrayMesh.new()
+		lines.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		mesh = lines
+
 
 ## Powder cloud, tumbling blocks and the crown wall of one avalanche (its
 ## roar belongs to HazardAudioManager, which follows the same flow)

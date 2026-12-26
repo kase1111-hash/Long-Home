@@ -72,6 +72,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A probe hole stayed in the air when the snow it was in fell into the crevasse or slid off with
   an avalanche, and one buried by debris came back on top of it with Continue. It now goes with
   its snow.
+- The cracks that shoot across the snow as an avalanche warning stayed in the air when the slab
+  they were in slid off. What slides off or is buried now takes its cracks along.
 
 ### Added (around the descent)
 
