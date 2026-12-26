@@ -1346,6 +1346,7 @@ class AvalancheVisual extends Node3D:
 		cloud.scale_amount_min = 1.0
 		cloud.scale_amount_max = 2.5 + float(flow.size) * 0.8
 		var curve := Curve.new()
+		curve.max_value = 1.6  # Newer versions of Godot hold a curve to it
 		curve.add_point(Vector2(0.0, 0.5))
 		curve.add_point(Vector2(1.0, 1.6))
 		cloud.scale_amount_curve = curve

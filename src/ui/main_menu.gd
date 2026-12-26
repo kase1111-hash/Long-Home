@@ -51,6 +51,8 @@ func _setup_buttons() -> void:
 	logbook_button.pressed.connect(_on_logbook_pressed)
 	settings_button.pressed.connect(_on_settings_pressed)
 	quit_button.pressed.connect(_on_quit_pressed)
+	# A page is left by closing its tab
+	quit_button.visible = not OS.has_feature("web")
 
 	# Set version
 	version_label.text = "v0.1.0"

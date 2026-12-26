@@ -129,6 +129,32 @@ The quick start draws today's snowpack; `--avalanche=4` picks a day with that da
 Add `--full-route` to start a full route (up from base camp, then down) without beating the
 game first.
 
+### Play in a browser
+
+The game can be built as a web page, for trying it out without Godot:
+
+```bash
+python3 tools/web/build.py --serve
+```
+
+This makes `build/web` and serves it on your own machine; open the address it prints. The
+folder is plain files (about 19 MB) that any web host can serve. It needs Python 3.9 or newer
+and git, in a clone of the repository. The page has the controls, buttons that start a descent on any mountain without the
+menus, and **Copy test report**, which collects the build, the browser, the graphics card, where
+the climber is and the game's last messages for a bug report.
+
+The web version is made with Godot 4.7.2, which the script downloads the first time (about
+90 MB, 180 MB on a Mac, into `build/`): Godot 4.2's own web export only runs on servers that send special
+headers. The project itself stays with 4.2. What is different in a browser:
+
+- The picture is the Compatibility renderer's: no volumetric fog, for one.
+- The browser hands the mouse over after a click, and takes it back on `Esc`, which pauses. In
+  full screen the same `Esc` leaves full screen, so `P` pauses as well.
+- A mountain takes some seconds to load, and the page stands still meanwhile.
+- Progress is kept in the browser. A tab closed on a descent offers **Continue** next
+  time, unless another descent is already set aside.
+- There is no OBS connection, and no **Quit**.
+
 ### Running Tests
 
 The Godot-native checks need the `godot` binary on your `PATH` (a 4.2.x release build):
@@ -188,6 +214,10 @@ godot --headless --audio-driver Dummy --path . -s res://tests/test_audio.gd
 # rebinding and the gamepad, the day chosen at the hut and the weather that follows from it,
 # Save and Quit and Continue, the run timer and its splits, and the film crew's drone
 godot --headless --audio-driver Dummy --path . -s res://tests/test_front_end.gd
+
+# The browser build's own part (BrowserHost), with a stand-in for the page: the mouse taken away,
+# a tab hidden or closed and the descent picked up again, a click beside the game, long waits
+godot --headless --audio-driver Dummy --path . -s res://tests/test_browser.gd
 
 # Watching a run again: the recording, the replay on the mountain and its controls, highlights,
 # the rules for a run that ended in a fatal event, and that a run that is over stays over
@@ -603,7 +633,8 @@ Long-Home/
 │   │   ├── save/                     # Persistence: profile, history, progression, a run set aside (5 files)
 │   │   ├── settings/                 # The player's settings: sound levels, display, camera,
 │   │   │                             # and the controls (controls_map: actions, bindings, prompts)
-│   │   └── streaming/                # OBS integration (1 file)
+│   │   ├── streaming/                # OBS integration (1 file)
+│   │   └── web/                      # What a browser asks of the game (web builds only)
 │   │
 │   ├── ui/                           # User interface
 │   │   ├── main_menu.gd
@@ -626,10 +657,12 @@ Long-Home/
 │       └── main.gd                   # Main scene controller
 │
 ├── assets/
-│   └── audio/                        # Every sound effect, as <id>_<NN>.wav (see its README)
+│   ├── audio/                        # Every sound effect, as <id>_<NN>.wav (see its README)
+│   └── fonts/                        # A few symbols for the browser build, which has no system fonts
 │
 ├── tools/
-│   └── sfx/                          # The synthesizer that renders assets/audio (Python + numpy)
+│   ├── sfx/                          # The synthesizer that renders assets/audio (Python + numpy)
+│   └── web/                          # The browser build: build.py and the page around the game
 │
 ├── data/                             # Game data files
 │   └── mountains/
@@ -639,7 +672,7 @@ Long-Home/
 ├── tests/                            # Godot-native checks (check_scripts, smoke_goal, ui_tour,
 │                                     # screenshot_tour, test_route_scoring, smoke_full_route,
 │                                     # test_scatter, test_glacier, test_avalanche, test_audio,
-│                                     # test_front_end, test_continue, test_replay)
+│                                     # test_front_end, test_continue, test_replay, test_browser)
 │                                     # and Python validators
 ├── SPEC-SHEET.md                     # Complete game specification
 ├── PROGRAMMING-ROADMAP.md            # Implementation guide
@@ -813,6 +846,7 @@ All feedback is diegetic - no numerical displays.
 - [x] A saved run keeps the mountain as it was left (debris, fallen bridges, probe holes)
 - [x] Key and gamepad-button rebinding; gamepad play, menus included
 - [x] The replay on the mountain, with the day's moments and highlights
+- [x] A browser build for trying the game out (tested in Chromium; not yet in Firefox or Safari)
 
 ### Partial / Structural
 

@@ -471,11 +471,11 @@ func _handle_mouse_button(event: InputEventMouseButton) -> void:
 		else:
 			is_panning = false
 
-	elif event.button_index == MOUSE_BUTTON_WHEEL_UP:
-		_zoom_at(local_pos, zoom_step)
-
-	elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-		_zoom_at(local_pos, -zoom_step)
+	elif event.button_index == MOUSE_BUTTON_WHEEL_UP or event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+		# In a browser a trackpad sends many small turns of a wheel, each of
+		# which says how small it is (a notch of a real wheel is 3)
+		var step := zoom_step * (minf(event.factor * 0.5, 1.0) if OS.has_feature("web") else 1.0)
+		_zoom_at(local_pos, step if event.button_index == MOUSE_BUTTON_WHEEL_UP else -step)
 
 
 func _handle_mouse_motion(event: InputEventMouseMotion) -> void:

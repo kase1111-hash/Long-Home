@@ -1,0 +1,425 @@
+class_name BrowserHost
+extends CanvasLayer
+## What a browser asks of the game that a window on the desktop does not.
+## Main adds it in web builds only (tools/web/build.py makes those).
+##
+##   - The mouse is the browser's to give: it hands it over after a click or
+##     a key, and takes it back on Esc without telling the game that Esc was
+##     pressed. A click takes it, a line on screen says so, and losing it
+##     pauses. So does a click beside the game. In full screen the browser
+##     uses the same Esc to leave it, so P pauses as well.
+##   - A tab can be closed without a word. A paused descent is also kept by the
+##     page, and offered by Continue if the page is opened again.
+##   - It lends no fonts, so the symbols Godot's own font lacks come along.
+##   - A page shows nothing new while the game is busy, and the sound stops, so
+##     a long wait is announced before it begins.
+##
+## The page around the game (tools/web/page) offers window.longHome for this.
+## Without it (another page) the game still plays; only the parts that need
+## the page are missing.
+
+# =============================================================================
+# CONSTANTS
+# =============================================================================
+
+## Seconds without the mouse before the line about it comes up: the browser
+## takes a moment to hand it over
+const PROMPT_DELAY := 0.5
+## Some browsers send the Esc that gave the mouse back after all. It has
+## already paused the game, and must not start it again (milliseconds)
+const ESCAPE_ECHO := 300
+## Seconds between two notes to the page on where the climber is
+const STATUS_INTERVAL := 2.0
+## Seconds the sound takes to fade out before a wait, and in again after it
+const FADE_OUT := 0.25
+const FADE_IN := 0.6
+
+## Arrows, ticks and circles that Godot's own font does not have
+const SYMBOLS_FONT := "res://assets/fonts/symbols.ttf"
+
+const PROMPT_TEXT := "Click to look around with the mouse"
+const PANEL_COLOR := Color(0.08, 0.09, 0.12, 0.75)
+const TEXT_COLOR := Color(0.92, 0.94, 0.97)
+
+# =============================================================================
+# STATE
+# =============================================================================
+
+## The run as closing the window would keep it on the desktop, or {} when
+## there is none that can be kept (Main._run_to_keep)
+var run_to_keep: Callable = Callable()
+
+## window.longHome (a JavaScriptObject; tests put their own in its place)
+var _page: Object = null
+## Held here because the page only borrows them
+var _on_hidden: JavaScriptObject = null
+var _on_shown: JavaScriptObject = null
+
+var _had_mouse: bool = false
+var _without_mouse: float = 0.0
+var _escape_until: int = 0
+var _status_in: float = 0.0
+## The player is somewhere else on the page, or in another window
+var _away: bool = false
+## The page has a copy of the run
+var _run_kept: bool = false
+
+var _prompt: PanelContainer = null
+var _note: PanelContainer = null
+var _note_label: Label = null
+
+## How loud the game was before the sound was faded for a wait
+var _level_db: float = 0.0
+var _fade: Tween = null
+
+# =============================================================================
+# LIFECYCLE
+# =============================================================================
+
+func _ready() -> void:
+	name = "BrowserHost"
+	layer = 50
+	process_mode = Node.PROCESS_MODE_ALWAYS
+
+	# Before any screen is built: main adds this ahead of the main menu
+	var symbols: Array[Font] = [load(SYMBOLS_FONT) as Font]
+	(ThemeDB.fallback_font as FontFile).fallbacks = symbols
+
+	_prompt = _make_panel(PROMPT_TEXT, 24)
+	_note = _make_panel("", 30)
+	_note_label = _note.get_child(0) as Label
+
+	EventBus.game_state_changed.connect(_on_game_state_changed)
+	EventBus.run_ended.connect(_on_run_ended)
+
+	if _page == null:
+		_page = JavaScriptBridge.get_interface("longHome")
+	if _page == null:
+		return
+	_take_kept_run()
+	_on_hidden = JavaScriptBridge.create_callback(_on_page_hidden)
+	_on_shown = JavaScriptBridge.create_callback(_on_page_shown)
+	_page.listen(_on_hidden, _on_shown)
+
+
+func _process(delta: float) -> void:
+	_watch_mouse(delta)
+	_status_in -= delta
+	if _status_in <= 0.0:
+		_status_in = STATUS_INTERVAL
+		_tell_status()
+
+
+## The browser build tells the window that the game lost the keyboard, but not
+## the application, and held keys are let go only for the latter: without this
+## a climber who was walking walks on when the player comes back
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		_away = true
+		get_tree().notification(NOTIFICATION_APPLICATION_FOCUS_OUT)
+		_pause()
+	elif what == NOTIFICATION_WM_WINDOW_FOCUS_IN:
+		_away = false
+		get_tree().notification(NOTIFICATION_APPLICATION_FOCUS_IN)
+
+
+## Pause a descent that is under way (one still being set up is paused when it
+## is ready: its screens would come up over the pause menu)
+func _pause() -> void:
+	if GameStateManager.current_state == GameEnums.GameState.DESCENT and not is_waiting():
+		GameStateManager.toggle_pause()
+
+
+# =============================================================================
+# THE MOUSE
+# =============================================================================
+
+func _input(event: InputEvent) -> void:
+	if is_waiting():
+		if event.is_action_pressed("pause") or event.is_action_pressed("ui_cancel") \
+				or event.is_action_pressed("open_map"):
+			get_viewport().set_input_as_handled()
+		return
+	if event is InputEventKey and (event as InputEventKey).physical_keycode == KEY_ESCAPE:
+		if Time.get_ticks_msec() < _escape_until:
+			get_viewport().set_input_as_handled()
+		return
+	if GameStateManager.current_state != GameEnums.GameState.DESCENT:
+		return
+	if event is InputEventKey and (event as InputEventKey).physical_keycode == KEY_P \
+			and event.is_pressed() and not event.is_echo() and not _is_bound(event):
+		get_viewport().set_input_as_handled()
+		_pause()
+		return
+	if _has_mouse():
+		return
+	var asks := false
+	if event is InputEventMouseButton:
+		asks = (event as InputEventMouseButton).pressed
+	elif event is InputEventKey:
+		asks = (event as InputEventKey).pressed and not (event as InputEventKey).echo
+	if asks:
+		# Refused now and then (too soon after Esc, say): the next one asks again
+		Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
+
+
+## The player has given this key something to do
+func _is_bound(event: InputEvent) -> bool:
+	return InputMap.get_actions().any(func(action: StringName) -> bool: return event.is_action(action))
+
+
+func _has_mouse() -> bool:
+	return Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED
+
+
+func _watch_mouse(delta: float) -> void:
+	if GameStateManager.current_state != GameEnums.GameState.DESCENT or is_waiting():
+		_had_mouse = false
+		_without_mouse = 0.0
+		_prompt.visible = false
+		return
+	if _has_mouse():
+		_had_mouse = true
+		_without_mouse = 0.0
+		_prompt.visible = false
+		return
+	if _had_mouse:
+		# Esc, or another window in front: either way the player has let go
+		_had_mouse = false
+		_escape_until = Time.get_ticks_msec() + ESCAPE_ECHO
+		_pause()
+		return
+	_without_mouse += delta
+	_prompt.visible = _without_mouse >= PROMPT_DELAY and not _on_gamepad()
+
+
+func _on_gamepad() -> bool:
+	var settings := ServiceLocator.get_service("GameSettings") as GameSettings
+	return settings != null and settings.device == ControlsMap.Device.GAMEPAD
+
+
+# =============================================================================
+# A TAB OUT OF SIGHT, OR CLOSED
+# =============================================================================
+
+## Called by the page the moment it is hidden or closed. There may be no
+## frame after this one, so everything happens here and now. The sound is
+## mixed without frames, and would drone on.
+func _on_page_hidden(_args: Array) -> void:
+	AudioServer.set_bus_mute(0, true)
+	_pause()
+
+
+func _on_page_shown(_args: Array) -> void:
+	AudioServer.set_bus_mute(0, false)
+
+
+func _on_game_state_changed(_old_state: GameEnums.GameState, _new_state: GameEnums.GameState) -> void:
+	_status_in = 0.0
+	# While the run stands still the copy is the run, so it is never an earlier
+	# one to go back to after a bad turn
+	if GameStateManager.is_paused and GameStateManager.is_run_active():
+		if not _run_kept:
+			_keep_run()
+	else:
+		_drop_run()
+
+
+## Give the page a copy of the run. The game's own files reach the browser's
+## storage a frame later at the earliest, and a closing tab has no more frames;
+## the page can store text at once.
+func _keep_run() -> void:
+	if _page == null or not run_to_keep.is_valid():
+		return
+	var record: Dictionary = run_to_keep.call()
+	if record.is_empty():
+		return
+	record["version"] = SaveManager.SUSPEND_VERSION
+	# First without the recording for the replay, which after an hour can be more
+	# than a browser has room for, or than a closing tab has time for. The page
+	# keeps what it has if the whole of it does not fit.
+	var world: Dictionary = record["world"]
+	var recording: Dictionary = world["recording"]
+	world["recording"] = {}
+	_run_kept = bool(_page.keepRun(_to_text(record)))
+	world["recording"] = recording
+	if _run_kept:
+		_page.keepRun(_to_text(record))
+
+
+func _drop_run() -> void:
+	if _run_kept:
+		_run_kept = false
+		_page.dropRun()
+
+
+## A run the page kept as the tab was closed on it: put it where the main
+## menu looks for a run to continue
+func _take_kept_run() -> void:
+	var text: Variant = _page.keptRun()
+	if not (text is String) or (text as String).is_empty():
+		return
+	var saves := ServiceLocator.get_service("SaveManager") as SaveManager
+	if saves != null and not saves.has_suspended_run():
+		var record := _from_text(text as String)
+		if int(record.get("version", -1)) != SaveManager.SUSPEND_VERSION or not saves.save_suspended_run(record):
+			push_warning("[BrowserHost] The descent the page kept cannot be read")
+	_page.dropRun()
+
+
+## "<size>:<packed bytes as text>"
+static func _to_text(record: Dictionary) -> String:
+	var bytes := var_to_bytes(record)
+	return "%d:%s" % [bytes.size(), Marshalls.raw_to_base64(bytes.compress(FileAccess.COMPRESSION_ZSTD))]
+
+
+static func _from_text(text: String) -> Dictionary:
+	var size := text.get_slice(":", 0).to_int()
+	if size <= 0 or text.get_slice_count(":") != 2:
+		return {}
+	var bytes := Marshalls.base64_to_raw(text.get_slice(":", 1)).decompress(size, FileAccess.COMPRESSION_ZSTD)
+	var record: Variant = bytes_to_var(bytes) if bytes.size() == size else null
+	return record if record is Dictionary else {}
+
+
+## On the desktop the log is written on the way back to the menu. A tab can be
+## closed on the summary, so here it is written as soon as the run is over.
+func _on_run_ended(_run: RunContext, _outcome: GameEnums.ResolutionType) -> void:
+	var saves := ServiceLocator.get_service("SaveManager") as SaveManager
+	if saves != null:
+		saves.save_all.call_deferred()
+
+
+# =============================================================================
+# WAITING
+# =============================================================================
+
+## Put a note on screen and see it drawn, before the game goes quiet to work.
+## Await it, do the work, then call done().
+func announce(text: String) -> void:
+	if not is_waiting():
+		if _fade != null and _fade.is_running():
+			_fade.kill()
+		else:
+			_level_db = AudioServer.get_bus_volume_db(0)
+	_note_label.text = text
+	_note.visible = true
+	_prompt.visible = false
+	# One frame to lay it out, one to draw it, one for the browser to show it
+	for i in 3:
+		await get_tree().process_frame
+	await _fade_sound(1.0, 0.0, FADE_OUT).finished
+
+
+func done() -> void:
+	if not is_waiting():
+		return
+	_note.visible = false
+	_fade_sound(0.0, 1.0, FADE_IN)
+	if _away:
+		_pause()
+
+
+func is_waiting() -> bool:
+	return _note != null and _note.visible
+
+
+## The sound is mixed by the thread that is about to be busy: it would break
+## off in the middle, and go on from there afterwards
+func _fade_sound(from: float, to: float, seconds: float) -> Tween:
+	_fade = create_tween()
+	_fade.tween_method(func(gain: float) -> void:
+		AudioServer.set_bus_volume_db(0, _level_db + linear_to_db(maxf(gain, 0.0001))), from, to, seconds)
+	return _fade
+
+
+## Draw one flake, drop and puff of everything that can fly, tiny, in front of
+## the camera while the note still covers it. A browser makes the program that
+## draws a thing when it is first seen, and that stops the game for a moment:
+## better now than in the first glissade.
+func rehearse(world: Node) -> void:
+	var camera := get_viewport().get_camera_3d()
+	if camera == null:
+		return
+	var stand_ins: Array[Node] = []
+	for node in world.find_children("*", "CPUParticles3D", true, false):
+		var emitter := node as CPUParticles3D
+		if emitter.mesh == null:
+			continue
+		# As the emitter's own: colours and custom data make another program
+		var one_mesh := MultiMesh.new()
+		one_mesh.transform_format = MultiMesh.TRANSFORM_3D
+		one_mesh.use_colors = true
+		one_mesh.use_custom_data = true
+		one_mesh.mesh = emitter.mesh
+		one_mesh.instance_count = 1
+		one_mesh.set_instance_transform(0, Transform3D(Basis.from_scale(Vector3.ONE * 0.001), Vector3.ZERO))
+		var one := MultiMeshInstance3D.new()
+		one.multimesh = one_mesh
+		one.material_override = emitter.material_override
+		one.cast_shadow = emitter.cast_shadow
+		camera.add_child(one)
+		one.position = Vector3(0.0, 0.0, -2.0)
+		stand_ins.append(one)
+	for i in 2:
+		await get_tree().process_frame
+	for one in stand_ins:
+		if is_instance_valid(one):
+			one.queue_free()
+
+
+# =============================================================================
+# THE PAGE
+# =============================================================================
+
+## Where the climber is, for the test report the page can copy
+func _tell_status() -> void:
+	if _page == null:
+		return
+	var text := GameStateManager.get_state_name()
+	var run := GameStateManager.current_run
+	if run != null:
+		text += " on %s" % run.mountain_id
+		var player := ServiceLocator.get_service("PlayerController") as PlayerController
+		if player != null and player.is_inside_tree():
+			var at := player.global_position
+			text += ", %s at (%.1f, %.1f, %.1f)" % [
+				GameEnums.PlayerMovementState.keys()[player.current_state], at.x, at.y, at.z]
+			var camera := get_viewport().get_camera_3d()
+			if camera != null:
+				text += " facing %d°" % posmod(roundi(-camera.global_rotation_degrees.y), 360)
+	# (The mixer stands still if the browser has not let the game make a sound yet)
+	_page.status = "%s, %d fps, %d draw calls, sound %s" % [text, Engine.get_frames_per_second(),
+		int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)),
+		"on" if AudioServer.get_time_since_last_mix() < 1.0 else "off"]
+
+
+# =============================================================================
+# DRAWING
+# =============================================================================
+
+## A line of text on a dark plate in the middle of the screen
+func _make_panel(text: String, font_size: int) -> PanelContainer:
+	var style := StyleBoxFlat.new()
+	style.bg_color = PANEL_COLOR
+	style.set_corner_radius_all(6)
+	style.content_margin_left = 20.0
+	style.content_margin_right = 20.0
+	style.content_margin_top = 12.0
+	style.content_margin_bottom = 12.0
+
+	var label := Label.new()
+	label.text = text
+	label.add_theme_font_size_override("font_size", font_size)
+	label.add_theme_color_override("font_color", TEXT_COLOR)
+
+	var panel := PanelContainer.new()
+	panel.visible = false
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_theme_stylebox_override("panel", style)
+	panel.set_anchors_preset(Control.PRESET_CENTER)
+	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	panel.add_child(label)
+	add_child(panel)
+	return panel

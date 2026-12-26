@@ -1,0 +1,492 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Long Home</title>
+<meta name="claude:search" content="Play Long Home in the browser: a mountaineering game that starts on the summit and asks you to get down. Press Play to load it, with keyboard and mouse or a gamepad. Lists the controls, starts a descent on any of the five mountains without the menus, and copies a test report.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Spectral:wght@500&display=swap" media="print" onload="this.media='all'">
+<style>
+/* One screen of mountain that becomes the game, a bar under it, then the controls and what a tester needs.
+   Colours: altitude sky, snow, and the climber's own orange jacket and yellow helmet. */
+:root {
+  color-scheme: dark;
+  --night: #0f1828; --night-2: #18243a; --line: #2c3b57;
+  --snow: #eef3fa; --soft: #b9c6da; --faint: #93a3bd;
+  --jacket: #ff6b35; --jacket-ink: #23100a; --helmet: #f6c945; --alarm: #ffb4a0;
+  --serif: Spectral, Georgia, "Times New Roman", serif;
+  --sans: Barlow, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --bar: 56px;
+}
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; background: var(--night); color: var(--snow); font: 400 17px/1.5 var(--sans); }
+button, select, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 3px solid var(--helmet); outline-offset: 3px; }
+[hidden] { display: none !important; }
+
+.stage { position: relative; height: calc(100vh - var(--bar)); height: calc(100svh - var(--bar)); min-height: 300px; overflow: hidden; background: #070b13; }
+.stage:fullscreen { height: 100vh; }
+#canvas { position: absolute; inset: 0; margin: auto; display: block; width: min(100%, calc((100svh - var(--bar)) * 16 / 9)); aspect-ratio: 16 / 9; outline: none; visibility: hidden; }
+.stage:fullscreen #canvas { width: min(100vw, calc(100vh * 16 / 9)); }
+.running #canvas { visibility: visible; }
+
+.card { position: absolute; inset: 0; background: linear-gradient(#22406f, #7f9cc4 62%, #c6d3e6); }
+.card svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.words { position: absolute; left: clamp(20px, 6vw, 96px); top: clamp(24px, 13vh, 150px); width: min(430px, 46%); }
+h1 { margin: 0 0 10px; font: 500 clamp(44px, 6vw, 76px)/1 var(--serif); letter-spacing: -.01em; text-wrap: balance; }
+.words p { margin: 0 0 24px; font-size: 19px; text-wrap: pretty; }
+.words .small { margin: 14px 0 0; font-size: 16px; }
+.play { min-width: 172px; min-height: 56px; padding: 0 30px; border: 0; border-radius: 6px; background: var(--jacket); color: var(--jacket-ink); font-weight: 600; font-size: 21px; }
+.play:hover { background: #ff8252; }
+.bar-track { height: 6px; border-radius: 3px; background: #0f182859; overflow: hidden; }
+.bar-track i { display: block; height: 100%; width: 0; background: var(--jacket); }
+.bar-track.busy i { width: 100%; animation: busy 1.4s ease-in-out infinite alternate; }
+@keyframes busy { from { opacity: 1; } to { opacity: .35; } }
+#status { font-variant-numeric: tabular-nums; }
+#status:not(:empty) { width: fit-content; padding: 6px 10px; border-radius: 6px; background: #0f1828b3; }
+.problem { padding: 12px 16px; border-radius: 6px; background: #2b1512; color: var(--alarm); }
+
+.under { min-height: var(--bar); display: flex; align-items: center; gap: 8px 20px; flex-wrap: wrap; padding: 6px clamp(16px, 3vw, 40px); background: var(--night-2); font-size: 16px; }
+.under .stamp { margin-left: auto; color: var(--faint); font-size: 15px; }
+.plain { min-height: 44px; padding: 0 16px; border: 1px solid var(--line); border-radius: 6px; background: transparent; font-weight: 500; }
+.plain:hover { border-color: var(--faint); }
+
+.below { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 48px clamp(32px, 6vw, 96px); max-width: 1240px; margin: 0 auto; padding: 56px clamp(20px, 4vw, 48px) 80px; }
+h2 { margin: 0 0 14px; font: 500 30px/1.15 var(--serif); text-wrap: balance; }
+section + section { margin-top: 48px; }
+.below p { margin: 0 0 16px; max-width: 62ch; color: var(--soft); }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-weight: 500; color: var(--faint); font-size: 15px; padding: 0 12px 8px 0; }
+td { padding: 9px 12px 9px 0; border-top: 1px solid var(--line); vertical-align: baseline; }
+td:nth-child(n+2) { color: var(--soft); }
+th:nth-child(n+2), td:nth-child(n+2) { width: 25%; }
+.goes { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; margin: 0 0 18px; }
+.goes button { min-height: 48px; text-align: left; }
+.how { display: flex; flex-wrap: wrap; gap: 10px 28px; align-items: center; margin: 0 0 18px; color: var(--soft); }
+.how label { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; }
+.how input { width: 20px; height: 20px; accent-color: var(--jacket); }
+.how select { min-height: 44px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--night-2); }
+.below ul { margin: 0; padding: 0 0 0 20px; color: var(--soft); max-width: 62ch; }
+.below li { margin: 0 0 10px; }
+.said { color: var(--helmet) !important; min-height: 1.5em; }
+#report-text { width: 100%; height: 170px; margin-top: 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: #0a111d; color: var(--soft); font: 14px/1.45 ui-monospace, Menlo, Consolas, monospace; }
+
+@media (max-width: 860px) { .below { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px), (max-aspect-ratio: 5/4) { .words { top: 24px; width: calc(100% - 40px); } .card svg { top: auto; bottom: 0; height: 58%; } }
+@media (max-width: 640px) { .under .stamp { margin-left: 0; width: 100%; } }
+@media (prefers-reduced-motion: reduce) { .bar-track.busy i { animation: none; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="stage" id="stage">
+    <canvas id="canvas" tabindex="0" aria-label="Long Home, the game"></canvas>
+    <div class="card" id="card">
+      <svg viewBox="0 100 1600 775" preserveAspectRatio="xMaxYMax slice" aria-hidden="true">
+        <path fill="#a9bcd8" transform="translate(0 170)" d="M0 610 90 560 150 585 260 490 330 540 420 470 520 545 600 500 700 560 800 480 880 520 1000 430 1090 500 1200 450 1320 520 1420 470 1600 560V900H0Z"/>
+        <path fill="#8ba3c7" transform="translate(0 120)" d="M0 700 120 640 210 668 320 590 410 640 540 560 640 640 760 590 860 650 980 560 1100 640 1260 590 1400 650 1600 600V900H0Z"/>
+        <path fill="#5f7dab" transform="translate(0 50)" d="M0 790 140 740 260 770 400 700 520 760 660 715 760 770 900 720V900H0Z"/>
+        <path fill="#dfe8f5" d="M560 900 640 838 700 822 770 742 836 712 880 640 946 596 988 520 1040 470 1074 392 1130 338 1168 262 1212 214 1262 268 1290 340 1352 398 1384 470 1450 520 1500 600 1600 660V900Z"/>
+        <path fill="#b3c5de" d="M1212 214 1262 268 1290 340 1352 398 1384 470 1450 520 1500 600 1600 660V900H1180L1232 800 1190 706 1246 610 1200 520 1240 430 1204 340 1226 276Z"/>
+        <path fill="#6c84a8" d="M1074 392 1130 338 1120 398 1096 430ZM946 596 988 520 1004 560 972 606ZM1352 398 1384 470 1356 520 1330 452ZM1450 520 1500 600 1476 640 1440 580ZM1246 610 1290 640 1268 720 1190 706ZM836 712 880 640 890 690 862 728Z"/>
+        <path fill="#c5d4e9" d="M900 900 960 800 1040 760 1060 680 1130 640 1100 720 1160 780 1120 840 1150 900Z"/>
+        <path id="route" fill="none" stroke="#24365a" stroke-width="4" stroke-linecap="round" stroke-dasharray="2 13" d="M1206 224C1180 282 1190 320 1160 360S1160 440 1120 480 1140 560 1080 590 1060 640 1010 650 1000 720 930 740 900 790 830 800 770 830 742 842"/>
+        <path id="done" fill="none" stroke="#ff6b35" stroke-width="6" stroke-linecap="round" d="M1206 224C1180 282 1190 320 1160 360S1160 440 1120 480 1140 560 1080 590 1060 640 1010 650 1000 720 930 740 900 790 830 800 770 830 742 842"/>
+        <g fill="#24304a"><path d="M1212 216 1218 128 1222 128 1220 216Z"/><path d="M1200 218 1206 204 1226 204 1232 218Z"/></g>
+        <path fill="none" stroke="#24304a" stroke-width="2" d="M1220 130Q1262 196 1300 340"/>
+        <g><path fill="#2b4fa8" d="m1228 142 16 6-3 15-15-6Z"/><path fill="#f5f7fb" d="m1244 170 16 7-4 15-15-7Z"/><path fill="#b5353d" d="m1258 200 16 8-5 15-15-8Z"/><path fill="#2f7a54" d="m1271 232 15 9-5 14-15-8Z"/><path fill="#f6c945" d="m1282 266 14 9-5 14-14-8Z"/></g>
+        <g><ellipse cx="722" cy="842" rx="74" ry="26" fill="#f6c945" opacity=".28"/><path fill="#ff6b35" d="M686 850 722 808 758 850Z"/><path fill="#f6c945" d="M712 850 722 822 732 850Z"/></g>
+        <g id="climber"><path fill="#24304a" d="M-6 0h5v-13h-5zM1 0h5v-13H1z"/><rect x="-8" y="-29" width="16" height="18" rx="5" fill="#ff6b35"/><circle cy="-34" r="7" fill="#f6c945"/></g>
+      </svg>
+      <div class="words">
+        <h1>Long Home</h1>
+        <p id="intro">You are standing on the summit. The climb is done, and camp is a long way down.</p>
+        <button class="play" id="play">Play</button>
+        <button class="play" id="again" hidden>Load the page again</button>
+        <div class="bar-track" id="track" role="progressbar" aria-label="Loading the game" aria-valuemin="0" aria-valuemax="100" hidden><i id="fill"></i></div>
+        <p class="small" id="status" role="status"></p>
+        <p class="small problem" id="problem" role="alert" hidden></p>
+      </div>
+    </div>
+  </div>
+  <div class="under">
+    <button class="plain" id="more">Controls</button>
+    <button class="plain" id="full">Full screen</button>
+    <button class="plain" id="copy">Copy test report</button>
+    <span id="copied" role="status"></span>
+    <span class="stamp" id="stamp"></span>
+  </div>
+  <div class="below">
+    <div>
+      <section>
+        <h2>Controls</h2>
+        <p>Click the game to give it the mouse, and press Esc to get it back, which also pauses. In full screen use P to pause: there the browser takes Esc as the way out. Keys can be changed under Settings.</p>
+        <table>
+          <thead><tr><th scope="col">What it does</th><th scope="col">Keyboard</th><th scope="col">Gamepad</th></tr></thead>
+          <tbody id="keys"></tbody>
+        </table>
+      </section>
+    </div>
+    <div>
+      <section>
+        <h2>Straight onto a mountain</h2>
+        <p>These skip the menus and start a descent at once, on any mountain, unlocked or not.</p>
+        <div class="how">
+          <label><input type="checkbox" id="fullroute">Climb it first</label>
+          <label>Avalanche danger
+            <select id="danger">
+              <option value="">As it is today</option><option value="0">None at all</option><option value="1">1, low</option><option value="2">2, moderate</option><option value="3">3, considerable</option><option value="4">4, high</option><option value="5">5, very high</option>
+            </select></label>
+        </div>
+        <div class="goes" id="goes"></div>
+        <p id="goes-note" hidden>The game is running, so these load the page again first. A descent you are on is kept for Continue, if you are on ground you can stand on and no earlier one is waiting there.</p>
+      </section>
+      <section>
+        <h2>If something looks wrong</h2>
+        <p>The test report says which build, browser and graphics card you have, where you were on the mountain, and what the game said last. Copying it sends it nowhere.</p>
+        <p class="said" id="last" hidden></p>
+        <textarea id="report-text" aria-label="Test report" readonly hidden></textarea>
+      </section>
+      <section>
+        <h2>About this build</h2>
+        <ul>
+          <li>The maps and notes are laid out for a large screen, and easiest to read in full screen.</li>
+          <li>Progress, settings and a descent you leave part-way are kept in this browser.</li>
+          <li>Closing or leaving the tab pauses the game. Come back later and the main menu offers Continue, if you were on ground you could stand on. An earlier descent still waiting there is not replaced.</li>
+          <li>The picture is plainer than on the desktop: browsers cannot run the desktop version's renderer.</li>
+        </ul>
+      </section>
+    </div>
+  </div>
+</main>
+<script>
+// What the page keeps an eye on for the test report: messages, errors, frames
+const M = /*MANIFEST*/null;
+const el = id => document.getElementById(id);
+const store = {
+  get(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } },
+  set(k, v) { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } },
+  drop(k) { try { localStorage.removeItem(k); } catch (e) {} },
+};
+const watch = (() => {
+  const SESSION = 'long-home.session', FIRST = 12, LAST = 70, lines = [];
+  const opened = Date.now();
+  // Said by every browser about every game, or no concern of the player's
+  const noise = /GL Driver Message|pointer ?lock|exited the lock|The AudioContext was not allowed/i;
+  let running = false, gpu = '', fps = 0, slowest = 0, frames = 0, gap = 0, before = 0, since = 0;
+
+  function line(kind, text) {
+    text = String(text == null ? '' : text).trim().slice(0, 500);
+    if (!text || noise.test(text)) return;
+    const last = lines[lines.length - 1];
+    if (last && last.text === text && last.kind === kind) { last.times++; return; }
+    lines.push({ at: Date.now(), kind, text, times: 1 });
+    if (lines.length > FIRST + LAST) lines.splice(FIRST, 1);
+  }
+  const frame = now => {
+    if (before && !document.hidden) { gap = Math.max(gap, now - before); frames++; }
+    before = now;
+    if (now - since > 2000) { if (since) { fps = frames * 1000 / (now - since); slowest = gap; } since = now; frames = 0; gap = 0; }
+    requestAnimationFrame(frame);
+  };
+  function graphics() {
+    if (gpu) return gpu;
+    try {
+      const gl = document.createElement('canvas').getContext('webgl2'), info = gl.getExtension('WEBGL_debug_renderer_info');
+      gpu = gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
+      const end = gl.getExtension('WEBGL_lose_context'); if (end) end.loseContext();
+    } catch (e) { gpu = 'no WebGL 2'; }
+    return gpu;
+  }
+  function report() {
+    const c = el('canvas'), memory = performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) + ' MB' : 'not told';
+    return ['Long Home ' + M.version + ', build ' + M.commit + ' of ' + M.date + ', Godot ' + M.godot,
+      'Now: ' + new Date().toISOString() + ', ' + Math.round((Date.now() - opened) / 1000) + ' s after the page was opened',
+      'Game: ' + (window.longHome.status || (running ? 'starting' : 'not started')),
+      'Page: ' + fps.toFixed(0) + ' frames a second, longest wait ' + Math.round(slowest) + ' ms, script memory ' + memory,
+      'Screen: ' + innerWidth + 'x' + innerHeight + ' at ' + devicePixelRatio + ', game drawn at ' + c.width + 'x' + c.height,
+      'Graphics: ' + graphics(), 'Browser: ' + navigator.userAgent, 'Messages:',
+      ...lines.map(l => '  ' + new Date(l.at).toISOString().slice(11, 19) + ' ' + (l.kind === 'log' ? '' : l.kind.toUpperCase() + ' ') + l.text + (l.times > 1 ? ' (' + l.times + ' times)' : ''))].join('\n');
+  }
+  for (const kind of ['error', 'warn']) {
+    const say = console[kind];
+    console[kind] = (...args) => { line(kind, args.map(a => a && a.stack || a).join(' ')); say.apply(console, args); };
+  }
+  addEventListener('error', e => { if (e.message) { line('error', e.message + ' ' + (e.error && e.error.stack || '')); if (running && e.error instanceof WebAssembly.RuntimeError) stopped(e.message); } });
+  addEventListener('unhandledrejection', e => line('error', e.reason && (e.reason.stack || e.reason.message) || e.reason));
+
+  // A tab that dies tells nobody: the last report is kept, and offered by the next visit
+  const beat = open => { if (running) store.set(SESSION, JSON.stringify({ open, text: report() })); };
+  let last = null;
+  try { last = JSON.parse(store.get(SESSION)); } catch (e) {}
+  store.drop(SESSION);
+  setInterval(() => { if (!document.hidden) beat(true); }, 5000);
+  document.addEventListener('visibilitychange', () => beat(!document.hidden));
+  addEventListener('pagehide', () => beat(false));
+
+  let stopped = () => {};
+  return {
+    line, report, lost: last && last.open ? last.text : '',
+    start() { running = true; graphics(); requestAnimationFrame(frame); },
+    onStop(f) { stopped = why => { if (!running) return; running = false; store.drop(SESSION); f(why); }; },
+    stop: why => stopped(why),
+  };
+})();
+
+// What the game asks of the page (src/systems/web/browser_host.gd)
+window.longHome = (() => {
+  const RUN = 'long-home.run';
+  let hidden = null, shown = null, status = '', out = false, first = () => {};
+  const call = f => { try { if (f) f(); } catch (e) { watch.line('error', 'page: ' + (e && e.stack || e)); } };
+  const leave = () => { if (!out) { out = true; call(hidden); } };
+  const back = () => { if (out) { out = false; call(shown); } };
+  document.addEventListener('visibilitychange', () => document.hidden ? leave() : back());
+  addEventListener('pagehide', leave);
+  addEventListener('pageshow', e => { if (e.persisted) back(); });
+  return {
+    get status() { return status; },
+    set status(text) { status = String(text); first(); first = () => {}; },
+    onFirstStatus(f) { first = f; },
+    leave,
+    listen(onHidden, onShown) { hidden = onHidden; shown = onShown; },
+    keepRun(text) { return store.set(RUN, text); },
+    keptRun() { return store.get(RUN); },
+    dropRun() { store.drop(RUN); },
+  };
+})();
+</script>
+<script>
+{
+  const KEYS = [
+    ['Walk. On the rope, push down the face to let it run', 'W A S D', 'Left stick'],
+    ['Look', 'Mouse', 'Right stick'],
+    ['Sit down and glissade; self-arrest in a slide', 'Space', 'A'],
+    ['Brake a slide, skid on skis', 'S', 'Stick back'],
+    ['Lean', 'Q and E', 'LB and RB'],
+    ['Rope: build an anchor, clip off it', 'R', 'X'],
+    ['Crampons on or off', 'F', 'B'],
+    ['Skis on or off', 'T', 'D-pad down'],
+    ['Probe the snow ahead', 'G', 'D-pad left'],
+    ['Dig a snow pit', 'V', 'D-pad right'],
+    ['Check yourself', 'C', 'D-pad up'],
+    ['Map', 'M', 'Y'],
+    ['Film crew\'s drone', 'B', 'Back'],
+    ['Hints on or off', 'H', 'Left stick press'],
+    ['Pause', 'P or Esc', 'Start'],
+  ];
+  const MOUNTAINS = [['knife_edge', 'The Knife Edge'], ['north_face', 'North Face'], ['the_couloir', 'The Couloir'], ['storm_peak', 'Storm Peak'], ['long_way_down', 'The Long Way Down']];
+  for (const row of KEYS) {
+    const tr = el('keys').insertRow();
+    for (const text of row) tr.insertCell().textContent = text;
+  }
+
+  const stage = el('stage'), canvas = el('canvas'), status = el('status'), track = el('track'), done = el('done'), climber = el('climber');
+  const total = M.chars, mb = chars => (chars * .75 / 1e6).toFixed(1);
+  const say = text => { status.textContent = text; };
+  say('Loads about ' + Math.round(total * .75 / 1e6) + ' MB. Keyboard and mouse, or a gamepad.');
+  el('stamp').textContent = 'Version ' + M.version + ', build ' + M.commit + ', ' + M.date;
+
+  // The climber goes down the route as the game comes in
+  const length = done.getTotalLength();
+  done.style.strokeDasharray = length;
+  function progress(part) {
+    part = Math.max(0, Math.min(1, part));
+    done.style.strokeDashoffset = length * (1 - part);
+    const at = done.getPointAtLength(length * part);
+    climber.setAttribute('transform', 'translate(' + at.x + ' ' + at.y + ')');
+    el('fill').style.width = part * 100 + '%';
+    track.setAttribute('aria-valuenow', Math.round(part * 100));
+  }
+  progress(0);
+
+  function fail(text) {
+    document.body.classList.remove('running');
+    if (document.fullscreenElement) document.exitFullscreen();
+    el('card').hidden = false;
+    el('play').hidden = track.hidden = el('intro').hidden = true;
+    say('');
+    el('problem').textContent = text;
+    el('problem').hidden = el('again').hidden = false;
+  }
+  el('again').addEventListener('click', () => location.reload());
+
+  // Loading ------------------------------------------------------------------
+  const CODE = new Uint8Array(256);
+  [...'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'].forEach((c, i) => { CODE[c.charCodeAt(0)] = i; });
+  function decode(text) {
+    let n = text.length;
+    while (n && text[n - 1] === 61) n--;
+    const out = new Uint8Array(Math.floor(n * 3 / 4));
+    for (let i = 0, o = 0; i < n; i += 4) {
+      const v = CODE[text[i]] << 18 | CODE[text[i + 1]] << 12 | (i + 2 < n ? CODE[text[i + 2]] << 6 : 0) | (i + 3 < n ? CODE[text[i + 3]] : 0);
+      out[o++] = v >> 16; out[o++] = v >> 8; out[o++] = v;      // past the end nothing is written
+    }
+    return out;
+  }
+  async function getPart(part, came) {
+    for (let tries = 1; ; tries++) {
+      let n = 0;
+      try {
+        const answer = await fetch('game/' + part.name);
+        if (!answer.ok) throw new Error(part.name + ' answered ' + answer.status);
+        const out = new Uint8Array(part.chars), reader = answer.body.getReader();
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          out.set(value, n); n += value.length; came(value.length);
+        }
+        if (n !== part.chars) throw new Error(part.name + ' came in cut short');
+        return decode(out);
+      } catch (e) {
+        came(-n);
+        watch.line('warn', 'download: ' + (e && e.message || e));
+        if (tries === 3) throw e;
+        await new Promise(r => setTimeout(r, tries * 1500));
+      }
+    }
+  }
+  async function getFile(file, came) {
+    const parts = await Promise.all(file.parts.map(p => getPart(p, came)));
+    const bytes = await new Response(new Blob(parts).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+    if (bytes.byteLength !== file.bytes) throw new Error('a file did not unpack whole');
+    return bytes;
+  }
+  function missing() {
+    try { if (!document.createElement('canvas').getContext('webgl2')) return 'WebGL 2'; } catch (e) { return 'WebGL 2'; }
+    return typeof WebAssembly !== 'object' ? 'WebAssembly' : typeof DecompressionStream !== 'function' ? 'DecompressionStream' : '';
+  }
+
+  // The picture is as sharp as the screen, up to full HD: past that a browser pays more than it shows
+  const MOST_PIXELS = 1920 * 1080;
+  function fit() {
+    const box = canvas.getBoundingClientRect(), k = devicePixelRatio || 1;
+    const less = Math.min(1, Math.sqrt(MOST_PIXELS / (box.width * box.height * k * k || 1)));
+    const w = Math.max(320, Math.round(box.width * k * less)), h = Math.max(180, Math.round(box.height * k * less));
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  }
+  new ResizeObserver(fit).observe(canvas);
+  addEventListener('resize', fit);
+
+  // The browser says no to a request for the mouse now and then (too soon after Esc). The next click asks again
+  const lock = canvas.requestPointerLock;
+  if (lock) canvas.requestPointerLock = (...how) => { const asked = lock.apply(canvas, how); if (asked && asked.catch) asked.catch(() => {}); return asked; };
+  canvas.addEventListener('webglcontextlost', () => watch.stop('The browser took the graphics card away from the game'));
+
+  // Two tabs with the game in them would each write their own save over the other's. (After a reload the
+  // page that went may still be going, so it is given a moment)
+  const alone = () => new Promise(answer => {
+    try {
+      navigator.locks.request('long-home', { signal: AbortSignal.timeout(2000) }, () => { answer(true); return new Promise(() => {}); })
+        .catch(e => answer(!/Timeout|Abort/.test(e && e.name)));
+    } catch (e) { answer(true); }
+  });
+
+  let begun = false;
+  async function play(args) {
+    if (begun) return;
+    begun = true;
+    const lack = missing();
+    if (lack) { fail('This browser cannot run the game: it lacks ' + lack + '. A current Chrome, Edge, Firefox or Safari on a computer can.'); return; }
+    if (!await alone()) { fail('The game is already open in another tab. Close that one first, so that the two do not write over each other\'s progress.'); return; }
+    el('play').hidden = true;
+    track.hidden = false;
+    try {
+      let got = 0;
+      const came = n => { if (!el('problem').hidden) return; got += n; progress(got / total); say('Loading, ' + mb(got) + ' of ' + mb(total) + ' MB'); };
+      const [wasm, pck] = await Promise.all([getFile(M.files.wasm, came), getFile(M.files.pck, came)]);
+      if (typeof Engine !== 'function') throw new Error('its start file did not arrive');
+      track.classList.add('busy');
+      track.removeAttribute('aria-valuenow');
+      say('Starting the game. This takes a few seconds.');
+      fit();
+
+      // The engine fetches its own program: it is handed the one that is here already
+      const fetchIt = window.fetch;
+      window.fetch = (what, ...rest) => what === 'game/index.wasm'
+        ? Promise.resolve(new Response(wasm, { headers: { 'content-type': 'application/wasm' } })) : fetchIt(what, ...rest);
+      const engine = new Engine({
+        canvas, canvasResizePolicy: 0, executable: 'game/index', focusCanvas: true, gdextensionLibs: [], fileSizes: {},
+        onPrint: (...words) => { watch.line('log', words.join(' ')); console.log(...words); },
+        onPrintError: (...words) => console.error(...words),
+        onExit: code => watch.stop(code ? 'The game ended with code ' + code : 'The game was closed'),
+      });
+      watch.onStop(why => { console.error('Stopped: ' + why); showReport(watch.report()); fail('The game stopped. The test report below says what happened: copy it before you load the page again.'); });
+      await engine.preloadFile(pck, 'index.pck');
+      await engine.init('game/index');
+      window.fetch = fetchIt;
+      watch.start();
+      await new Promise(r => setTimeout(r, 60));      // the page stands still from here on: let it be drawn first
+      let shown = false;
+      const show = () => { if (shown || !el('problem').hidden) return; shown = true; document.body.classList.add('running'); el('card').hidden = true; fit(); canvas.focus({ preventScroll: true }); };
+      // The game speaks up once its menu is there
+      window.longHome.onFirstStatus(() => requestAnimationFrame(() => requestAnimationFrame(show)));
+      setTimeout(show, 20000);
+      await engine.start({ args: ['--main-pack', 'index.pck', ...(args.length ? ['--', ...args] : [])] });
+      el('goes-note').hidden = false;
+    } catch (e) {
+      console.error(e);
+      fail('The game could not be loaded: ' + (e && e.message || e) + '.');
+    }
+  }
+  el('play').addEventListener('click', () => play([]));
+
+  // Straight onto a mountain ---------------------------------------------------
+  const GO = 'long-home.go';
+  function go(id) {
+    const args = ['--quick-start', '--mountain=' + id];
+    if (el('fullroute').checked) args.push('--full-route');
+    if (el('danger').value) args.push('--avalanche=' + el('danger').value);
+    scrollTo({ top: 0 });
+    if (!begun) { play(args); return; }
+    try { sessionStorage.setItem(GO, JSON.stringify(args)); } catch (e) { window.name = JSON.stringify(args); }
+    location.reload();
+  }
+  for (const [id, name] of MOUNTAINS) {
+    const b = document.createElement('button');
+    b.className = 'plain'; b.textContent = name;
+    b.addEventListener('click', () => go(id));
+    el('goes').append(b);
+  }
+  try {
+    let kept = window.name;
+    try { kept = sessionStorage.getItem(GO); sessionStorage.removeItem(GO); } catch (e) { window.name = ''; }
+    const args = JSON.parse(kept);
+    if (Array.isArray(args)) play(args);
+  } catch (e) {}
+
+  // The bar --------------------------------------------------------------------
+  // The game hears keys only while its picture has the focus: a click on a button beside it does not take that
+  // away (which would also pause), and a full screen reached by keyboard gives it back
+  for (const b of document.querySelectorAll('.under button')) b.addEventListener('pointerdown', e => { if (begun) e.preventDefault(); });
+  // The wheel over the game is the game's, so the list below it needs a way there
+  el('more').addEventListener('click', () => el('keys').closest('section').scrollIntoView());
+  const full = el('full');
+  full.hidden = !document.fullscreenEnabled;
+  full.addEventListener('click', () => stage.requestFullscreen().then(() => canvas.focus(), e => watch.line('warn', 'full screen: ' + e.message)));
+
+  function showReport(text) { el('report-text').value = text; el('report-text').hidden = false; }
+  el('copy').addEventListener('click', async () => {
+    const text = watch.lost && !begun ? watch.lost : watch.report(), box = el('report-text');
+    showReport(text);
+    let ok = false;
+    try { await navigator.clipboard.writeText(text); ok = true; } catch (e) { box.focus({ preventScroll: true }); box.select(); try { ok = document.execCommand('copy'); } catch (e) {} }
+    el('copied').textContent = ok ? 'Copied' : 'Could not copy: it is in the box further down';
+    setTimeout(() => { el('copied').textContent = ''; }, 5000);
+  });
+  const lost = () => {
+    el('last').textContent = 'The game went away last time without being closed. This is its report.';
+    el('last').hidden = false;
+    showReport(watch.lost);
+  };
+  // (Unless it is still running, in another window)
+  if (watch.lost) try {
+    navigator.locks.request('long-home', { ifAvailable: true }, free => { if (free) lost(); else watch.lost = ''; }).catch(lost);
+  } catch (e) { lost(); }
+}
+</script>
+<script src="game/index.js"></script>
+</body>
+</html>

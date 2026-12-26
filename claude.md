@@ -6,7 +6,7 @@ Long-Home is an atmospheric, narrative-driven mountaineering descent simulation 
 
 **Philosophy:** "The game is about consequence, not conquest. You don't win by reaching the summit. You win by returning intact, having made good decisions."
 
-**Status:** v0.1.0-alpha | 139 GDScript files | boots to the menu and plays end to end
+**Status:** v0.1.0-alpha | 147 GDScript files | boots to the menu and plays end to end
 (summit → base camp → resolution → post-game) with procedural terrain, sky, clouds, weather
 particles, a climber and a full set of synthesized sound effects
 
@@ -81,15 +81,18 @@ src/
 │   ├── tutorial/       # Onboarding (4 files)
 │   ├── save/           # Persistence (5 files)
 │   ├── replay/         # Recording and playback (5 files)
-│   └── streaming/      # OBS integration (1 file)
+│   ├── streaming/      # OBS integration (1 file)
+│   └── web/            # BrowserHost: what a browser asks of the game (web builds only)
 ├── ui/                 # User interface (18 files, incl. hud/descent_hud.gd)
 ├── data/               # Gear and mountain databases (2 files)
 └── scenes/             # Scene management (1 file)
 assets/audio/           # Every sound effect: <folder>/<id>_<NN>.wav (+ .import); see its README
+assets/fonts/           # symbols.ttf: characters Godot's own font lacks, for the browser build
 tools/sfx/              # The synthesizer that renders assets/audio (Python + numpy)
+tools/web/              # The browser build: build.py, export preset, the page around the game
 tests/                  # Godot-native checks (check_scripts, smoke_goal, ui_tour,
                         # screenshot_tour, test_route_scoring, smoke_full_route, test_scatter,
-                        # test_glacier, test_avalanche, test_audio) + Python validators
+                        # test_glacier, test_avalanche, test_audio, test_browser, ...) + Python validators
 ```
 
 ## Key Systems
@@ -295,6 +298,25 @@ in the 3D world; `tests/smoke_full_route.gd` asserts there is no `Label3D` on th
   `RopeService` do) or sleep between runs (`BodyConditionService`, `RiskDetectionService`).
   Following the game's state instead is how a climber came to die on the summary screen.
 
+### In a browser (who owns what)
+
+`tools/web/build.py` copies the project to `build/web-stage`, exports it there with Godot 4.7.2
+(no threads; 4.2 cannot) and packs the result as text files for `tools/web/page/index.html`. So
+**everything in `src/` has to work in 4.2.2 and in 4.7.2**, and changes for the web are gated:
+`OS.has_feature("web")` in code, `setting.web=` in `project.godot`. `BrowserHost` (added by
+`Main` in web builds) owns the mouse capture, pausing when the page is left, the copy of a
+paused run that the page keeps, and the note before a long wait (`announce` / `done`). It talks
+to the page through `window.longHome`. Browser facts it rests on:
+
+- There is one thread: while the game works, nothing is drawn. Put `announce` before anything
+  that takes over half a second. Sound survives only with stream playback and a long buffer.
+- Files under `user://` reach the browser's storage a frame later at the earliest, and a tab
+  being closed has no more frames. What must survive that goes through `longHome.keepRun`.
+- No system fonts: a new symbol on a screen has to be in Godot's own font or in
+  `assets/fonts/symbols.ttf` (`test_browser.gd` checks every text in `src/`).
+- A shader is compiled when it is first drawn, which stops the game for a moment: `rehearse`
+  draws every particle effect once before the descent starts.
+
 ## Common Commands
 
 ```bash
@@ -325,6 +347,7 @@ godot --headless --audio-driver Dummy --path . -s res://tests/smoke_full_route.g
 godot --headless --audio-driver Dummy --path . -s res://tests/test_audio.gd          # library, mix, events -> sounds
 godot --headless --audio-driver Dummy --path . -s res://tests/test_front_end.gd      # logbook, settings, controls, the day, save/continue, timer, drone
 godot --headless --audio-driver Dummy --path . -s res://tests/test_replay.gd         # recording, replay, highlights, fatal-run rules
+godot --headless --audio-driver Dummy --path . -s res://tests/test_browser.gd        # BrowserHost, with a stand-in page
 godot --headless --audio-driver Dummy --path . -s res://tests/test_continue.gd -- --phase=save      # then the same with
 godot --headless --audio-driver Dummy --path . -s res://tests/test_continue.gd -- --phase=continue  # --phase=continue (two launches)
 xvfb-run -a -s "-screen 0 1280x720x24" godot --path . --rendering-driver opengl3 \
@@ -335,6 +358,9 @@ xvfb-run -a -s "-screen 0 1280x720x24" godot --path . --rendering-driver opengl3
 python tests/test_gdscript_validation.py
 python tests/test_procedural_generation.py
 python tests/test_audio_assets.py                 # sound files and the ids the code asks for agree
+
+# The game as a web page in build/web (Python 3.9+; the first time it downloads Godot 4.7.2)
+python3 tools/web/build.py --serve                # --debug for script errors with file and line
 
 # Sound effects (Python 3.9+ and numpy), then let Godot import what changed
 python tools/sfx/generate.py                      # render assets/audio (--list, --check -v, --sheet out.png <words>)
