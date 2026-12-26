@@ -52,8 +52,19 @@ var motion_scale: float = 1.0
 @export var sway_speed: float = 2.0
 @export var shake_decay: float = 5.0
 
-## Minimum distance kept from any surface the collision ray hits
+## Minimum distance kept from any surface the collision ray hits, measured
+## back along the ray. On a slope nearly parallel to the ray that is next to
+## nothing off the ground, hence GROUND_CLEARANCE
 const COLLISION_MARGIN := 0.3
+
+## Height kept over the terrain. Any lower and the bottom of the near plane
+## dips into the slope, which shows the void under it
+const GROUND_CLEARANCE := 0.35
+
+## The most the camera is raised to get that clearance. Needing more means a
+## ridge or a cliff is in the way: it then comes in toward the climber
+## instead of popping up on top
+const MAX_GROUND_LIFT := 0.6
 
 # =============================================================================
 # STATE
@@ -319,7 +330,7 @@ func _update_camera_position(delta: float) -> void:
 
 	# Collision check against terrain
 	if collision_enabled:
-		ideal_position = _check_collision(target_point, ideal_position)
+		ideal_position = _keep_off_ground(_check_collision(target_point, ideal_position))
 
 	# Apply sway and shake
 	ideal_position += sway_offset + shake_offset
@@ -331,6 +342,10 @@ func _update_camera_position(delta: float) -> void:
 	else:
 		global_position = ideal_position
 		_initialised = true
+
+	# Sway, shake and the lag of the smoothing can all take it back down
+	if collision_enabled:
+		global_position = _keep_off_ground(global_position)
 
 	# Aim this pivot (and therefore the identity-transform camera) at the target.
 	# When the climber drops straight down (a fall, or the spawn settling onto
@@ -359,6 +374,45 @@ func _check_collision(target: Vector3, ideal_pos: Vector3) -> Vector3:
 		return collision_point + back_toward_target * COLLISION_MARGIN
 
 	return ideal_pos
+
+
+## The nearest place to [param eye] with GROUND_CLEARANCE under it: straight
+## up, or, where that would be a jump onto a ridge or a cliff, back toward the
+## climber as far as it takes
+func _keep_off_ground(eye: Vector3) -> Vector3:
+	var lift := _lift_needed(eye)
+	if lift > MAX_GROUND_LIFT:
+		# Out from over the climber's feet, which is always open air (the point
+		# looked at can be inside a steep wall beside them), to the last place
+		# before the ground gets too high. Closed in on by halves: whole steps
+		# would show as jitter
+		var open := player.global_position + Vector3(0, shoulder_offset.y, 0)
+		var blocked := eye
+		var steps := ceili(open.distance_to(eye) / 0.25)
+		for i in range(1, steps):
+			var probe := open.lerp(eye, float(i) / steps)
+			if _lift_needed(probe) > MAX_GROUND_LIFT:
+				blocked = probe
+				break
+			open = probe
+		for i in range(5):
+			var middle := open.lerp(blocked, 0.5)
+			if _lift_needed(middle) > MAX_GROUND_LIFT:
+				blocked = middle
+			else:
+				open = middle
+		eye = open
+		lift = minf(_lift_needed(eye), MAX_GROUND_LIFT)
+	return eye + Vector3(0, lift, 0)
+
+
+## How far a point has to go up to have GROUND_CLEARANCE under it (0 if it
+## has, or if there is no terrain there)
+func _lift_needed(point: Vector3) -> float:
+	var terrain := player.terrain_service
+	if terrain == null or not terrain.has_terrain_at(point):
+		return 0.0
+	return maxf(terrain.get_height_at(point) + GROUND_CLEARANCE - point.y, 0.0)
 
 
 # =============================================================================

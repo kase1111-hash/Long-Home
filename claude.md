@@ -370,6 +370,7 @@ godot --headless --audio-driver Dummy --path . -s res://tests/test_front_end.gd 
 godot --headless --audio-driver Dummy --path . -s res://tests/test_replay.gd         # recording, replay, highlights, fatal-run rules
 godot --headless --audio-driver Dummy --path . -s res://tests/test_browser.gd        # BrowserHost, with a stand-in page
 godot --headless --audio-driver Dummy --path . -s res://tests/test_climber.gd        # the climber: parts for every loadout, poses, planted feet
+godot --headless --audio-driver Dummy --path . -s res://tests/test_camera.gd         # the camera: off the ground on steep slopes, not on top of walls
 
 # Pictures of the climber in any movement (its header lists the scenes and options)
 godot --path . -s res://tests/climber_studio.gd -- --scenes=walk,downhill --out=/tmp/climber.png

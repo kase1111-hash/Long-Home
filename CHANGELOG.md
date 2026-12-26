@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (the camera)
+
+- Looking down a slope of 25 degrees and more, the bottom of the screen could show the grey void
+  under the snow: the camera sat a hand's breadth off the ground. It now keeps 0.35 m over the
+  terrain, and comes in toward the climber where a ridge or a wall is in the way.
+  `tests/test_camera.gd` checks it on slopes and beside walls.
+
 ### Added (the climber)
 
 - **A new climber**, jointed from the toes to the fingers, in place of the capsules. They walk
