@@ -66,6 +66,34 @@ const GROUND_CLEARANCE := 0.35
 ## instead of popping up on top
 const MAX_GROUND_LIFT := 0.6
 
+## Open air kept to every side, for walls too steep for GROUND_CLEARANCE to
+## say anything (from about 55 degrees). The corners of the near plane are
+## 0.17 m out, 0.21 on a very wide screen
+const WALL_CLEARANCE := 0.25
+## All round, for looking for them
+const COMPASS: Array[Vector3] = [
+	Vector3(1, 0, 0), Vector3(0.7071, 0, 0.7071), Vector3(0, 0, 1), Vector3(-0.7071, 0, 0.7071),
+	Vector3(-1, 0, 0), Vector3(-0.7071, 0, -0.7071), Vector3(0, 0, -1), Vector3(0.7071, 0, -0.7071),
+]
+
+## Height over the feet at which the camera passes over the helmet, where it
+## would otherwise be in the climber
+const OVER_THE_HELMET := 2.0
+
+## Closer to the point it looks at than this, the camera looks past it: a
+## hand's breadth to the side would otherwise swing the view right round
+const MIN_AIM_DISTANCE := 1.5
+
+## With less room than this behind the climber, the camera looks over the
+## other shoulder if that has SHOULDER_GAIN more. Over the first one it would
+## be up against the climber's back, or in it
+const CRAMPED_DISTANCE := 1.2
+const SHOULDER_GAIN := 0.3
+## Room enough to go back
+const ROOMY_DISTANCE := 1.8
+## Rate of changing over (1/s)
+const SHOULDER_LERP_SPEED := 10.0
+
 # =============================================================================
 # STATE
 # =============================================================================
@@ -102,6 +130,11 @@ var shake_intensity: float = 0.0
 
 ## Shake offset
 var shake_offset: Vector3 = Vector3.ZERO
+
+## Which shoulder the camera looks over: 1 is the one in shoulder_offset, -1
+## the other, and in between on the way
+var shoulder_side: float = 1.0
+var _wanted_side: float = 1.0
 
 ## Is camera collision enabled
 var collision_enabled: bool = true
@@ -316,21 +349,11 @@ func _update_camera_position(delta: float) -> void:
 		current_distance = default_distance
 		target_distance = default_distance
 
-	# Target point: above the feet, offset over the shoulder along camera right
-	var yaw_basis := Basis(Vector3.UP, yaw)
-	var target_point := player.global_position \
-		+ Vector3(0, shoulder_offset.y, 0) \
-		+ yaw_basis.x * shoulder_offset.x \
-		+ look_ahead_offset \
-		+ get_slide_camera_offset()
-
-	# Orbit position from pitch/yaw and distance
 	var orbit_basis := Basis.from_euler(Vector3(pitch, yaw, 0))
-	var ideal_position := target_point + orbit_basis * Vector3(0, 0, current_distance)
+	_update_shoulder(orbit_basis, delta)
 
-	# Collision check against terrain
-	if collision_enabled:
-		ideal_position = _keep_off_ground(_check_collision(target_point, ideal_position))
+	var target_point := _target_point(shoulder_side)
+	var ideal_position := _orbit_position(target_point, orbit_basis)
 
 	# Apply sway and shake
 	ideal_position += sway_offset + shake_offset
@@ -345,7 +368,12 @@ func _update_camera_position(delta: float) -> void:
 
 	# Sway, shake and the lag of the smoothing can all take it back down
 	if collision_enabled:
-		global_position = _keep_off_ground(global_position)
+		global_position = _clear_of_terrain(target_point, _over_the_climber(global_position), MAX_GROUND_LIFT)
+
+	# Up close, aim past the target, the way the player looks
+	var too_close := MIN_AIM_DISTANCE - global_position.distance_to(target_point)
+	if too_close > 0.0:
+		target_point -= orbit_basis.z * too_close
 
 	# Aim this pivot (and therefore the identity-transform camera) at the target.
 	# When the climber drops straight down (a fall, or the spawn settling onto
@@ -355,8 +383,59 @@ func _update_camera_position(delta: float) -> void:
 	if to_target.length_squared() > 0.0001:
 		var up := Vector3.UP
 		if absf(to_target.normalized().dot(Vector3.UP)) > 0.995:
-			up = yaw_basis.z
+			up = Basis(Vector3.UP, yaw).z
 		look_at(target_point, up)
+
+
+## What the camera looks at: above the feet, offset over the shoulder along
+## camera right
+func _target_point(side: float) -> Vector3:
+	var target_point := _above_feet() \
+		+ Basis(Vector3.UP, yaw).x * shoulder_offset.x * side \
+		+ look_ahead_offset \
+		+ get_slide_camera_offset()
+	# Beside a steep wall that can be inside it, and a ray from there hits nothing
+	if collision_enabled:
+		return _clear_of_terrain(_above_feet(), target_point, 0.0)
+	return target_point
+
+
+## Where the orbit's pitch, yaw and distance put the camera, short of the
+## terrain
+func _orbit_position(target: Vector3, orbit_basis: Basis) -> Vector3:
+	var ideal_position := target + orbit_basis * Vector3(0, 0, current_distance)
+	if collision_enabled:
+		return _clear_of_terrain(target, _check_collision(target, ideal_position), MAX_GROUND_LIFT)
+	return ideal_position
+
+
+## Change shoulders where a wall leaves no room behind this one
+func _update_shoulder(orbit_basis: Basis, delta: float) -> void:
+	if not _initialised or not collision_enabled:
+		_wanted_side = 1.0
+	# With room behind the climber there is nothing to weigh up
+	if collision_enabled and not (_initialised and _wanted_side > 0.0 \
+			and global_position.distance_to(_above_feet()) > ROOMY_DISTANCE):
+		var room := _room_over(1.0, orbit_basis)
+		if _wanted_side > 0.0:
+			if room < CRAMPED_DISTANCE and _room_over(-1.0, orbit_basis) > room + SHOULDER_GAIN:
+				_wanted_side = -1.0
+		elif room > ROOMY_DISTANCE or room > _room_over(-1.0, orbit_basis):
+			_wanted_side = 1.0
+	if _initialised:
+		shoulder_side = lerpf(shoulder_side, _wanted_side, 1.0 - exp(-SHOULDER_LERP_SPEED * delta))
+	else:
+		shoulder_side = _wanted_side
+
+
+## How far from the climber the camera gets, looking over that shoulder
+func _room_over(side: float, orbit_basis: Basis) -> float:
+	return _orbit_position(_target_point(side), orbit_basis).distance_to(_above_feet())
+
+
+## At shoulder height over the climber's feet: open air, whatever is beside them
+func _above_feet() -> Vector3:
+	return player.global_position + Vector3(0, shoulder_offset.y, 0)
 
 
 func _check_collision(target: Vector3, ideal_pos: Vector3) -> Vector3:
@@ -369,41 +448,79 @@ func _check_collision(target: Vector3, ideal_pos: Vector3) -> Vector3:
 
 	if collision_ray.is_colliding():
 		var collision_point := collision_ray.get_collision_point()
-		var back_toward_target := (target - collision_point).normalized()
+		var back_toward_target := target - collision_point
 		# Keep a margin in front of the surface, always on the target's side
-		return collision_point + back_toward_target * COLLISION_MARGIN
+		return collision_point + back_toward_target.limit_length(
+			minf(COLLISION_MARGIN, back_toward_target.length() * 0.5))
 
 	return ideal_pos
 
 
-## The nearest place to [param eye] with GROUND_CLEARANCE under it: straight
-## up, or, where that would be a jump onto a ridge or a cliff, back toward the
-## climber as far as it takes
-func _keep_off_ground(eye: Vector3) -> Vector3:
-	var lift := _lift_needed(eye)
-	if lift > MAX_GROUND_LIFT:
-		# Out from over the climber's feet, which is always open air (the point
-		# looked at can be inside a steep wall beside them), to the last place
-		# before the ground gets too high. Closed in on by halves: whole steps
-		# would show as jitter
-		var open := player.global_position + Vector3(0, shoulder_offset.y, 0)
-		var blocked := eye
-		var steps := ceili(open.distance_to(eye) / 0.25)
+## The nearest place to [param point] that is clear of the terrain: straight
+## up, or, where that takes more than [param max_lift] (a jump onto a ridge or
+## a cliff), back toward [param open], a place known to be clear, as far as
+## it takes. Then out from any wall beside it
+func _clear_of_terrain(open: Vector3, point: Vector3, max_lift: float) -> Vector3:
+	var lift := _lift_needed(point)
+	if lift > max_lift:
+		# Out from the open to the last place before the ground gets too high.
+		# Closed in on by halves: whole steps would show as jitter
+		var steps := ceili(open.distance_to(point) / 0.25)
+		var blocked := point
 		for i in range(1, steps):
-			var probe := open.lerp(eye, float(i) / steps)
-			if _lift_needed(probe) > MAX_GROUND_LIFT:
+			var probe := open.lerp(point, float(i) / steps)
+			if _lift_needed(probe) > max_lift:
 				blocked = probe
 				break
 			open = probe
 		for i in range(5):
 			var middle := open.lerp(blocked, 0.5)
-			if _lift_needed(middle) > MAX_GROUND_LIFT:
+			if _lift_needed(middle) > max_lift:
 				blocked = middle
 			else:
 				open = middle
-		eye = open
-		lift = minf(_lift_needed(eye), MAX_GROUND_LIFT)
-	return eye + Vector3(0, lift, 0)
+		point = open
+		lift = minf(_lift_needed(point), max_lift)
+	return _off_the_wall(point + Vector3(0, lift, 0))
+
+
+## Sideways out of reach of ground that rises above [param point] within
+## WALL_CLEARANCE. Between two walls it stays where it is
+func _off_the_wall(point: Vector3) -> Vector3:
+	var terrain := player.terrain_service
+	if terrain == null or not terrain.has_terrain_at(point):
+		return point
+	var ground := terrain.get_height_at(point)
+	var headroom := point.y - ground
+	if headroom <= 0.0:
+		return point
+	var away := Vector3.ZERO
+	var furthest := 0.0
+	for direction in COMPASS:
+		var toward := direction * WALL_CLEARANCE
+		var rise := terrain.get_height_at(point + toward) - ground
+		if rise > headroom:
+			# The wall is as high as the point part of the way there: that part
+			# is what there is, the rest is what is missing
+			var missing := 1.0 - headroom / rise
+			away -= toward * missing
+			furthest = maxf(furthest, WALL_CLEARANCE * missing)
+	return point + away.normalized() * furthest
+
+
+## Up over the helmet if [param point] is in the climber or the pack on their
+## back: when walls leave no room beside them, or on the way from one shoulder
+## to the other. Eases in from all sides, so that nothing jumps
+func _over_the_climber(point: Vector3) -> Vector3:
+	var top := player.global_position.y + OVER_THE_HELMET
+	# Nowhere near them (nor on the slope below, beside their feet)
+	if point.y >= top or point.distance_squared_to(_above_feet()) > 1.5:
+		return point
+	var from_climber := player.global_transform.basis.inverse() * (point - player.global_position)
+	var within := (1.0 - smoothstep(0.27, 0.43, absf(from_climber.x))) \
+		* (1.0 - smoothstep(0.55, 0.85, from_climber.z)) \
+		* smoothstep(-0.55, -0.35, from_climber.z)
+	return Vector3(point.x, lerpf(point.y, top, within), point.z)
 
 
 ## How far a point has to go up to have GROUND_CLEARANCE under it (0 if it

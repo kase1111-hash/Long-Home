@@ -5,8 +5,12 @@ extends SceneTree
 ##      ground clearance, and no corner of its near plane is under the
 ##      snow (which shows the void below the terrain)
 ##   2. the same on the move, tick by tick, downclimbing and sliding
-##   3. beside walls of 60 deg and more, looking any way: the camera is not
-##      put on top of them to get its clearance
+##   3. on and beside walls of 55 deg and more, looking any way: the camera is
+##      out of the rock and not put on top of it, it still looks where the
+##      player does, and where the wall takes the room behind one shoulder it
+##      looks over the other
+##   4. looking all the way round there: it stays out of the rock, does not go
+##      through the climber, and the view does not swing
 ##
 ##   godot --headless --audio-driver Dummy --path . -s res://tests/test_camera.gd
 ##
@@ -22,6 +26,9 @@ const MIN_CLEARANCE := 0.34
 const DISTANCES := [4.0, 5.0, 6.5, 8.0]
 const PITCHES := [-14.0, -18.0]
 const NEAR_ASPECT := 16.0 / 9.0
+## Looking round beside a wall: places, and ticks for the full circle
+const TURNS := 40
+const TURN_TICKS := 180
 
 var _state_manager: Node = null
 var _enums: Node = null
@@ -57,6 +64,7 @@ func _run() -> void:
 	pivot.set_physics_process(false)
 	_check_slopes(player, pivot, terrain)
 	_check_walls(player, pivot, terrain)
+	_check_turning(player, pivot, terrain)
 	pivot.set_physics_process(true)
 	player.set_physics_process(true)
 
@@ -76,24 +84,30 @@ func _check_slopes(player: Node3D, pivot: Node3D, terrain: Object) -> void:
 		return
 	var lowest := INF
 	var lowest_corner := INF
+	var usual_shoulder := true
 	for i in range(PLACES):
 		var cell: Object = cells[_rng.randi() % cells.size()]
 		_seat(player, pivot, terrain, cell, 0.0, DISTANCES[i % DISTANCES.size()], PITCHES[(i / DISTANCES.size()) % PITCHES.size()])
 		lowest = minf(lowest, _clearance(pivot.global_position, terrain))
 		lowest_corner = minf(lowest_corner, _near_plane_clearance(pivot, terrain))
+		usual_shoulder = usual_shoulder and pivot.shoulder_side == 1.0
 	_expect(lowest >= MIN_CLEARANCE, "looking down a slope, the camera is off the ground (%.2f m at least)" % lowest)
 	_expect(lowest_corner > 0.0, "its near plane is out of the snow (%.2f m at least)" % lowest_corner)
+	_expect(usual_shoulder, "and it stays over the same shoulder")
 
 
 func _check_walls(player: Node3D, pivot: Node3D, terrain: Object) -> void:
 	var cells: Array = terrain.find_cells(player.global_position, SEARCH_RADIUS, func(cell: Object) -> bool:
-		return cell.slope_angle >= 60.0)
-	_expect(not cells.is_empty(), "found walls of 60 deg and more (%d places)" % cells.size())
+		return cell.slope_angle >= 55.0)
+	_expect(not cells.is_empty(), "found walls of 55 deg and more (%d places)" % cells.size())
 	if cells.is_empty():
 		return
 	var head: float = pivot.shoulder_offset.y
 	var highest := -INF
 	var lowest := INF
+	var lowest_corner := INF
+	var turned := 0.0
+	var other_shoulder := 0
 	for i in range(PLACES):
 		var cell: Object = cells[_rng.randi() % cells.size()]
 		var distance: float = DISTANCES[i % DISTANCES.size()]
@@ -102,8 +116,42 @@ func _check_walls(player: Node3D, pivot: Node3D, terrain: Object) -> void:
 		var asked: float = head + distance * sin(deg_to_rad(-PITCHES[0]))
 		highest = maxf(highest, pivot.global_position.y - player.global_position.y - asked)
 		lowest = minf(lowest, _clearance(pivot.global_position, terrain))
+		lowest_corner = minf(lowest_corner, _near_plane_clearance(pivot, terrain))
+		var looked := Basis.from_euler(Vector3(pivot.pitch, pivot.yaw, 0.0)).z
+		turned = maxf(turned, rad_to_deg(looked.angle_to(pivot.global_transform.basis.z)))
+		if pivot.shoulder_side < 0.0:
+			other_shoulder += 1
 	_expect(lowest >= MIN_CLEARANCE, "beside a wall, the camera is not inside the mountain (%.2f m at least)" % lowest)
-	_expect(highest < 1.0, "nor on top of it (%.2f m over where it was asked to be at most)" % highest)
+	_expect(lowest_corner > 0.0, "nor is its near plane (%.2f m out at least)" % lowest_corner)
+	_expect(highest < 1.0, "nor is it on top (%.2f m over where it was asked to be at most)" % highest)
+	_expect(turned < 30.0, "it looks where the player does (%.0f degrees off at most)" % turned)
+	_expect(other_shoulder > 0 and other_shoulder < PLACES / 2,
+		"now and then over the other shoulder (%d of %d places)" % [other_shoulder, PLACES])
+
+
+func _check_turning(player: Node3D, pivot: Node3D, terrain: Object) -> void:
+	var cells: Array = terrain.find_cells(player.global_position, SEARCH_RADIUS, func(cell: Object) -> bool:
+		return cell.slope_angle >= 55.0)
+	if cells.is_empty():
+		return
+	var lowest_corner := INF
+	var swing := 0.0
+	var inside := 0
+	for i in range(TURNS):
+		_seat(player, pivot, terrain, cells[_rng.randi() % cells.size()], _rng.randf_range(-PI, PI), pivot.default_distance, PITCHES[0])
+		pivot._update_camera_position(1.0 / 60.0)
+		for _t in range(TURN_TICKS):
+			var before: Vector3 = pivot.global_transform.basis.z
+			pivot.yaw += TAU / TURN_TICKS
+			pivot._update_camera_position(1.0 / 60.0)
+			lowest_corner = minf(lowest_corner, _near_plane_clearance(pivot, terrain))
+			swing = maxf(swing, rad_to_deg(before.angle_to(pivot.global_transform.basis.z)))
+			if _in_the_climber(player, pivot.global_position):
+				inside += 1
+	_expect(lowest_corner > 0.0, "looking round there, its near plane stays out of the rock (%.2f m at least)" % lowest_corner)
+	_expect(swing < 30.0, "the view does not swing (%.0f degrees in a tick at most, 2 of them asked for)" % swing)
+	_expect(inside <= TURNS * TURN_TICKS / 200,
+		"and it goes round the climber, not through them (in them %d of %d ticks)" % [inside, TURNS * TURN_TICKS])
 
 
 func _check_moving(player: Node3D, pivot: Node3D, terrain: Object) -> void:
@@ -161,6 +209,15 @@ func _seat(player: Node3D, pivot: Node3D, terrain: Object, cell: Object, turn: f
 
 func _clearance(point: Vector3, terrain: Object) -> float:
 	return point.y - float(terrain.get_height_at(point))
+
+
+## In the climber standing there, or the pack on their back
+func _in_the_climber(player: Node3D, point: Vector3) -> bool:
+	var at := player.global_transform.affine_inverse() * point
+	if at.y < 0.0 or at.y > 1.85:
+		return false
+	return Vector2(at.x, at.z).length() < 0.24 \
+		or (absf(at.x) < 0.2 and at.z > 0.0 and at.z < 0.45 and at.y > 0.8 and at.y < 1.65)
 
 
 ## Height over the ground of the lowest corner of what the camera sees first
