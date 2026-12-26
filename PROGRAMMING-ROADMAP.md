@@ -259,7 +259,7 @@ USGS DEM Data → Parser → HeightmapGenerator → TerrainMesh → PhysicsColli
 - `src/entities/player/player_state_machine.gd` - State management
 - `src/entities/player/posture_system.gd` - Stance & stability
 - `src/entities/player/footstep_system.gd` - Footstep audio
-- `src/entities/player/animation_data.gd` - Animation resources
+- `src/entities/player/climber/` - The climber: model, outfit, poses, one file per kind of movement
 
 ### 3.1 Movement State Machine
 

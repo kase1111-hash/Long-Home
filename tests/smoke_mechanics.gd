@@ -114,6 +114,8 @@ func _check_downclimb(player: Node3D, terrain: Object) -> void:
 	var elapsed := 0.0
 	var min_contact := INF
 	var max_contact := -INF
+	var turned := 0.0
+	var last_yaw: float = player.rotation.y
 	Input.action_press("move_forward")
 	while elapsed < DOWNCLIMB_SECONDS:
 		await physics_frame
@@ -124,6 +126,8 @@ func _check_downclimb(player: Node3D, terrain: Object) -> void:
 			pivot.yaw = atan2(-down.x, -down.z)
 		path += player.global_position.distance_to(last)
 		last = player.global_position
+		turned += absf(wrapf(player.rotation.y - last_yaw, -PI, PI))
+		last_yaw = player.rotation.y
 		if player.current_state == downclimbing:
 			var contact: float = player.get_height_above_terrain()
 			min_contact = minf(min_contact, contact)
@@ -139,6 +143,7 @@ func _check_downclimb(player: Node3D, terrain: Object) -> void:
 	_expect(dropped > 2.0, "downclimbing makes progress down the face (%.1f m)" % dropped)
 	_expect(pace > 0.1 and pace < 0.75, "downclimbing is slow and deliberate (%.2f m/s)" % pace)
 	_expect(max_contact < 0.9 and min_contact > -0.5, "the climber stays on the face, neither floating nor sinking")
+	_expect(turned < TAU, "straight down the face, the climber does not keep turning about (%.0f degrees in all)" % rad_to_deg(turned))
 	_expect(not _states_seen.has("FALLING"), "a 40 deg snow face with crampons and axe does not throw the climber off")
 
 
