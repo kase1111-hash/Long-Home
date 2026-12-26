@@ -365,9 +365,10 @@ func _apply_fullscreen(on: bool) -> void:
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MAXIMIZED)
 
 
-## False when the game runs without a window (tests, servers)
+## False when the game has no window of its own: tests and servers, and a
+## browser, where the page has the say over size and frames
 func _has_window() -> bool:
-	return DisplayServer.get_name() != "headless"
+	return DisplayServer.get_name() != "headless" and not OS.has_feature("web")
 
 
 ## The level a volume slider at a position (0-1) gives, as a linear gain. The

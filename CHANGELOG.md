@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (in a browser)
+
+- **The game as a web page.** `python3 tools/web/build.py` builds it into `build/web`: plain
+  files that any host can serve, without `.wasm` or `.pck` files and without special headers.
+  It uses Godot 4.7.2 on a copy of the project, because 4.2 cannot make a web build without
+  threads; the project stays with 4.2.
+- **The page** (`tools/web/page`) loads the game, lists the controls, starts a descent on any
+  mountain without the menus, and copies a test report: build, browser, graphics card, frame
+  rate, where the climber is and the last messages. If a tab dies, the next visit has its report.
+- **`BrowserHost`**, in web builds only, deals with what a browser does to a game: it gives the
+  mouse after a click and takes it back on `Esc` (which pauses; `P` does too, without leaving
+  full screen), hides or closes a tab without asking (the descent pauses, falls silent and is
+  kept for Continue), and shows nothing new while a mountain loads (the wait is announced).
+- `tests/test_browser.gd`: the above in the running game, with a stand-in for the page.
+
+### Changed (in a browser)
+
+- Not offered where they cannot work: Quit, Fullscreen and V-Sync, the OBS connection.
+- Text is drawn at the size of the page, and the symbols Godot's own font lacks (arrows, ticks,
+  circles) come with the build, since a browser lends no system fonts.
+- The mountain was drawn black: the check for the renderer asked for something Godot's web build
+  does not have, and stopped.
+
+### Fixed
+
+- **A death from cold no longer kills the next climber.** The new run is under way a moment before
+  its climber is placed, and the fatal conditions still read the one who had frozen: the next
+  descent, or a saved one picked up with Continue, could end before it began.
+- Pausing again within a fraction of a second of going on left the game paused with no menu.
+
 ### Added (around the descent)
 
 - **Settings.** The main menu's Settings button did nothing. It, and the one in the pause menu,

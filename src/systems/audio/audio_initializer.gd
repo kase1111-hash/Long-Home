@@ -131,7 +131,9 @@ func _ensure_bus(bus_name: String, send_to: String) -> int:
 	var index := AudioServer.get_bus_index(bus_name)
 	if index == -1:
 		index = AudioServer.bus_count
-		AudioServer.add_bus()
+		# Not add_bus(): in a browser build that plays sounds as samples it puts
+		# the new bus ahead of Master, and nothing is heard
+		AudioServer.bus_count = index + 1
 		AudioServer.set_bus_name(index, bus_name)
 		AudioServer.set_bus_send(index, send_to)
 		print("[AudioInitializer] Created audio bus: %s" % bus_name)

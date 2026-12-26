@@ -281,8 +281,11 @@ func _detect_renderer() -> void:
 ## Godot 4.2 has no runtime query for this, so read the project setting and
 ## treat the absence of a RenderingDevice (Compatibility, or headless) as
 ## "gl_compatibility", which is also the safe answer for feature gating.
+## A browser build does not even have the call: written out, it would stop this
+## script (and all that use it) from compiling there, so it is made by name.
 static func detect_rendering_method() -> String:
-	if RenderingServer.get_rendering_device() == null:
+	var server: Object = RenderingServer
+	if not server.has_method("get_rendering_device") or server.call("get_rendering_device") == null:
 		return "gl_compatibility"
 	var method := str(ProjectSettings.get_setting("rendering/renderer/rendering_method", "forward_plus"))
 	if method == "mobile" or method == "gl_compatibility":

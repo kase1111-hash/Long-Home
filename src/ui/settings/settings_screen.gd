@@ -213,12 +213,17 @@ func _build_sound_page(rows: VBoxContainer) -> void:
 
 
 func _build_display_page(rows: VBoxContainer) -> void:
-	_add_toggle(rows, "fullscreen", "Fullscreen", "")
-	_add_toggle(rows, "vsync", "V-Sync", "Matches frames to the screen. Off can feel quicker and can tear.")
+	# In a browser the page has the full screen button, and frames always
+	# match the screen
+	if not OS.has_feature("web"):
+		_add_toggle(rows, "fullscreen", "Fullscreen", "")
+		_add_toggle(rows, "vsync", "V-Sync", "Matches frames to the screen. Off can feel quicker and can tear.")
 	_add_choice(rows, "antialiasing", "Anti-aliasing", "Smooths edges. Lower is faster.", ANTIALIASING_CHOICES)
 	# Measured: on the Forward+ renderer half resolution is plainly softer (and
-	# cheaper); the Compatibility renderer of Godot 4.2 ignores the setting
-	var scalable := EnvironmentVisuals.detect_rendering_method() != "gl_compatibility"
+	# cheaper); the Compatibility renderer of Godot 4.2 ignores the setting,
+	# that of the newer Godot the browser build is made with does not
+	var scalable := EnvironmentVisuals.detect_rendering_method() != "gl_compatibility" \
+		or int(Engine.get_version_info()["hex"]) >= 0x040300
 	var scale := _add_slider(rows, "render_scale", "3D resolution",
 		"Draws the mountain at a lower resolution to run faster. Menus stay sharp." if scalable
 		else "Not available with the compatibility renderer this computer is using.",

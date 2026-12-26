@@ -85,6 +85,9 @@ var streaming_settings: StreamingSettings = null
 ## OBS integration instance
 var obs_integration: OBSIntegration = null
 
+## What a browser needs of the game (mouse, hidden tab, waits); web builds only
+var browser: BrowserHost = null
+
 # =============================================================================
 # GAMEPLAY REFERENCES
 # =============================================================================
@@ -142,6 +145,13 @@ func _initialize_game() -> void:
 
 	# Create the always-on services (databases, persistence, audio, camera AI)
 	_bootstrap_core_services()
+
+	# In a browser: ahead of the main menu, which offers the run it kept, and
+	# last in the tree, so that it hears of input first
+	if OS.has_feature("web"):
+		browser = BrowserHost.new()
+		browser.run_to_keep = _run_to_keep
+		add_child(browser)
 
 	# Initialize OBS integration
 	_initialize_obs_integration()
@@ -522,16 +532,26 @@ func _on_save_and_quit() -> void:
 	GameStateManager.transition_to(GameEnums.GameState.MAIN_MENU)
 
 
-## The window is being closed with a descent on: keep it, if it can be kept.
-## Never in place of a run already set aside (nobody was asked), and never
-## where Save and Quit would be refused. Returns whether the run was written.
-func save_run_on_close() -> bool:
+## The run to keep when the game is left without a word, {} when there is none:
+## never in place of a run already set aside (nobody was asked), and never
+## where Save and Quit would be refused
+func _run_to_keep() -> Dictionary:
 	if not GameStateManager.is_run_active() or not get_suspend_block_reason().is_empty():
-		return false
+		return {}
 	var saves := ServiceLocator.get_service("SaveManager") as SaveManager
 	if saves == null or saves.has_suspended_run():
+		return {}
+	return _capture_suspended_run()
+
+
+## The window is being closed with a descent on: keep it, if it can be kept.
+## Returns whether the run was written.
+func save_run_on_close() -> bool:
+	var data := _run_to_keep()
+	if data.is_empty():
 		return false
-	var written := saves.save_suspended_run(_capture_suspended_run())
+	var saves := ServiceLocator.get_service("SaveManager") as SaveManager
+	var written := saves.save_suspended_run(data)
 	if written:
 		print("[Main] Window closed on a descent: run saved for Continue")
 	return written
@@ -715,7 +735,16 @@ func _show_planning() -> void:
 	# Load terrain now so the planning map and route analysis have data;
 	# without terrain the route can never validate and descent can't begin
 	if mountain != null:
+		if browser != null and _terrain_must_load(mountain.id):
+			await browser.announce("Reading the mountain. This takes about ten seconds.")
+			if GameStateManager.current_state != GameEnums.GameState.PLANNING:
+				# Gone back meanwhile; or already setting out, which says so itself
+				if GameStateManager.current_state != GameEnums.GameState.DESCENT:
+					browser.done()
+				return
 		_ensure_terrain_loaded(mountain.id)
+		if browser != null:
+			browser.done()
 
 	# Create planning screen if not exists
 	if planning_screen == null:
@@ -808,9 +837,21 @@ func _start_descent() -> void:
 	_hide_post_game_screen()
 	_hide_resolution_screen()
 
+	# The climber of the run before is still about until the new one is placed,
+	# and the run is on: whoever died of cold would die of it again, in this one
+	if is_instance_valid(player) and GameStateManager.current_run != null:
+		player.body_state = GameStateManager.current_run.body_state
+
+	if browser != null:
+		await browser.announce("Setting out. The first time takes a little longer.")
+
 	# Initialize gameplay systems (terrain, environment, player, goal, HUD);
 	# the world is revealed inside, once the climber and camera are placed
 	await _initialize_descent_systems()
+
+	if browser != null:
+		await browser.rehearse(world)
+		browser.done()
 
 	print("[Main] Descent initialized")
 
@@ -882,6 +923,13 @@ func _setup_terrain(mountain_id: String) -> void:
 	await get_tree().process_frame
 
 
+## Whether _ensure_terrain_loaded will have to load this mountain (a new day
+## on one whose snow or ice was changed last time starts from the fresh one)
+func _terrain_must_load(mountain_id: String) -> bool:
+	var service := ServiceLocator.get_service("TerrainService") as TerrainService
+	return service == null or service.current_mountain != mountain_id or service.modified
+
+
 ## Get or create the terrain service and load the given mountain
 ## (skipped when that mountain is already loaded, e.g. during planning)
 func _ensure_terrain_loaded(mountain_id: String) -> void:
@@ -893,7 +941,7 @@ func _ensure_terrain_loaded(mountain_id: String) -> void:
 
 	# A new day on a mountain whose snow or ice was changed last time (an
 	# avalanche's debris, an opened crevasse) starts from the fresh mountain
-	if terrain_service.current_mountain != mountain_id or terrain_service.modified:
+	if _terrain_must_load(mountain_id):
 		terrain_service.load_terrain(mountain_id)
 
 

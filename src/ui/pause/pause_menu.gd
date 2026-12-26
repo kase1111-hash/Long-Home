@@ -157,6 +157,8 @@ func _build_ui() -> void:
 	streaming_button = _create_button("Streaming", "OBS integration and streamer mode")
 	streaming_button.pressed.connect(_on_streaming_pressed)
 	button_container.add_child(streaming_button)
+	# There is no OBS to talk to from a page
+	streaming_button.visible = not OS.has_feature("web")
 	_update_streaming_button()
 
 	# Spacer before the two ways of leaving
@@ -407,7 +409,8 @@ func hide_menu() -> void:
 	# Fade out
 	var tween := create_tween()
 	tween.tween_property(self, "modulate:a", 0.0, FADE_DURATION)
-	tween.tween_callback(func(): visible = false)
+	# Unless it has been called up again meanwhile
+	tween.tween_callback(func(): if not is_showing: visible = false)
 
 
 func _show_confirm_dialog() -> void:

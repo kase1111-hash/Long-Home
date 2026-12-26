@@ -112,8 +112,10 @@ func _ready() -> void:
 	_setup_reconnect_timer()
 	_connect_game_events()
 
-	# Attempt initial connection
-	call_deferred("connect_to_obs")
+	# Attempt initial connection. A page in a browser may not talk to programs on
+	# the player's computer, so there is nothing to try there
+	if not OS.has_feature("web"):
+		call_deferred("connect_to_obs")
 
 	print("[OBSIntegration] Initialized")
 

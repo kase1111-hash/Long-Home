@@ -194,8 +194,8 @@ static func key_label(physical_keycode: int) -> String:
 	if physical_keycode == KEY_NONE:
 		return ""
 	var code := physical_keycode
-	# With no keyboard to ask (a headless run) the key's own name will do
-	if DisplayServer.get_name() != "headless":
+	# With no keyboard to ask (a headless run, a browser) the key's own name will do
+	if DisplayServer.get_name() != "headless" and not OS.has_feature("web"):
 		var mapped := DisplayServer.keyboard_get_keycode_from_physical(physical_keycode as Key)
 		if mapped != KEY_NONE:
 			code = mapped
@@ -215,7 +215,8 @@ static func pad_label(button: int, style: int = PadStyle.XBOX) -> String:
 ## How a connected gamepad names its buttons, from what it calls itself
 static func pad_style_of(joy_name: String) -> int:
 	var lower := joy_name.to_lower()
-	for word in ["ps3", "ps4", "ps5", "playstation", "dualshock", "dualsense", "sony"]:
+	# (054c is Sony's number: some browsers give that and no name, or lose its zero)
+	for word in ["ps3", "ps4", "ps5", "playstation", "dualshock", "dualsense", "sony", "054c", "54c-"]:
 		if lower.contains(word):
 			return PadStyle.PLAYSTATION
 	return PadStyle.XBOX

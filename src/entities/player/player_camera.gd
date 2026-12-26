@@ -176,8 +176,13 @@ func _unhandled_input(event: InputEvent) -> void:
 		if Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED:
 			var motion := event as InputEventMouseMotion
 			var speed := mouse_sensitivity * sensitivity_scale
-			yaw -= motion.relative.x * speed
-			pitch -= motion.relative.y * speed * (-1.0 if invert_y else 1.0)
+			var moved := motion.relative
+			if OS.has_feature("web"):
+				# As far as the mouse went. The other grows as the picture on the
+				# page shrinks, and full screen would turn at another speed
+				moved = motion.get("screen_relative")  # (Godot 4.2 has none)
+			yaw -= moved.x * speed
+			pitch -= moved.y * speed * (-1.0 if invert_y else 1.0)
 			pitch = clampf(pitch, deg_to_rad(min_pitch), deg_to_rad(max_pitch))
 
 
