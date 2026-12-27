@@ -88,6 +88,12 @@ const EDGE_EASE := 1.5
 const EDGE_SEEN := 4.0
 const EDGE_HOLD := 1.0
 
+## Held to a slope by its floor snap, the body comes down it in hops of up to
+## so much (metres), one every other tick. The picture leaves them out: they are
+## evened out at this rate (1/s)
+const HOP := 0.03
+const HOP_EVENING := 8.0
+
 ## Seconds incapacitated before rescuers carry the climber down
 const RESCUE_DELAY := 5.0
 
@@ -186,6 +192,12 @@ var _last_position_initialized: bool = false
 ## Calculated velocity (smoother than CharacterBody3D.velocity for some uses)
 var smooth_velocity: Vector3 = Vector3.ZERO
 
+## Metres the climber is drawn above where they are, to leave the hops out, after
+## the last tick and the one before
+var _hop_left_out: float = 0.0
+var _hop_left_out_before: float = 0.0
+var _even_height: float = 0.0
+
 var _slide_system: SlideSystem
 var _incapacitated_time: float = 0.0
 var _fall_still_time: float = 0.0
@@ -214,6 +226,10 @@ var _last_message_time: float = -100.0
 # =============================================================================
 
 func _ready() -> void:
+	# (the figure is posed for every picture)
+	DrawnMotion.moves_with_ticks(self)
+	DrawnMotion.moves_with_pictures(player_mesh)
+
 	floor_snap_length = WALK_SNAP_LENGTH
 	# Slopes up to 60 degrees are ground a body rests, slides or tumbles on;
 	# only faces steeper than that are walls to fall down
@@ -393,6 +409,7 @@ func _update_tracking(delta: float) -> void:
 	else:
 		_last_position_initialized = true
 	last_position = global_position
+	_leave_out_hops(delta)
 
 	# Update state time
 	state_time += delta
@@ -402,6 +419,46 @@ func _update_tracking(delta: float) -> void:
 		position_updated.emit(global_position, smooth_velocity)
 		EventBus.player_position_updated.emit(global_position, smooth_velocity)
 
+
+# =============================================================================
+# WHERE THE CLIMBER IS DRAWN
+# =============================================================================
+
+## Where the climber is in the picture being made: the figure, the ropes on it
+## and the camera all go by this one. Everything else goes by global_transform.
+func get_drawn_transform() -> Transform3D:
+	var drawn := DrawnMotion.transform_of(self)
+	drawn.origin.y += get_drawn_lift()
+	return drawn
+
+
+## How far above global_position's own height that is, apart from the ticks
+func get_drawn_lift() -> float:
+	return lerpf(_hop_left_out_before, _hop_left_out, DrawnMotion.between_ticks(self))
+
+
+## To be called by whoever puts the climber somewhere, once they are there: they
+## are drawn there at once, and not on the way
+func jumped() -> void:
+	_hop_left_out = 0.0
+	_hop_left_out_before = 0.0
+	_even_height = get_height_above_terrain()
+	DrawnMotion.jumped(self)
+
+
+func _leave_out_hops(delta: float) -> void:
+	_hop_left_out_before = _hop_left_out
+	var height := get_height_above_terrain()
+	# (more than a hop is a step, a drop, the edge of a wall: that is shown)
+	if is_grounded and absf(_even_height - height) < HOP:
+		_hop_left_out = _even_height - height
+	_hop_left_out *= exp(-HOP_EVENING * delta)
+	_even_height = height + _hop_left_out
+
+
+# =============================================================================
+# WHAT STANDS IN THE WAY
+# =============================================================================
 
 ## Trees, boulders, logs and séracs (TerrainScatter) are walked round at walking
 ## pace, but meeting one at speed (sliding, skiing, falling) is a collision with

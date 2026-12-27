@@ -349,6 +349,7 @@ func _check_live(terrain: Object) -> void:
 	var recent: Array = system.find_children("RecentAvalanche*", "", false, false)
 	_expect(recent.size() >= 1, "a High day: the last day's avalanches lie on the mountain (%d)" % recent.size())
 	_expect(terrain.modified, "their debris changed the terrain")
+	_expect(not terrain.has_pending_meshes(), "and is drawn before the climber sets out")
 	_expect(_find_cell(terrain, func(cell): return cell.debris_depth > 0.3) != null, "old debris lies on the slopes")
 
 	# Stand safe on the summit while the mountain moves
@@ -443,6 +444,7 @@ func _check_live(terrain: Object) -> void:
 			for _f in range(10):
 				await physics_frame
 
+	_check_ground_ahead(terrain, player)
 	await _check_free_when_it_settles(terrain, system, player)
 	_check_trauma(terrain, system, run)
 
@@ -708,6 +710,25 @@ func _wait_free(system: Object, run: Object) -> float:
 func _gear_item(type: int, condition: float, weight: float) -> Object:
 	var gear_state: GDScript = load("res://src/core/data/gear_state.gd")
 	return gear_state.GearItem.new(type, condition, weight)
+
+
+## The ground a big avalanche leaves is worked out over many frames. A climber who
+## comes to a part of it in the meantime gets that part first: on the old collider
+## they would be inside the mountain when the new one comes
+func _check_ground_ahead(terrain: Object, player: CharacterBody3D) -> void:
+	var middle := Vector2(terrain.corridor[terrain.corridor.size() / 2].x, terrain.corridor[terrain.corridor.size() / 2].z)
+	_place(player, terrain, Vector2(terrain.start_position.x, terrain.start_position.z))
+	terrain.edit_heights(middle, 70.0, func(_p: Vector2) -> float: return 0.02, Callable(), "Test", true)
+	while terrain._pending_edits.size() > 4:
+		terrain._process(0.0)
+	var waiting: Array = terrain._pending_meshes.keys()
+	# (The first of them: nothing that is still to be worked out lies in it)
+	var ahead: Vector2i = waiting[0]
+	var corner: Vector3 = terrain.chunks[ahead].world_origin
+	_place(player, terrain, Vector2(corner.x, corner.z) + Vector2.ONE * 32.0)
+	terrain._process(0.0)
+	_expect(waiting.size() > 1 and terrain.has_pending_meshes() and not terrain._pending_meshes.has(ahead), "ground the climber comes to does not wait for the rest of an edit")
+	terrain.flush_pending_meshes()
 
 
 func _place(player: CharacterBody3D, terrain: Object, p: Vector2) -> void:

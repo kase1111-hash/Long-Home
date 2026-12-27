@@ -1515,10 +1515,10 @@ func _new_body(body_name: String, layer: int) -> StaticBody3D:
 func _on_terrain_updated() -> void:
 	if terrain_service == null or not terrain_service.modified or built_serial != terrain_service.load_serial:
 		return
-	var changes: Dictionary = terrain_service.get_changes()["heights"]
-	# What reaches into the ground that changed stands there or next to it
+	var changes: Dictionary = terrain_service.get_changed_heights()
+	# What reaches into the ground that changed now stands there or next to it
 	var changed := {}
-	for key: Vector2i in changes:
+	for key in terrain_service.changed_vertices:
 		changed[_bucket_of(terrain_service.vertex_position(key))] = true
 	var round_it := {}
 	for bucket: int in changed:

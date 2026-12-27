@@ -39,6 +39,8 @@ const CHASE_FOLLOW := 5.0
 const WIDE_FOLLOW := 1.2
 ## No camera sits closer to the ground than this (metres)
 const GROUND_CLEARANCE := 1.4
+## The chase camera stays so far in front of a block behind the climber (metres)
+const BLOCK_CLEARANCE := 0.4
 ## Further than this from one shown moment to the next is a cut, not a move
 ## (the replay was wound, or the climber was moved): the camera goes there at
 ## once instead of gliding across the mountain
@@ -68,6 +70,15 @@ var _start_hour: float = 12.0
 var _weather_snapshots: Array[Dictionary] = []
 var _weather_index: int = -1
 var _snap_camera: bool = true
+## Where the climber was when the camera last moved
+var _followed_to := Vector3.ZERO
+
+
+func _ready() -> void:
+	DrawnMotion.moves_with_pictures(self)
+	# After ReplayPlayer has moved the climber on: its camera comes after them in
+	# the same picture
+	process_priority = 10
 
 
 # =============================================================================
@@ -116,6 +127,8 @@ func begin(recording: RecordingService.RecordingData, run: RunContext) -> bool:
 	# fast, and in what state: all three are the recording's)
 	player.process_mode = Node.PROCESS_MODE_DISABLED
 	player.visible = true
+	# and is moved with the pictures from here on
+	DrawnMotion.moves_with_pictures(player)
 	if _animation != null:
 		_animation.process_mode = Node.PROCESS_MODE_ALWAYS
 		_animation.begin_replay(_gear_of(recording))
@@ -158,6 +171,8 @@ func end() -> void:
 		player.global_transform = _saved.get("player_transform", player.global_transform)
 		player.visible = _saved.get("player_visible", true)
 		player.process_mode = _saved.get("player_process", Node.PROCESS_MODE_INHERIT)
+		DrawnMotion.moves_with_ticks(player)
+		player.jumped()
 	if is_instance_valid(_animation):
 		_animation.process_mode = _saved.get("animation_process", Node.PROCESS_MODE_INHERIT)
 		_animation.end_replay()
@@ -329,6 +344,8 @@ func _place_camera(delta: float) -> void:
 	var showing := mode
 	if showing == CameraMode.DRONE and not has_drone_view():
 		showing = CameraMode.WIDE
+	var moved := shown_position - _followed_to
+	_followed_to = shown_position
 	var want := Transform3D.IDENTITY
 	var fov := CHASE_FOV
 	var follow := CHASE_FOLLOW
@@ -350,14 +367,17 @@ func _place_camera(delta: float) -> void:
 		camera.fov = fov
 		_snap_camera = false
 		return
+	var at := DrawnMotion.come_after(camera.global_position, want.origin, moved, follow, delta)
 	camera.global_transform = camera.global_transform.interpolate_with(want, 1.0 - exp(-follow * delta))
+	camera.global_position = at
 	camera.fov = lerpf(camera.fov, fov, 1.0 - exp(-4.0 * delta))
 
 
 func _chase_view() -> Transform3D:
 	var forward := Vector3(-sin(shown_yaw), 0.0, -cos(shown_yaw))
 	var eye := _above_ground(shown_position - forward * CHASE_BACK + Vector3.UP * CHASE_UP)
-	return _looking(eye, shown_position + Vector3.UP * 1.3)
+	var climber := shown_position + Vector3.UP * 1.3
+	return _looking(_before_blocks(climber, eye), climber)
 
 
 func _wide_view() -> Transform3D:
@@ -376,6 +396,17 @@ func _above_ground(eye: Vector3) -> Vector3:
 	if _terrain != null:
 		eye.y = maxf(eye.y, _terrain.get_height_at(eye) + GROUND_CLEARANCE)
 	return eye
+
+
+## On the climber's side of a boulder or a sérac that stands in between: those
+## that hide the climber are on the terrain's layer (TerrainScatter)
+func _before_blocks(climber: Vector3, eye: Vector3) -> Vector3:
+	var sight := PhysicsRayQueryParameters3D.create(climber, eye, TerrainScatter.TERRAIN_LAYER)
+	var hit := get_world_3d().direct_space_state.intersect_ray(sight)
+	if hit.is_empty() or not (hit["collider"] as Node).is_in_group("scatter_obstacle"):
+		return eye
+	var room := climber.distance_to(hit["position"])
+	return climber.move_toward(eye, maxf(room - BLOCK_CLEARANCE, room * 0.5))
 
 
 func _looking(eye: Vector3, target: Vector3) -> Transform3D:

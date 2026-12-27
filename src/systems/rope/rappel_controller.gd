@@ -399,6 +399,8 @@ func _place_player(delta: float) -> void:
 	var face_in := -_down_direction()
 	var yaw := PlayerMovement.yaw_facing(face_in)
 	player.rotation.y = lerp_angle(player.rotation.y, yaw, clampf(6.0 * delta, 0.0, 1.0)) if delta > 0.0 else yaw
+	if delta <= 0.0:
+		player.jumped()
 
 
 func _down_direction() -> Vector3:

@@ -1,13 +1,15 @@
 class_name ScatterRings
 extends Node3D
 ## Draws what TerrainScatter has placed: the full meshes round the camera, cheap
-## stand-ins beyond, and the small things not at all from further away.
+## stand-ins beyond, cheaper ones still in the distance, and the small things not
+## at all from further away.
 ##
 ## Each mesh variant has a few MultiMeshInstance3D nodes, one per ring round the
 ## camera (_rings_for). Its instances are sorted by map tile, so what lies in a
 ## ring is a handful of slices of one buffer, put together afresh when the camera
-## has moved a few metres. Near and far ring of a kind share their edge: every
-## object is drawn exactly once.
+## has moved a few metres. The rings of a kind share their edges: every object is
+## drawn exactly once. What lies far out follows in longer steps, since most of
+## the instances are there.
 ##
 ## Why rings that follow the camera and not a MultiMeshInstance3D per map tile
 ## and mesh with a visibility range: tiles small enough to change meshes at the
@@ -30,30 +32,41 @@ const RING_FOLLOW := 5.0
 const RING_JUMP := 30.0
 const RING_FRAMES := 4
 
-## Out to where the full mesh of a tree and a boulder is drawn, and how far off
-## small things can be seen (metres)
-const NEAR_TREES := 70.0
-const NEAR_BOULDERS := 62.0
-const SNAG_RANGE := 300.0
-const SHRUB_RANGE := 115.0
-const LOG_RANGE := 120.0
-const ROCK_RANGE := 62.0
-const TUFT_RANGE := 40.0
-## A boulder smaller than this is a few pixels wide at that distance, and not
-## drawn beyond it (metres). It is most of them
+## The edges of the wide rings, and how far the camera moves before those follow
+const WIDE := 100.0
+const WIDE_FOLLOW := 20.0
+
+## For each PictureQuality.Detail, in metres: out to where the full mesh of a tree
+## and a boulder is drawn, from where on the cheapest one will do, how far off the
+## other things can be seen, and out to where trees throw shadows, which is a
+## little less than the sun's shadow map reaches (EnvironmentVisuals.SHADOWS)
+const REACH := {
+	PictureQuality.Detail.LOW: {
+		"trees": 36.0, "trees_distant": 110.0, "boulders": 32.0, "boulders_distant": 85.0, "small_boulders": 80.0,
+		"snags_near": 30.0, "snags": 180.0, "shrubs_near": 20.0, "shrubs": 70.0, "logs": 60.0, "rocks": 32.0, "tufts": 22.0, "shade": 60.0,
+	},
+	PictureQuality.Detail.MEDIUM: {
+		"trees": 52.0, "trees_distant": 150.0, "boulders": 40.0, "boulders_distant": 100.0, "small_boulders": 105.0,
+		"snags_near": 42.0, "snags": 240.0, "shrubs_near": 30.0, "shrubs": 92.0, "logs": 90.0, "rocks": 46.0, "tufts": 30.0, "shade": 90.0,
+	},
+	PictureQuality.Detail.HIGH: {
+		"trees": 70.0, "trees_distant": 200.0, "boulders": 50.0, "boulders_distant": 125.0, "small_boulders": 135.0,
+		"snags_near": 58.0, "snags": 300.0, "shrubs_near": 42.0, "shrubs": 115.0, "logs": 120.0, "rocks": 62.0, "tufts": 40.0, "shade": 150.0,
+	},
+}
+## With Forward+ the sun's shadow map ends at 420 m, whatever the detail
+const SHADE_FORWARD := 260.0
+## A boulder smaller than this is a few pixels wide where "small_boulders" ends,
+## and not drawn beyond (metres). It is most of them
 const SMALL_BOULDER := 1.4
-const SMALL_BOULDER_RANGE := 135.0
-## Trees throw shadows out to here: with the Compatibility renderer the sun's
-## shadow map ends at 180 m, with Forward+ at 420 m
-const SHADOW_RANGE_COMPATIBILITY := 150.0
-const SHADOW_RANGE_FORWARD := 260.0
 
 ## The tiles of small boulders are counted from here
 const SMALL_TILES := 1 << 22
 
-## What a ring draws: the full mesh, the cheap one, or the cheap one in the
-## shadow map only
-enum Look { NEAR, FAR, SHADOW }
+## What a ring draws: the full mesh, the cheap one, the cheap one in the shadow
+## map only, or the cheapest
+enum Look { NEAR, FAR, SHADOW, DISTANT }
+const LOOK_NAMES := { Look.NEAR: "near", Look.FAR: "far", Look.SHADOW: "shadow", Look.DISTANT: "distant" }
 
 ## A camera this close to the climber (metres) follows them: trees between the
 ## two make way (scatter_foliage.gdshader). The line ends at their chest
@@ -95,10 +108,14 @@ class Ring:
 class DrawSet:
 	var kind: int = 0
 	var variant: int = 0
+	## Whether its near mesh comes from the override folder
+	var authored: bool = false
 	var tiles: PackedInt32Array = PackedInt32Array()
 	## Which object each instance is (index into TerrainScatter.objects)
 	var members: PackedInt32Array = PackedInt32Array()
 	var rings: Array[Ring] = []
+	## Whether something in it has come down since its rings were filled
+	var lowered: bool = false
 
 
 # =============================================================================
@@ -107,6 +124,9 @@ class DrawSet:
 
 ## What is drawn: one set per mesh variant
 var draw_sets: Array[DrawSet] = []
+## By object (index into TerrainScatter.objects): its set, and where in it
+var _set_of: PackedInt32Array = PackedInt32Array()
+var _place_of: PackedInt32Array = PackedInt32Array()
 
 ## Ground covered by the objects (y: from the lowest to the highest)
 var _world: AABB = AABB()
@@ -128,10 +148,17 @@ var _foliage_material: ShaderMaterial = null
 var _rock_material: Material = null
 var _ice_material: Material = null
 
-## Camera position the rings are drawn round, the next set to follow it, and
-## which tiles lie within each radius of it
+## Out to where what is drawn (one of REACH)
+var _reach: Dictionary = REACH[PictureQuality.Detail.HIGH]
+
+## Camera position the rings are drawn round, and the one for the edges beyond
+## WIDE; the next set to follow it, and which tiles lie within each radius of it
 var _focus: Vector3 = Vector3.INF
+var _wide_focus: Vector3 = Vector3.INF
 var _next_set: int = 0
+## Sets in which something has come down: they are filled again beside those
+## that follow the camera
+var _lowered: Array[DrawSet] = []
 var _ring_rows: Dictionary = {}
 
 
@@ -143,6 +170,7 @@ func _ready() -> void:
 	# After the cameras have moved, also while a paused game's camera moves
 	process_priority = 100
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	add_to_group(PictureQuality.GROUP)
 
 
 func _process(_delta: float) -> void:
@@ -157,11 +185,28 @@ func _process(_delta: float) -> void:
 			focus_on(eye)
 			return
 		if moved > RING_FOLLOW and _next_set >= draw_sets.size():
-			_set_focus(eye)
-	var last := mini(draw_sets.size(), _next_set + ceili(float(draw_sets.size()) / float(RING_FRAMES)))
+			_set_focus(eye, eye if eye.distance_to(_wide_focus) > WIDE_FOLLOW else _wide_focus)
+	var share := ceili(float(draw_sets.size()) / float(RING_FRAMES))
+	var last := mini(draw_sets.size(), _next_set + share)
 	while _next_set < last:
 		_fill_rings(draw_sets[_next_set])
 		_next_set += 1
+	for _s in range(mini(share, _lowered.size())):
+		var draw_set: DrawSet = _lowered.pop_front()
+		if draw_set.lowered:
+			_fill_rings(draw_set)
+
+
+## How much the picture may cost (PictureQuality.Detail): how far off what is drawn
+func set_picture_detail(level: int) -> void:
+	_reach = REACH.get(level, REACH[PictureQuality.Detail.HIGH])
+	for draw_set in draw_sets:
+		var specs := _rings_for(draw_set.kind, draw_set.authored)
+		for r in range(draw_set.rings.size()):
+			draw_set.rings[r].inner = specs[r][1]
+			draw_set.rings[r].outer = specs[r][2]
+	if _focus.is_finite():
+		focus_on(_focus)
 
 
 ## Tell the trees where the climber is whom a camera at eye follows
@@ -169,7 +214,7 @@ func _make_way(eye: Vector3) -> void:
 	var climber := ServiceLocator.get_service("PlayerController") as Node3D
 	var between := Vector4.ZERO
 	if climber != null and climber.is_inside_tree():
-		var chest := climber.global_position + Vector3.UP * CHEST
+		var chest := DrawnMotion.transform_of(climber).origin + Vector3.UP * CHEST
 		between = Vector4(chest.x, chest.y, chest.z, 1.0 if eye.distance_to(chest) < FOLLOWS_WITHIN else 0.0)
 	_foliage_material.set_shader_parameter("climber", between)
 
@@ -193,6 +238,7 @@ func prepare(palette: MountainPalette, snow: float, seed_value: int, override_di
 	_foliage_material = ScatterMeshes.foliage_material()
 	_rock_material = ScatterMeshes.rock_material(palette, snow)
 	_ice_material = ScatterMeshes.ice_material()
+	_reach = REACH.get(PictureQuality.detail, REACH[PictureQuality.Detail.HIGH])
 
 
 ## Half the width of a kind's full mesh, for an object of size 1. (Stones and
@@ -236,8 +282,8 @@ func _own_mesh(kind: int, variant: int, look: Look) -> Mesh:
 
 ## A kind's mesh for one look: {"mesh", "fit" (into the unit frame), "authored"}.
 ## An authored mesh from the override folder takes the place of the near one,
-## <kind>_far_<variant> that of the far one; without a far one it is drawn at
-## every distance.
+## <kind>_far_<variant> that of the far and the distant one; without a far one it
+## is drawn at every distance.
 func _mesh_for(kind: int, variant: int, look: Look) -> Dictionary:
 	var key := Vector3i(kind, variant, look)
 	if _meshes.has(key):
@@ -246,7 +292,7 @@ func _mesh_for(kind: int, variant: int, look: Look) -> Dictionary:
 	# What an object's size measures (TerrainScatter.ScatterObject.size)
 	var across := kind in [TerrainScatter.Kind.BOULDER, TerrainScatter.Kind.ROCK, TerrainScatter.Kind.LOG, TerrainScatter.Kind.TUFT]
 	var found := {}
-	if look == Look.FAR:
+	if look == Look.FAR or look == Look.DISTANT:
 		found = ScatterMeshes.load_override(_override_directory, kind_name + "_far", variant, across)
 	if found.is_empty():
 		found = ScatterMeshes.load_override(_override_directory, kind_name, variant, across)
@@ -263,7 +309,7 @@ func _mesh_for(kind: int, variant: int, look: Look) -> Dictionary:
 
 func _build_mesh(kind: int, variant: int, look: Look) -> Mesh:
 	var mesh_seed := _seed + kind * 1009 + variant * 97
-	var detail := 0 if look == Look.FAR else 1
+	var detail: int = {Look.FAR: 0, Look.DISTANT: -1}.get(look, 1)
 	# On snow boulders and stones are capped with it
 	var capped := variant >= int(TerrainScatter.BARE_VARIANTS.get(kind, 0))
 	var stone_snow := maxf(_snow, 0.6) if capped else _snow * 0.2
@@ -271,9 +317,9 @@ func _build_mesh(kind: int, variant: int, look: Look) -> Mesh:
 		TerrainScatter.Kind.CONIFER:
 			return ScatterMeshes.build_conifer(mesh_seed, variant, _snow, detail)
 		TerrainScatter.Kind.SNAG:
-			return ScatterMeshes.build_snag(mesh_seed)
+			return ScatterMeshes.build_snag(mesh_seed, detail)
 		TerrainScatter.Kind.SHRUB:
-			return ScatterMeshes.build_shrub(mesh_seed, variant, _snow)
+			return ScatterMeshes.build_shrub(mesh_seed, variant, _snow, detail)
 		TerrainScatter.Kind.BOULDER:
 			return ScatterMeshes.build_boulder(mesh_seed, BOULDER_STYLES[variant], stone_snow, detail, _palette)
 		TerrainScatter.Kind.ROCK:
@@ -312,31 +358,35 @@ func _material_for(kind: int) -> Material:
 
 ## Rings of a kind, from the camera outwards: [look, from, to (metres), shadow]
 func _rings_for(kind: int, authored: bool) -> Array[Array]:
-	var shade := SHADOW_RANGE_COMPATIBILITY
+	var shade: float = _reach["shade"]
 	if EnvironmentVisuals.detect_rendering_method() == "forward_plus":
-		shade = SHADOW_RANGE_FORWARD
+		shade = SHADE_FORWARD
 	var off := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var on := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var only := GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
 	match kind:
 		TerrainScatter.Kind.CONIFER:
 			if authored:
-				return [[Look.NEAR, 0.0, NEAR_TREES, on], [Look.FAR, NEAR_TREES, INF, off]]
-			return [[Look.NEAR, 0.0, NEAR_TREES, off], [Look.FAR, NEAR_TREES, INF, off], [Look.SHADOW, 0.0, shade, only]]
+				return [[Look.NEAR, 0.0, _reach["trees"], on], [Look.FAR, _reach["trees"], INF, off]]
+			return [[Look.NEAR, 0.0, _reach["trees"], off], [Look.FAR, _reach["trees"], _reach["trees_distant"], off],
+				[Look.DISTANT, _reach["trees_distant"], INF, off], [Look.SHADOW, 0.0, shade, only]]
 		TerrainScatter.Kind.BOULDER:
-			return [[Look.NEAR, 0.0, NEAR_BOULDERS, on], [Look.FAR, NEAR_BOULDERS, INF, off]]
+			if authored:
+				return [[Look.NEAR, 0.0, _reach["boulders"], on], [Look.FAR, _reach["boulders"], INF, off]]
+			return [[Look.NEAR, 0.0, _reach["boulders"], on], [Look.FAR, _reach["boulders"], _reach["boulders_distant"], off],
+				[Look.DISTANT, _reach["boulders_distant"], INF, off]]
 		# Of these there are so few that a second ring costs more than it saves
 		TerrainScatter.Kind.SERAC:
 			return [[Look.NEAR, 0.0, INF, on]]
 		TerrainScatter.Kind.SNAG:
-			return [[Look.NEAR, 0.0, SNAG_RANGE, on]]
+			return [[Look.NEAR, 0.0, _reach["snags_near"], on], [Look.FAR, _reach["snags_near"], _reach["snags"], on]]
 		TerrainScatter.Kind.SHRUB:
-			return [[Look.NEAR, 0.0, SHRUB_RANGE, on]]
+			return [[Look.NEAR, 0.0, _reach["shrubs_near"], on], [Look.FAR, _reach["shrubs_near"], _reach["shrubs"], on]]
 		TerrainScatter.Kind.LOG:
-			return [[Look.NEAR, 0.0, LOG_RANGE, on]]
+			return [[Look.NEAR, 0.0, _reach["logs"], on]]
 		TerrainScatter.Kind.ROCK:
-			return [[Look.NEAR, 0.0, ROCK_RANGE, off]]
-	return [[Look.NEAR, 0.0, TUFT_RANGE, off]]
+			return [[Look.NEAR, 0.0, _reach["rocks"], off]]
+	return [[Look.NEAR, 0.0, _reach["tufts"], off]]
 
 
 ## Take over the objects of a mountain (world: the ground they stand on)
@@ -354,6 +404,8 @@ func show_objects(objects: Array[TerrainScatter.ScatterObject], world: AABB) -> 
 			tile += SMALL_TILES
 		order[index] = ((obj.kind * 16 + obj.variant) << 48) | (tile << 24) | index
 	order.sort()
+	_set_of.resize(objects.size())
+	_place_of.resize(objects.size())
 	var first := 0
 	while first < order.size():
 		var mesh_key := order[first] >> 48
@@ -372,11 +424,14 @@ func _add_set(kind: int, variant: int, objects: Array[TerrainScatter.ScatterObje
 	for n in range(members.size()):
 		draw_set.tiles[n] = (members[n] >> 24) & 0xFFFFFF
 		draw_set.members[n] = members[n] & 0xFFFFFF
+		_set_of[draw_set.members[n]] = draw_sets.size()
+		_place_of[draw_set.members[n]] = n
 	# Always in view: a ring lies round the camera, and the far ones go right
 	# round the mountain
 	var everywhere := _world.grow(20.0)
 	var buffers := {}
-	for spec in _rings_for(kind, _mesh_for(kind, variant, Look.NEAR)["authored"]):
+	draw_set.authored = _mesh_for(kind, variant, Look.NEAR)["authored"]
+	for spec in _rings_for(kind, draw_set.authored):
 		var info := _mesh_for(kind, variant, spec[0])
 		var fit: Transform3D = info["fit"]
 		if not buffers.has(fit):
@@ -391,7 +446,7 @@ func _add_set(kind: int, variant: int, objects: Array[TerrainScatter.ScatterObje
 		multimesh.transform_format = MultiMesh.TRANSFORM_3D
 		multimesh.mesh = info["mesh"]
 		ring.instance = MultiMeshInstance3D.new()
-		ring.instance.name = "%s_%d_%s" % [TerrainScatter.KIND_NAMES[kind], variant, "shadow" if ring.look == Look.SHADOW else ("near" if ring.inner <= 0.0 else "far")]
+		ring.instance.name = "%s_%d_%s" % [TerrainScatter.KIND_NAMES[kind], variant, LOOK_NAMES[ring.look]]
 		ring.instance.multimesh = multimesh
 		ring.instance.cast_shadow = spec[3]
 		ring.instance.custom_aabb = everywhere
@@ -433,25 +488,27 @@ func _transform_buffer(objects: Array[TerrainScatter.ScatterObject], members: Pa
 
 
 ## Objects that have come down with the ground under them (index -> metres added
-## to their height) are drawn where they are now
+## to their height) are drawn where they are now, over the next few frames
 func lower(moved: Dictionary) -> void:
-	for draw_set in draw_sets:
-		var places := PackedInt32Array()
-		for n in range(draw_set.members.size()):
-			if moved.has(draw_set.members[n]):
-				places.append(n)
-		if places.is_empty():
-			continue
+	var places := {}
+	for index: int in moved:
+		var at := _set_of[index]
+		if not places.has(at):
+			places[at] = PackedInt32Array()
+		places[at].append(_place_of[index])
+	for at: int in places:
+		var draw_set := draw_sets[at]
 		# Rings whose meshes fit alike share one buffer
 		var lowered := {}
 		for ring in draw_set.rings:
 			if not lowered.has(ring.fit):
-				for n in places:
+				for n: int in places[at]:
 					ring.transforms[n * 12 + 7] += moved[draw_set.members[n]]
 				lowered[ring.fit] = ring.transforms
 			ring.transforms = lowered[ring.fit]
-			ring.cuts.clear()
-		_fill_rings(draw_set)
+		if not draw_set.lowered:
+			draw_set.lowered = true
+			_lowered.append(draw_set)
 
 
 # =============================================================================
@@ -460,14 +517,15 @@ func lower(moved: Dictionary) -> void:
 
 ## Draw the rings round this point (a camera's position) at once
 func focus_on(point: Vector3) -> void:
-	_set_focus(point)
+	_set_focus(point, point)
 	for draw_set in draw_sets:
 		_fill_rings(draw_set)
 	_next_set = draw_sets.size()
 
 
-func _set_focus(point: Vector3) -> void:
+func _set_focus(point: Vector3, wide_point: Vector3) -> void:
 	_focus = point
+	_wide_focus = wide_point
 	_ring_rows.clear()
 	_next_set = 0
 
@@ -479,8 +537,8 @@ func _fill_rings(draw_set: DrawSet) -> void:
 	for ring in draw_set.rings:
 		var cuts := _cuts(tiles, 0, small, 0, ring.inner, ring.outer)
 		if small < tiles.size():
-			cuts.append_array(_cuts(tiles, small, tiles.size(), SMALL_TILES, ring.inner, minf(ring.outer, SMALL_BOULDER_RANGE)))
-		if cuts == ring.cuts:
+			cuts.append_array(_cuts(tiles, small, tiles.size(), SMALL_TILES, ring.inner, minf(ring.outer, _reach["small_boulders"])))
+		if cuts == ring.cuts and not draw_set.lowered:
 			continue
 		ring.cuts = cuts
 		var drawn := PackedFloat32Array()
@@ -491,6 +549,7 @@ func _fill_rings(draw_set: DrawSet) -> void:
 		ring.instance.multimesh.instance_count = drawn.size() / 12
 		if not drawn.is_empty():
 			ring.instance.multimesh.buffer = drawn
+	draw_set.lowered = false
 
 
 ## Which of the instances from first to last, whose tiles are counted from
@@ -498,6 +557,8 @@ func _fill_rings(draw_set: DrawSet) -> void:
 ## circle begin and end, and, unless the ring goes on for ever, those of the
 ## outer one
 func _cuts(tiles: PackedInt32Array, first: int, last: int, count_from: int, inner: float, outer: float) -> PackedInt32Array:
+	if outer <= inner:
+		return PackedInt32Array()
 	var within := _index_ranges(tiles, inner, count_from)
 	if is_inf(outer):
 		var cuts := PackedInt32Array([first])
@@ -509,19 +570,21 @@ func _cuts(tiles: PackedInt32Array, first: int, last: int, count_from: int, inne
 	return _between(_index_ranges(tiles, outer, count_from), within)
 
 
-## The tiles within a radius of the focus: first and past-the-last tile of each
-## row. From high above (the drone) the circle on the ground is smaller
+## The tiles within a radius of the focus (the wide one from WIDE on): first and
+## past-the-last tile of each row. From high above (the drone) the circle on the
+## ground is smaller
 func _rows_within(radius: float) -> PackedInt32Array:
 	if _ring_rows.has(radius):
 		return _ring_rows[radius]
 	var rows := PackedInt32Array()
-	var above := maxf(_focus.y - _world.end.y, 0.0)
+	var middle := _focus if radius < WIDE else _wide_focus
+	var above := maxf(middle.y - _world.end.y, 0.0)
 	var service := ServiceLocator.get_service("TerrainService") as TerrainService
-	if service != null and service.has_terrain_at(_focus):
-		above = maxf(_focus.y - service.get_height_at(_focus), 0.0)
+	if service != null and service.has_terrain_at(middle):
+		above = maxf(middle.y - service.get_height_at(middle), 0.0)
 	var across := sqrt(maxf(radius * radius - above * above, 0.0)) / TILE
-	var fx := (_focus.x - _world.position.x) / TILE - 0.5
-	var fz := (_focus.z - _world.position.z) / TILE - 0.5
+	var fx := (middle.x - _world.position.x) / TILE - 0.5
+	var fz := (middle.z - _world.position.z) / TILE - 0.5
 	for z in range(maxi(ceili(fz - across), 0), mini(floori(fz + across), _tiles_deep - 1) + 1):
 		var dz := float(z) - fz
 		var half := sqrt(maxf(across * across - dz * dz, 0.0))

@@ -482,6 +482,7 @@ func spawn_instructor(position: Vector3, rotation: Vector3 = Vector3.ZERO) -> In
 	add_child(instructor)
 	instructor.global_position = position
 	instructor.rotation = rotation
+	DrawnMotion.jumped(instructor)
 
 	return instructor
 

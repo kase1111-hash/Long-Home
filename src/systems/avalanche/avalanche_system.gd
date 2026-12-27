@@ -162,6 +162,7 @@ func _ready() -> void:
 	EventBus.run_ended.connect(_on_run_ended)
 	# After the climber's own physics step, so the snow places them last
 	process_physics_priority = 11
+	add_to_group(BrowserHost.DRAW_AHEAD)
 
 
 func _on_descent_ready() -> void:
@@ -539,7 +540,8 @@ func _place_recent_avalanches() -> void:
 		finished.append(flow)
 	if finished.is_empty():
 		return
-	_apply_terrain(finished)
+	# All of it now: the climber is about to look down on it
+	_apply_terrain(finished, true)
 	for flow in finished:
 		_show_settled(flow)
 	print("[AvalancheSystem] %d recent avalanches on the mountain (%d ms)" % [finished.size(), Time.get_ticks_msec() - started])
@@ -753,6 +755,7 @@ func _lift_onto_debris() -> void:
 		return
 	player.global_position.y = ground + 0.1
 	player.velocity.y = maxf(player.velocity.y, 0.0)
+	player.jumped()
 	# The feet were planted on the ground that was there before
 	var body := player.get_node_or_null("AnimationController") as PlayerAnimationController
 	if body != null:
@@ -761,8 +764,8 @@ func _lift_onto_debris() -> void:
 
 ## One terrain edit for the beds and the debris of finished flows: the bed
 ## a slab slid off is lowered by the slab's thickness, the debris raised
-## where it stopped
-func _apply_terrain(finished: Array) -> void:
+## where it stopped. at_once: do not spread the work over the next frames
+func _apply_terrain(finished: Array, at_once: bool = false) -> void:
 	var deltas := {}  # vertex key -> metres
 	var debris_at := {}  # vertex key -> metres of debris
 	var bed_keys := {}
@@ -800,7 +803,7 @@ func _apply_terrain(finished: Array) -> void:
 			cell.debris_depth += float(debris_at[key])
 		elif bed_keys.has(key):
 			cell.avalanche_bed = true
-	terrain_service.apply_height_deltas(deltas, mark, "Avalanche", true)
+	terrain_service.apply_height_deltas(deltas, mark, "Avalanche", not at_once)
 
 
 # =============================================================================
@@ -947,6 +950,7 @@ func _bury() -> void:
 	var ground := terrain_service.get_height_at(pos)
 	if depth < SURFACE_DEPTH:
 		player.global_position = Vector3(pos.x, ground + 0.1, pos.z)
+		player.jumped()
 		_free("The snow stops. You are on top of the debris.", false)
 		return
 	buried = true
@@ -954,6 +958,7 @@ func _bury() -> void:
 	_deep_wait = 0.0
 	air_left = POCKET_AIR_MINUTES if air_pocket else AIR_MINUTES
 	player.global_position = Vector3(pos.x, ground - depth + 0.9, pos.z)
+	player.jumped()
 	EventBus.record_incident("avalanche_burial", {"depth": depth, "air_pocket": air_pocket, "airbag": airbag_deployed})
 	climber_buried.emit(depth)
 	if depth < PARTIAL_DEPTH:
@@ -999,6 +1004,7 @@ func dig_stroke() -> void:
 	if dig_progress >= 1.0:
 		var pos := player.global_position
 		player.global_position = Vector3(pos.x, terrain_service.get_height_at(pos) + 0.1, pos.z)
+		player.jumped()
 		EventBus.record_decision("dug_out", {"depth": burial_depth})
 		_free("You drag yourself out of the debris.", false)
 
@@ -1175,16 +1181,37 @@ func _spawn_cracks(origin: Vector3) -> void:
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = verts
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var instance := MeshInstance3D.new()
+	instance.name = "ShootingCracks"
+	instance.mesh = mesh
+	instance.material_override = _crack_material()
+	add_child(instance)
+	_cracks.append(instance)
+
+
+static func _crack_material() -> StandardMaterial3D:
 	var material := StandardMaterial3D.new()
 	material.albedo_color = Color(0.22, 0.27, 0.34)
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var instance := MeshInstance3D.new()
-	instance.name = "ShootingCracks"
-	instance.mesh = mesh
-	instance.material_override = material
-	add_child(instance)
-	_cracks.append(instance)
+	return material
+
+
+## One of everything an avalanche shows, for BrowserHost.rehearse: a browser would
+## stop to make the programs for it when the first slope lets go
+func get_drawn_later() -> Array[GeometryInstance3D]:
+	var cracks := MeshInstance3D.new()
+	cracks.material_override = _crack_material()
+	var crown := MeshInstance3D.new()
+	crown.material_override = AvalancheVisual.crown_material()
+	var blocks := MultiMeshInstance3D.new()
+	blocks.multimesh = MultiMesh.new()
+	blocks.multimesh.mesh = AvalancheVisual.block_mesh(false)
+	var cloud := CPUParticles3D.new()
+	cloud.emitting = false
+	cloud.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	cloud.mesh = AvalancheVisual.puff_mesh()
+	return [cracks, crown, blocks, cloud]
 
 
 # =============================================================================
@@ -1312,23 +1339,27 @@ class AvalancheVisual extends Node3D:
 				block_offset.append(Vector3(rng.randf_range(-1.3, 1.3), rng.randf_range(-0.2, 0.4), rng.randf_range(-1.3, 1.3)))
 				block_scale.append(rng.randf_range(0.6, 1.6) * (1.6 if ice else 1.0))
 				spin.append(Vector3(rng.randf_range(-3.0, 3.0), rng.randf_range(-3.0, 3.0), rng.randf_range(-3.0, 3.0)))
-		var mesh := BoxMesh.new()
-		mesh.size = Vector3(0.75, 0.5, 0.6)
-		var material := StandardMaterial3D.new()
-		material.albedo_color = Color(0.72, 0.84, 0.95) if ice else Color(0.94, 0.96, 0.99)
-		material.roughness = 0.4 if ice else 0.95
-		mesh.material = material
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = mesh
+		mm.mesh = block_mesh(ice)
 		mm.instance_count = block_parcel.size()
 		for k in range(block_parcel.size()):
 			var b := Basis.from_euler(spin[k]).scaled(Vector3.ONE * block_scale[k])
 			mm.set_instance_transform(k, Transform3D(b, flow.positions[block_parcel[k]] + block_offset[k]))
 		blocks = MultiMeshInstance3D.new()
 		blocks.name = "Blocks"
+		DrawnMotion.moves_with_ticks(blocks)
 		blocks.multimesh = mm
 		add_child(blocks)
+
+	static func block_mesh(ice: bool) -> Mesh:
+		var mesh := BoxMesh.new()
+		mesh.size = Vector3(0.75, 0.5, 0.6)
+		var material := StandardMaterial3D.new()
+		material.albedo_color = Color(0.72, 0.84, 0.95) if ice else Color(0.94, 0.96, 0.99)
+		material.roughness = 0.4 if ice else 0.95
+		mesh.material = material
+		return mesh
 
 	func _build_cloud(flow: AvalancheFlow) -> void:
 		cloud = CPUParticles3D.new()
@@ -1337,28 +1368,7 @@ class AvalancheVisual extends Node3D:
 		cloud.lifetime = 4.0
 		cloud.local_coords = false
 		cloud.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		var quad := QuadMesh.new()
-		quad.size = Vector2(7.0, 7.0)
-		var puff := GradientTexture2D.new()
-		puff.fill = GradientTexture2D.FILL_RADIAL
-		puff.fill_from = Vector2(0.5, 0.5)
-		puff.fill_to = Vector2(1.0, 0.5)
-		var soft := Gradient.new()
-		soft.set_color(0, Color(1.0, 1.0, 1.0, 1.0))
-		soft.set_color(1, Color(1.0, 1.0, 1.0, 0.0))
-		puff.gradient = soft
-		var material := StandardMaterial3D.new()
-		# Particle billboards keep each particle's scale (unspawned ones stay hidden)
-		material.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		material.vertex_color_use_as_albedo = true
-		material.albedo_texture = puff
-		material.albedo_color = Color(0.97, 0.98, 1.0, 1.0)
-		material.disable_receive_shadows = true
-		material.disable_fog = true
-		quad.material = material
-		cloud.mesh = quad
+		cloud.mesh = puff_mesh()
 		cloud.emission_shape = CPUParticles3D.EMISSION_SHAPE_POINTS
 		cloud.emission_points = PackedVector3Array([Vector3.ZERO])
 		cloud.direction = Vector3.UP
@@ -1385,6 +1395,30 @@ class AvalancheVisual extends Node3D:
 		cloud.emitting = false
 		add_child(cloud)
 		cloud.global_position = flow.origin - Vector3(0.0, 80.0, 0.0)
+
+	static func puff_mesh() -> Mesh:
+		var quad := QuadMesh.new()
+		quad.size = Vector2(7.0, 7.0)
+		var puff := GradientTexture2D.new()
+		puff.fill = GradientTexture2D.FILL_RADIAL
+		puff.fill_from = Vector2(0.5, 0.5)
+		puff.fill_to = Vector2(1.0, 0.5)
+		var soft := Gradient.new()
+		soft.set_color(0, Color(1.0, 1.0, 1.0, 1.0))
+		soft.set_color(1, Color(1.0, 1.0, 1.0, 0.0))
+		puff.gradient = soft
+		var material := StandardMaterial3D.new()
+		# Particle billboards keep each particle's scale (unspawned ones stay hidden)
+		material.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		material.vertex_color_use_as_albedo = true
+		material.albedo_texture = puff
+		material.albedo_color = Color(0.97, 0.98, 1.0, 1.0)
+		material.disable_receive_shadows = true
+		material.disable_fog = true
+		quad.material = material
+		return quad
 
 	## The fracture face: a white wall where the slab broke away
 	func _build_crown(flow: AvalancheFlow, terrain: TerrainService) -> void:
@@ -1421,12 +1455,15 @@ class AvalancheVisual extends Node3D:
 		arrays[Mesh.ARRAY_NORMAL] = normals
 		var mesh := ArrayMesh.new()
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		var wall := MeshInstance3D.new()
+		wall.name = "Crown"
+		wall.mesh = mesh
+		wall.material_override = crown_material()
+		add_child(wall)
+
+	static func crown_material() -> StandardMaterial3D:
 		var material := StandardMaterial3D.new()
 		material.albedo_color = Color(0.86, 0.91, 0.97)
 		material.roughness = 0.9
 		material.cull_mode = BaseMaterial3D.CULL_DISABLED
-		var wall := MeshInstance3D.new()
-		wall.name = "Crown"
-		wall.mesh = mesh
-		wall.material_override = material
-		add_child(wall)
+		return material

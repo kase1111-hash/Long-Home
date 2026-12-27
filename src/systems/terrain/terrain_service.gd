@@ -95,10 +95,17 @@ var _changed_heights: Dictionary = {}
 var _changed_debris: Dictionary = {}
 var _changed_beds: Dictionary = {}
 
-## Chunk meshes waiting to be rebuilt after a deferred edit (a few a frame,
-## nearest the climber first)
+## Of a deferred edit (apply_height_deltas), what is still to come: the changed
+## vertices whose slopes and surfaces are out of date, a square of ground in
+## each, and the chunk meshes that are. One a frame is done, nearest the climber
+## first, the ground before the meshes
+var _pending_edits: Array[Dictionary] = []
 var _pending_meshes: Dictionary = {}
-const MESH_REBUILDS_PER_FRAME := 2
+const MESH_REBUILDS_PER_FRAME := 1
+## What is this close to the climber does not wait (metres)
+const UNDERFOOT := 6.0
+## Vertices along the side of the squares in which a deferred edit is done
+const EDIT_PART := 16
 
 ## The number of the shape the generator gives the mountains. It goes up
 ## whenever the same mountain comes out with its ground in another place, so
@@ -111,6 +118,13 @@ const GROUND_SHAPE := 3
 ## A climber whose feet are this close to the ground stands on it: on a slope
 ## the round foot of the body rests a little above the surface (metres)
 const FEET_ON_GROUND := 0.6
+
+## Where the ground changed last, seen from above, and which of its vertices
+## were moved (vertex_key), for whoever hears terrain_updated and has only
+## something to do with one part of the mountain
+var changed_area: Rect2 = NOWHERE
+var changed_vertices: Array[Vector2i] = []
+const NOWHERE := Rect2(1.0e6, 1.0e6, 0.0, 0.0)
 
 ## A saved change of height larger than this is not believed (metres)
 const MAX_RESTORED_DELTA := 200.0
@@ -194,9 +208,12 @@ func load_terrain(mountain_id: String) -> bool:
 	landforms = []
 	glacier = null
 	modified = false
+	changed_area = NOWHERE
+	changed_vertices = []
 	_changed_heights.clear()
 	_changed_debris.clear()
 	_changed_beds.clear()
+	_pending_edits.clear()
 	_pending_meshes.clear()
 	_chunk_origin = Vector2.ZERO
 	_cached_cell = null
@@ -746,6 +763,11 @@ func get_changes() -> Dictionary:
 	}
 
 
+## Metres each vertex has been moved so far (vertex key -> metres), to look at only
+func get_changed_heights() -> Dictionary:
+	return _changed_heights
+
+
 ## Was get_changes() data taken on the ground that is loaded now? (Data from
 ## before the ground had a number is of the first shape.) DEM terrain is what
 ## its files say, whatever the generator does.
@@ -810,28 +832,23 @@ func vertex_position(key: Vector2i) -> Vector2:
 
 ## Add height to individual vertices: deltas maps world vertex keys
 ## (vertex_key) to metres. Then redo the slopes, surfaces, cliff distances,
-## meshes and colliders around them. defer_meshes: rebuild the chunks away
-## from the climber over the next frames instead of now.
+## meshes and colliders around them. defer_meshes: the heights change now, but
+## of the rest only what is under the climber; the other squares of ground
+## follow over the next frames.
 func apply_height_deltas(deltas: Dictionary, mark: Callable = Callable(), label: String = "Terrain edit", defer_meshes: bool = false) -> int:
-	if deltas.is_empty():
-		return 0
 	var started := Time.get_ticks_msec()
 	var res := chunk_resolution
-	var mesh_set := {}
-	var analyse_set := {}
-	var changed_cells: Array[TerrainCell] = []
-	var changed_keys: Array[Vector2i] = []
-	var lo := Vector2(INF, INF)
-	var hi := Vector2(-INF, -INF)
-	for k in deltas:
-		var key: Vector2i = k
+	var changed := 0
+	# The vertices of each square, or all of them together
+	var parts := {}
+	for key: Vector2i in deltas:
 		var coords := Vector2i(floori(float(key.x) / float(res)), floori(float(key.y) / float(res)))
 		var chunk: TerrainChunk = chunks.get(coords, null)
 		if chunk == null:
 			continue
 		var x := key.x - coords.x * res
 		var z := key.y - coords.y * res
-		var delta: float = deltas[k]
+		var delta: float = deltas[key]
 		var index := z * res + x
 		chunk.heightmap[index] += delta
 		var cell: TerrainCell = chunk.cells[x][z]
@@ -845,52 +862,118 @@ func apply_height_deltas(deltas: Dictionary, mark: Callable = Callable(), label:
 				_changed_debris[key] = float(_changed_debris.get(key, 0.0)) + cell.debris_depth - debris_before
 			if cell.avalanche_bed:
 				_changed_beds[key] = true
-		changed_cells.append(cell)
-		changed_keys.append(key)
-		lo = Vector2(minf(lo.x, cell.position.x), minf(lo.y, cell.position.z))
-		hi = Vector2(maxf(hi.x, cell.position.x), maxf(hi.y, cell.position.z))
+		var part := Vector2i(floori(float(key.x) / EDIT_PART), floori(float(key.y) / EDIT_PART)) if defer_meshes else Vector2i.ZERO
+		if not parts.has(part):
+			parts[part] = [] as Array[Vector2i]
+		parts[part].append(key)
+		changed += 1
+	if changed == 0:
+		return 0
+	modified = true
+	_cached_cell = null
+	_cached_position = Vector3.INF
+
+	var heights_ms := Time.get_ticks_msec() - started
+	var side := EDIT_PART * chunk_size / float(res)
+	for part: Vector2i in parts:
+		var ground := Rect2(vertex_position(part * EDIT_PART), Vector2(side, side))
+		if defer_meshes and not _is_underfoot(ground):
+			_pending_edits.append({"middle": ground.get_center(), "vertices": parts[part]})
+		else:
+			_work_out(parts[part], defer_meshes)
+	print("[TerrainService] %s: %d vertices in %d ms (heights %d), %d squares of ground and %d chunk meshes queued" % [
+		label, changed, Time.get_ticks_msec() - started, heights_ms, _pending_edits.size(), _pending_meshes.size()
+	])
+	return changed
+
+
+## Does the climber stand on this ground or right beside it?
+func _is_underfoot(ground: Rect2) -> bool:
+	return ground.grow(UNDERFOOT).has_point(_climber_place())
+
+
+func _is_chunk_underfoot(coords: Vector2i) -> bool:
+	if not chunks.has(coords):
+		return false
+	var corner: Vector3 = chunks[coords].world_origin
+	return _is_underfoot(Rect2(corner.x, corner.z, chunk_size, chunk_size))
+
+
+## Where the climber is, seen from above (or far away when there is none)
+func _climber_place() -> Vector2:
+	var climber := ServiceLocator.get_service("PlayerController") as Node3D
+	if climber == null or not climber.is_inside_tree():
+		return Vector2(1.0e6, 1.0e6)
+	return Vector2(climber.global_position.x, climber.global_position.z)
+
+
+## Vertices have other heights than before: work out anew what follows from
+## that, for them and what lies round them. defer_meshes: queue the meshes that
+## are not underfoot
+func _work_out(vertices: Array[Vector2i], defer_meshes: bool) -> void:
+	var res := chunk_resolution
+	var mesh_set := {}
+	# By chunk: the part of it in which something was moved
+	var analyse_set := {}
+	var around := Rect2i(vertices[0], Vector2i.ZERO)
+	for key in vertices:
+		around = around.expand(key)
+		var coords := Vector2i(floori(float(key.x) / float(res)), floori(float(key.y) / float(res)))
+		var x := key.x - coords.x * res
+		var z := key.y - coords.y * res
 		mesh_set[coords] = true
-		analyse_set[coords] = true
+		_take_in(analyse_set, coords, x, z)
 		# Edge vertices: the neighbours' meshes share them, and their slopes
 		# sample across the seam
 		if x == 0:
 			mesh_set[coords + Vector2i(-1, 0)] = true
-			analyse_set[coords + Vector2i(-1, 0)] = true
+			_take_in(analyse_set, coords + Vector2i(-1, 0), x + res, z)
 		elif x == res - 1:
-			analyse_set[coords + Vector2i(1, 0)] = true
+			_take_in(analyse_set, coords + Vector2i(1, 0), x - res, z)
 		if z == 0:
 			mesh_set[coords + Vector2i(0, -1)] = true
-			analyse_set[coords + Vector2i(0, -1)] = true
+			_take_in(analyse_set, coords + Vector2i(0, -1), x, z + res)
 		elif z == res - 1:
-			analyse_set[coords + Vector2i(0, 1)] = true
+			_take_in(analyse_set, coords + Vector2i(0, 1), x, z - res)
 		if x == 0 and z == 0:
 			mesh_set[coords + Vector2i(-1, -1)] = true
-	if changed_cells.is_empty():
-		return 0
-	modified = true
-	var heights_ms := Time.get_ticks_msec() - started
+	changed_vertices = vertices
+	changed_area = Rect2(vertex_position(around.position), Vector2(around.size) * chunk_size / float(res))
 
-	# Slopes for the chunks touched
-	for coords in analyse_set:
+	# Slopes in the chunks touched, where they can have changed: the changed
+	# vertices and those next to them
+	for coords: Vector2i in analyse_set:
+		var moved: Rect2i = analyse_set[coords]
+		analyse_set[coords] = Rect2i(moved.position - Vector2i.ONE, moved.size + Vector2i(3, 3))
 		if chunks.has(coords):
-			chunks[coords].analyze(false)
-	var analysed_ms := Time.get_ticks_msec() - started
+			chunks[coords].analyze(false, analyse_set[coords])
 
 	# Surfaces where the slope can have changed: the changed vertices and
 	# their neighbours; new cliffs appear only there
-	var reclassify := {}
-	for key in changed_keys:
-		for dz in range(-1, 2):
-			for dx in range(-1, 2):
-				reclassify[key + Vector2i(dx, dz)] = true
+	var first := around.position - Vector2i.ONE
+	var size := around.size + Vector2i(3, 3)
+	var reclassify := PackedByteArray()
+	reclassify.resize(size.x * size.y)
+	for key in vertices:
+		var middle := (key.y - first.y) * size.x + key.x - first.x
+		for row in range(middle - size.x, middle + size.x + 1, size.x):
+			reclassify[row - 1] = 1
+			reclassify[row] = 1
+			reclassify[row + 1] = 1
 	var new_cliffs: Array[Vector3] = []
-	for k in reclassify:
-		var key: Vector2i = k
-		var coords := Vector2i(floori(float(key.x) / float(res)), floori(float(key.y) / float(res)))
-		var chunk: TerrainChunk = chunks.get(coords, null)
+	var near := Vector2i(1 << 20, 0)
+	var chunk: TerrainChunk = null
+	var next := reclassify.find(1)
+	while next >= 0:
+		var key := first + Vector2i(next % size.x, next / size.x)
+		next = reclassify.find(1, next + 1)
+		var here := Vector2i(floori(float(key.x) / float(res)), floori(float(key.y) / float(res)))
+		if here != near:
+			near = here
+			chunk = chunks.get(near, null)
 		if chunk == null:
 			continue
-		var cell: TerrainCell = chunk.cells[key.x - coords.x * res][key.y - coords.y * res]
+		var cell: TerrainCell = chunk.cells[key.x - near.x * res][key.y - near.y * res]
 		var was_cliff := cell.is_cliff
 		# (debris on rock that was blown clear is no snow of its own to cut)
 		if TractionModel.is_snow(cell.surface_type) and not surface_classifier.is_blown_clear(cell):
@@ -898,37 +981,31 @@ func apply_height_deltas(deltas: Dictionary, mark: Callable = Callable(), label:
 		_classify_cell(cell)
 		if cell.is_cliff and not was_cliff:
 			new_cliffs.append(cell.position)
-	var classified_ms := Time.get_ticks_msec() - started
 	if not new_cliffs.is_empty():
 		_update_cliff_distances_around(new_cliffs, CLIFF_UPDATE_RADIUS)
-	var cliffs_ms := Time.get_ticks_msec() - started
-	for coords in analyse_set:
+	for coords: Vector2i in analyse_set:
 		if chunks.has(coords):
-			chunks[coords].finalize_analysis()
-	var derived_ms := Time.get_ticks_msec() - started
+			# (A new cliff counts for all that is near it)
+			chunks[coords].finalize_analysis(analyse_set[coords] if new_cliffs.is_empty() else TerrainChunk.EVERYWHERE)
 
-	var rebuilt := 0
 	if generator != null:
-		var focus := _focus_chunk()
-		for coords in mesh_set:
+		for coords: Vector2i in mesh_set:
 			if not chunks.has(coords):
 				continue
-			var c: Vector2i = coords
-			# Big edits: the ground under the climber now, the rest over the next frames
-			if defer_meshes and (absi(c.x - focus.x) > 1 or absi(c.y - focus.y) > 1):
-				_pending_meshes[c] = true
+			if defer_meshes and not _is_chunk_underfoot(coords):
+				_pending_meshes[coords] = true
 			else:
-				generator.rebuild_chunk(c)
-				_pending_meshes.erase(c)
-				rebuilt += 1
+				generator.rebuild_chunk(coords)
+				_pending_meshes.erase(coords)
 	_cached_cell = null
 	_cached_position = Vector3.INF
-	print("[TerrainService] %s at %s: %d vertices, %d chunks rebuilt (%d queued) in %d ms (heights %d, slopes %d, surfaces %d, cliffs %d (%d new), derived %d)" % [
-		label, str(((lo + hi) * 0.5).round()), changed_cells.size(), rebuilt, mesh_set.size() - rebuilt, Time.get_ticks_msec() - started,
-		heights_ms, analysed_ms - heights_ms, classified_ms - analysed_ms, cliffs_ms - classified_ms, new_cliffs.size(), derived_ms - cliffs_ms
-	])
 	terrain_updated.emit()
-	return changed_cells.size()
+
+
+## Let a chunk's rectangle (in its own cells, seams reckoned on) reach this one
+static func _take_in(areas: Dictionary, coords: Vector2i, x: int, z: int) -> void:
+	var cell := Vector2i(x, z)
+	areas[coords] = (areas[coords] as Rect2i).expand(cell) if areas.has(coords) else Rect2i(cell, Vector2i.ZERO)
 
 
 ## New cliff cells bring the nearest cliff closer for the cells within
@@ -964,6 +1041,23 @@ func _focus_chunk() -> Vector2i:
 
 
 func _process(_delta: float) -> void:
+	# Ground the climber has come to in the meantime: on the old collider they
+	# would be under the ground as soon as the new one is there
+	for coords: Vector2i in _pending_meshes:
+		if _is_chunk_underfoot(coords):
+			_pending_meshes.erase(coords)
+			if generator != null:
+				generator.rebuild_chunk(coords)
+			return
+	if not _pending_edits.is_empty():
+		var climber := _climber_place()
+		var nearest := 0
+		for k in range(1, _pending_edits.size()):
+			if climber.distance_to(_pending_edits[k]["middle"]) < climber.distance_to(_pending_edits[nearest]["middle"]):
+				nearest = k
+		var edit: Dictionary = _pending_edits.pop_at(nearest)
+		_work_out(edit["vertices"], true)
+		return
 	if _pending_meshes.is_empty() or generator == null:
 		return
 	var focus := _focus_chunk()
@@ -977,8 +1071,10 @@ func _process(_delta: float) -> void:
 			generator.rebuild_chunk(coords)
 
 
-## Rebuild every queued chunk mesh now (tests, screenshots)
+## Do all that is left of a deferred edit now (tests, screenshots)
 func flush_pending_meshes() -> void:
+	while not _pending_edits.is_empty():
+		_work_out(_pending_edits.pop_back()["vertices"], true)
 	for coords in _pending_meshes.keys():
 		if chunks.has(coords) and generator != null:
 			generator.rebuild_chunk(coords)
@@ -986,7 +1082,7 @@ func flush_pending_meshes() -> void:
 
 
 func has_pending_meshes() -> bool:
-	return not _pending_meshes.is_empty()
+	return not _pending_meshes.is_empty() or not _pending_edits.is_empty()
 
 
 ## Chamfer distance transform over the whole chunk grid so cliff distances and
@@ -1393,18 +1489,32 @@ func get_cells_in_radius(center: Vector3, radius: float) -> Array[TerrainCell]:
 	return results
 
 
-## Find nearest exit zone to position
+## Find nearest exit zone to position. A glissade asks this every physics tick,
+## so it goes through the chunks' own lists of exit zones, the chunk under the
+## position first, and leaves out every chunk that is further off than the best
+## one found.
 func find_nearest_exit_zone(world_pos: Vector3, max_distance: float = 100.0) -> TerrainCell:
 	var nearest: TerrainCell = null
-	var min_dist := max_distance
-
-	var cells := get_cells_in_radius(world_pos, max_distance)
-	for cell in cells:
-		if cell.is_exit_zone:
-			var dist := cell.position.distance_to(world_pos)
-			if dist < min_dist:
-				min_dist = dist
-				nearest = cell
+	var nearest_squared := max_distance * max_distance
+	var middle := Vector2i(
+		floori((world_pos.x - _chunk_origin.x) / chunk_size),
+		floori((world_pos.z - _chunk_origin.y) / chunk_size)
+	)
+	for ring in range(0, ceili(max_distance / chunk_size) + 1):
+		for dx in range(-ring, ring + 1):
+			for dz in range(-ring, ring + 1, 1 if absi(dx) == ring else 2 * ring):
+				var chunk: TerrainChunk = chunks.get(middle + Vector2i(dx, dz), null)
+				if chunk == null or chunk.exit_zone_cells.is_empty():
+					continue
+				var away := chunk.distance_from_above(world_pos)
+				if away * away >= nearest_squared:
+					continue
+				for place in chunk.exit_zone_cells:
+					var cell: TerrainCell = chunk.cells[place.x][place.y]
+					var squared := cell.position.distance_squared_to(world_pos)
+					if squared < nearest_squared:
+						nearest_squared = squared
+						nearest = cell
 
 	return nearest
 
@@ -1528,6 +1638,7 @@ func update_surface_conditions(temperature: float, sun_altitude: float, sun_azim
 		_classify_chunk_surfaces(chunk)
 		chunk.finalize_analysis()
 
+	changed_area = Rect2(terrain_bounds_min.x, terrain_bounds_min.z, terrain_bounds_max.x - terrain_bounds_min.x, terrain_bounds_max.z - terrain_bounds_min.z)
 	terrain_updated.emit()
 
 

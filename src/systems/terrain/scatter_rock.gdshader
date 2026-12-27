@@ -34,6 +34,9 @@ uniform float specular_value = 0.3;
 uniform vec3 translucence = vec3(0.0);
 uniform vec3 glow = vec3(0.0);
 
+// Pixels along the side of grain_texture (ScatterMeshes.GRAIN_SIZE)
+const float GRAIN_SIZE = 128.0;
+
 varying flat vec3 along_view;
 varying flat vec3 across_view;
 varying flat vec3 up_view;
@@ -69,8 +72,8 @@ void vertex() {
 	// No two boulders are of quite the same tone
 	pale = 0.9 + 0.2 * fract(own.x * 7.3 + own.y * 3.1);
 
-	along_view = normalize((VIEW_MATRIX * vec4(turn * along, 0.0)).xyz);
-	across_view = normalize((VIEW_MATRIX * vec4(turn * across, 0.0)).xyz);
+	along_view = mat3(VIEW_MATRIX) * (turn * along);
+	across_view = mat3(VIEW_MATRIX) * (turn * across);
 	up_view = (VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz;
 	facing_up = (turn * NORMAL).y;
 	foot = ((MODEL_MATRIX * vec4(VERTEX, 1.0)).y - origin.y) / max(size, 0.0001);
@@ -98,26 +101,34 @@ void fragment() {
 	rock = mix(rock, lichen_color.rgb * (0.8 + 0.4 * fine.b), lichen_amount * smoothstep(0.64, 0.69, patch) * smoothstep(-0.2, 0.3, facing_up) * smoothstep(0.1, 0.3, foot));
 	rock *= 1.0 - damp * (1.0 - smoothstep(0.0, 0.16, foot + (coarse.b - 0.5) * 0.2));
 
+	vec2 slope = (coarse.rg - 0.5) * 0.4 + (fine.rg - 0.5) * 0.25 + vec2(chip.y * 0.1, slab.y * 0.35);
+	vec3 uneven = along_view * slope.x + across_view * slope.y;
+	vec3 normal = NORMAL + uneven * relief;
+
 	// Snow: on what faces up, spilling a hand's breadth over the rim of a
 	// ledge. The wind keeps some of the top bare however much there is, so that
-	// a boulder is still a boulder seen from above
-	float ragged = (texture(grain_texture, snow_uv).b - 0.5) * 1.3 + (fine.b - 0.5) * 0.3;
-	float ledge = (facing_up - mix(1.12, 0.66, snow)) * 1.3 - (1.0 - COLOR.a) * 0.8;
-	float rim = (COLOR.a - mix(1.1, 0.87, snow)) * 1.6 - 2.0 * step(facing_up, -0.25);
-	float lying = max(ledge + ragged * 0.6, rim + ragged * 0.35);
-	float has_snow = step(0.001, snow) * step(0.01, COLOR.a);
-	float cover = smoothstep(0.0, 0.05, lying) * has_snow;
-	// The rock beside it is in its shade, and wet; its own edge is thin and grey
-	rock *= 1.0 - 0.3 * smoothstep(-0.15, 0.0, lying) * has_snow;
-	vec3 lying_snow = snow_color * mix(0.8, 0.98, smoothstep(0.0, 0.2, lying)) * (0.93 + 0.12 * fine.b);
+	// a boulder is still a boulder seen from above. (Most walls stay bare, and
+	// where snow never comes to rest there is nothing to ask. How fine its noise
+	// is to be is worked out before that: in a branch the GPU cannot tell)
+	float cover = 0.0;
+	vec2 snow_across = dFdx(snow_uv);
+	vec2 snow_down = dFdy(snow_uv);
+	if (snow > 0.0 && COLOR.a > 0.01) {
+		float level = 0.5 * log2(max(dot(snow_across, snow_across), dot(snow_down, snow_down))) + log2(GRAIN_SIZE);
+		float ragged = (textureLod(grain_texture, snow_uv, level).b - 0.5) * 1.3 + (fine.b - 0.5) * 0.3;
+		float ledge = (facing_up - mix(1.12, 0.66, snow)) * 1.3 - (1.0 - COLOR.a) * 0.8;
+		float rim = (COLOR.a - mix(1.1, 0.87, snow)) * 1.6 - 2.0 * step(facing_up, -0.25);
+		float lying = max(ledge + ragged * 0.6, rim + ragged * 0.35);
+		cover = smoothstep(0.0, 0.05, lying);
+		// The rock beside it is in its shade, and wet; its own edge is thin and grey
+		rock *= 1.0 - 0.3 * smoothstep(-0.15, 0.0, lying);
+		rock = mix(rock, snow_color * mix(0.8, 0.98, smoothstep(0.0, 0.2, lying)) * (0.93 + 0.12 * fine.b), cover);
+		// Snow lies smooth and rounds the block off
+		normal = mix(normal, NORMAL + up_view * 0.35 + uneven * 0.3, cover);
+	}
 
-	vec2 slope = (coarse.rg - 0.5) * 0.4 + (fine.rg - 0.5) * 0.25 + vec2(chip.y * 0.1, slab.y * 0.35);
-	vec3 rough_normal = normalize(NORMAL + (along_view * slope.x + across_view * slope.y) * relief);
-	// Snow lies smooth and rounds the block off
-	vec3 snow_normal = normalize(NORMAL + up_view * 0.35 + (along_view * slope.x + across_view * slope.y) * 0.3);
-	NORMAL = normalize(mix(rough_normal, snow_normal, cover));
-
-	ALBEDO = mix(rock, lying_snow, cover);
+	NORMAL = normalize(normal);
+	ALBEDO = rock;
 	ROUGHNESS = mix(roughness_value, 0.92, cover);
 	SPECULAR = mix(specular_value, 0.25, cover);
 	BACKLIGHT = translucence * (1.0 - cover);

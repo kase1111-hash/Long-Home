@@ -8,6 +8,12 @@ extends Node3D
 ## transform, so this node's global position IS the camera position and its
 ## orientation IS the view direction.
 ##
+## It is moved with every picture that is drawn, and goes by where the climber is
+## drawn in it (PlayerController.get_drawn_transform). So the view turns as soon
+## as it can be seen to, the climber does not tremble in it, and the smoothing
+## comes to the same however far apart the pictures are. Where nothing is drawn
+## between two physics ticks (Godot 4.2, see DrawnMotion) it moves with those.
+##
 ## Mouse mode is owned by main.gd (captured during DESCENT, visible elsewhere).
 ## This node only reads the mode to decide whether mouse motion should look.
 
@@ -94,12 +100,23 @@ const ROOMY_DISTANCE := 1.8
 ## Rate of changing over (1/s)
 const SHOULDER_LERP_SPEED := 10.0
 
+## Rate at which the camera goes down for a slide, and comes back up (1/s)
+const LOWERING_SPEED := 6.0
+
+## Seconds a jolt of the shake lasts
+const SHAKE_STEP := 1.0 / 60.0
+
 # =============================================================================
 # STATE
 # =============================================================================
 
 ## Reference to player controller
 var player: PlayerController
+
+## Where the climber is drawn, and how far that has moved since the camera last
+## did
+var _climber := Transform3D.IDENTITY
+var _climber_moved := Vector3.ZERO
 
 ## Current camera (actual)
 @onready var camera: Camera3D = $Camera3D
@@ -130,6 +147,12 @@ var shake_intensity: float = 0.0
 
 ## Shake offset
 var shake_offset: Vector3 = Vector3.ZERO
+var _shake_time: float = 0.0
+## (its own: how many pictures are drawn is not to change what the climber meets)
+var _rng := RandomNumberGenerator.new()
+
+## Metres the camera is lower for the speed of a slide
+var _lowered: float = 0.0
 
 ## Which shoulder the camera looks over: 1 is the one in shoulder_offset, -1
 ## the other, and in between on the way
@@ -153,6 +176,9 @@ var _initialised: bool = false
 func _ready() -> void:
 	# Enforce the global-space contract even if the scene forgets it
 	top_level = true
+	DrawnMotion.moves_with_pictures(self)
+	# Before everything that looks at the climber through it
+	process_priority = -10
 	if camera != null:
 		camera.transform = Transform3D.IDENTITY
 
@@ -249,9 +275,23 @@ func _update_stick_look(delta: float) -> void:
 # UPDATE
 # =============================================================================
 
+func _process(delta: float) -> void:
+	if DrawnMotion.is_on(self):
+		_follow(delta)
+
+
 func _physics_process(delta: float) -> void:
+	if not DrawnMotion.is_on(self):
+		_follow(delta)
+
+
+func _follow(delta: float) -> void:
 	if player == null or not is_instance_valid(player):
 		return
+
+	var was := _climber.origin
+	_climber = player.get_drawn_transform()
+	_climber_moved = _climber.origin - was if _initialised else Vector3.ZERO
 
 	_update_stick_look(delta)
 
@@ -266,6 +306,7 @@ func _physics_process(delta: float) -> void:
 
 	# Update distance
 	_update_distance(delta)
+	_lowered = lerpf(_lowered, _wanted_lowering(), 1.0 - exp(-LOWERING_SPEED * delta))
 
 	# Calculate camera position
 	_update_camera_position(delta)
@@ -295,18 +336,23 @@ func _update_sway(delta: float) -> void:
 
 func _update_shake(delta: float) -> void:
 	if shake_intensity > 0.01:
-		# Random shake offset
-		shake_offset = Vector3(
-			randf_range(-1, 1) * shake_intensity,
-			randf_range(-1, 1) * shake_intensity * 0.5,
-			randf_range(-1, 1) * shake_intensity * 0.3
-		) * motion_scale
+		# Random shake offset, as often as it takes to be the same shake however
+		# many pictures there are
+		_shake_time += delta
+		if _shake_time >= SHAKE_STEP:
+			_shake_time = fmod(_shake_time, SHAKE_STEP)
+			shake_offset = Vector3(
+				_rng.randf_range(-1, 1) * shake_intensity,
+				_rng.randf_range(-1, 1) * shake_intensity * 0.5,
+				_rng.randf_range(-1, 1) * shake_intensity * 0.3
+			) * motion_scale
 
 		# Decay shake
 		shake_intensity *= exp(-shake_decay * delta)
 	else:
 		shake_intensity = 0.0
 		shake_offset = Vector3.ZERO
+		_shake_time = 0.0
 
 
 func _update_look_ahead(delta: float) -> void:
@@ -345,9 +391,10 @@ func _update_distance(delta: float) -> void:
 func _update_camera_position(delta: float) -> void:
 	# First update: sit behind the climber, looking the way they face
 	if not _initialised:
-		yaw = player.global_rotation.y
+		yaw = _climber.basis.get_euler().y
 		current_distance = default_distance
 		target_distance = default_distance
+		_lowered = _wanted_lowering()
 
 	var orbit_basis := Basis.from_euler(Vector3(pitch, yaw, 0))
 	_update_shoulder(orbit_basis, delta)
@@ -360,15 +407,16 @@ func _update_camera_position(delta: float) -> void:
 
 	# Smooth camera movement (frame-rate independent; snaps on first update)
 	if _initialised:
-		var t := 1.0 - exp(-position_lerp_speed * delta)
-		global_position = global_position.lerp(ideal_position, t)
+		global_position = DrawnMotion.come_after(global_position, ideal_position, _climber_moved, position_lerp_speed, delta)
 	else:
 		global_position = ideal_position
 		_initialised = true
 
 	# Sway, shake and the lag of the smoothing can all take it back down
 	if collision_enabled:
-		global_position = _clear_of_terrain(target_point, _over_the_climber(global_position), MAX_GROUND_LIFT)
+		# (nor go up into a block that leans over the climber)
+		var in_view := _check_collision(_above_feet(), _over_the_climber(global_position))
+		global_position = _clear_of_terrain(target_point, in_view, MAX_GROUND_LIFT)
 
 	# Up close, aim past the target, the way the player looks
 	var too_close := MIN_AIM_DISTANCE - global_position.distance_to(target_point)
@@ -390,22 +438,22 @@ func _update_camera_position(delta: float) -> void:
 ## What the camera looks at: above the feet, offset over the shoulder along
 ## camera right
 func _target_point(side: float) -> Vector3:
-	var target_point := _above_feet() \
-		+ Basis(Vector3.UP, yaw).x * shoulder_offset.x * side \
-		+ look_ahead_offset \
-		+ get_slide_camera_offset()
-	# Beside a steep wall that can be inside it, and a ray from there hits nothing
+	var shoulder := _above_feet() + Basis(Vector3.UP, yaw).x * shoulder_offset.x * side
+	var ahead := look_ahead_offset + get_slide_camera_offset()
+	# Beside a boulder or a steep wall that can be inside it, and a ray from there
+	# hits nothing
 	if collision_enabled:
-		return _clear_of_terrain(_above_feet(), target_point, 0.0)
-	return target_point
+		return _clear_of_terrain(_above_feet(), _check_collision(_above_feet(), shoulder) + ahead, 0.0)
+	return shoulder + ahead
 
 
 ## Where the orbit's pitch, yaw and distance put the camera, short of the
-## terrain
+## terrain and of a corner that would hide the climber from it
 func _orbit_position(target: Vector3, orbit_basis: Basis) -> Vector3:
 	var ideal_position := target + orbit_basis * Vector3(0, 0, current_distance)
 	if collision_enabled:
-		return _clear_of_terrain(target, _check_collision(target, ideal_position), MAX_GROUND_LIFT)
+		var in_view := _check_collision(_above_feet(), _check_collision(target, ideal_position))
+		return _clear_of_terrain(target, in_view, MAX_GROUND_LIFT)
 	return ideal_position
 
 
@@ -435,7 +483,7 @@ func _room_over(side: float, orbit_basis: Basis) -> float:
 
 ## At shoulder height over the climber's feet: open air, whatever is beside them
 func _above_feet() -> Vector3:
-	return player.global_position + Vector3(0, shoulder_offset.y, 0)
+	return _climber.origin + Vector3(0, shoulder_offset.y, 0)
 
 
 func _check_collision(target: Vector3, ideal_pos: Vector3) -> Vector3:
@@ -512,11 +560,11 @@ func _off_the_wall(point: Vector3) -> Vector3:
 ## back: when walls leave no room beside them, or on the way from one shoulder
 ## to the other. Eases in from all sides, so that nothing jumps
 func _over_the_climber(point: Vector3) -> Vector3:
-	var top := player.global_position.y + OVER_THE_HELMET
+	var top := _climber.origin.y + OVER_THE_HELMET
 	# Nowhere near them (nor on the slope below, beside their feet)
 	if point.y >= top or point.distance_squared_to(_above_feet()) > 1.5:
 		return point
-	var from_climber := player.global_transform.basis.inverse() * (point - player.global_position)
+	var from_climber := _climber.basis.inverse() * (point - _climber.origin)
 	var within := (1.0 - smoothstep(0.27, 0.43, absf(from_climber.x))) \
 		* (1.0 - smoothstep(0.55, 0.85, from_climber.z)) \
 		* smoothstep(-0.55, -0.35, from_climber.z)
@@ -537,13 +585,17 @@ func _lift_needed(point: Vector3) -> float:
 # =============================================================================
 
 ## Re-seat the camera behind the climber right away (e.g. after a respawn or
-## teleport) so the next rendered frame is already correct
+## teleport) so the next rendered frame is already correct, with the climber
+## where they were put
 func snap_behind_player() -> void:
 	_initialised = false
 	if is_inside_tree() and player != null and is_instance_valid(player) and player.is_inside_tree():
+		player.jumped()
+		_climber = player.get_drawn_transform()
+		_climber_moved = Vector3.ZERO
 		_update_camera_position(0.0)
-		# Re-seat once more on the next physics tick in case the climber is
-		# turned after this call
+		# Re-seat once more on the next update in case the climber is turned
+		# after this call
 		_initialised = false
 
 
@@ -573,17 +625,15 @@ func _on_stability_changed(stability: float, _posture: GameEnums.PostureState) -
 
 ## Get slide camera adjustments
 func get_slide_camera_offset() -> Vector3:
-	if player == null:
-		return Vector3.ZERO
+	return Vector3(0, -_lowered, 0)
+
+
+## Lower camera during slide
+func _wanted_lowering() -> float:
 	if player.current_state != GameEnums.PlayerMovementState.SLIDING \
 			and player.current_state != GameEnums.PlayerMovementState.SKIING:
-		return Vector3.ZERO
-
-	# Lower camera during slide
-	var speed := player.smooth_velocity.length()
-	var lower_amount := minf(speed / 20.0, 0.5)
-
-	return Vector3(0, -lower_amount, 0)
+		return 0.0
+	return minf(player.smooth_velocity.length() / 20.0, 0.5)
 
 
 # =============================================================================

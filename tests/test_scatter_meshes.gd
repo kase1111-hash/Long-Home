@@ -21,21 +21,25 @@ const SEEDS: Array[int] = [1, 77, 4242, 90001, 182138, 538493, 2942699090, 50682
 const KINDS := {
 	"conifer": {"styles": 6, "low": Vector3(-0.45, -0.002, -0.375), "high": Vector3(0.45, 1.001, 0.375), "triangles": 220},
 	"conifer_far": {"styles": 6, "low": Vector3(-0.45, -0.002, -0.375), "high": Vector3(0.45, 1.001, 0.375), "triangles": 16},
+	"conifer_distant": {"styles": 6, "low": Vector3(-0.45, -0.002, -0.375), "high": Vector3(0.45, 1.001, 0.375), "triangles": 11},
+	"shrub_far": {"styles": 3, "low": Vector3(-1.2, -0.002, -1.0), "high": Vector3(1.2, 1.001, 1.0), "triangles": 24},
+	"snag_far": {"styles": 1, "low": Vector3(-0.35, -0.02, -0.35), "high": Vector3(0.35, 1.001, 0.35), "triangles": 36},
 	"shrub": {"styles": 3, "low": Vector3(-1.2, -0.002, -1.0), "high": Vector3(1.2, 1.001, 1.0), "triangles": 150},
 	"snag": {"styles": 1, "low": Vector3(-0.35, -0.02, -0.35), "high": Vector3(0.35, 1.001, 0.35), "triangles": 150},
 	"boulder": {"styles": 8, "low": Vector3(-0.78, -0.1, -0.78), "high": Vector3(0.78, 1.1, 0.78), "triangles": 150},
 	"boulder_far": {"styles": 8, "low": Vector3(-0.78, -0.1, -0.78), "high": Vector3(0.78, 1.1, 0.78), "triangles": 90},
+	"boulder_distant": {"styles": 8, "low": Vector3(-0.86, -0.1, -0.86), "high": Vector3(0.86, 1.2, 0.86), "triangles": 60},
 	"rock": {"styles": 4, "low": Vector3(-0.65, -0.12, -0.65), "high": Vector3(0.65, 0.6, 0.65), "triangles": 100},
 	"serac": {"styles": 3, "low": Vector3(-0.75, -0.1, -0.75), "high": Vector3(0.75, 1.001, 0.75), "triangles": 250},
 	"log": {"styles": 1, "low": Vector3(-0.501, -0.02, -0.25), "high": Vector3(0.501, 0.3, 0.25), "triangles": 160},
 	"tuft": {"styles": 2, "low": Vector3(-0.6, -0.002, -0.6), "high": Vector3(0.6, 0.45, 0.6), "triangles": 80},
 }
-const SOLIDS: Array[String] = ["boulder", "boulder_far", "serac"]
+const SOLIDS: Array[String] = ["boulder", "boulder_far", "boulder_distant", "serac"]
 ## Boughs that hang over one another like roof tiles need not touch
-const SHEETS: Array[String] = ["conifer", "conifer_far", "shrub", "tuft"]
+const SHEETS: Array[String] = ["conifer", "conifer_far", "conifer_distant", "shrub", "shrub_far", "tuft"]
 ## Leaves are lit as if they stood upright, whatever their own slope
 const BLADES: Array[String] = ["tuft"]
-const PLANTS: Array[String] = ["conifer", "conifer_far", "shrub", "log", "tuft"]
+const PLANTS: Array[String] = ["conifer", "conifer_far", "conifer_distant", "shrub", "shrub_far", "log", "tuft"]
 
 const MOUNTAINS: Array[String] = ["storm_peak", "the_couloir", "knife_edge", "north_face", "long_way_down"]
 
@@ -157,13 +161,13 @@ func _inside(box: AABB, low: Vector3, high: Vector3) -> bool:
 ## instance is the size of the thing
 func _fills_frame(kind: String, box: AABB) -> bool:
 	match kind:
-		"conifer", "conifer_far":
+		"conifer", "conifer_far", "conifer_distant":
 			return box.end.y > 0.999 and box.position.y < 0.002 and maxf(box.size.x, box.size.z) < 0.75 and minf(box.size.x, box.size.z) > 0.15
-		"shrub":
+		"shrub", "shrub_far":
 			return box.end.y > 0.999 and box.position.y < 0.05 and box.size.x > 1.0 and box.size.z > 0.9
-		"snag":
+		"snag", "snag_far":
 			return box.end.y > 0.999 and box.position.y < 0.002
-		"boulder", "boulder_far":
+		"boulder", "boulder_far", "boulder_distant":
 			return box.position.y < -0.03 and maxf(box.size.x, box.size.z) > 0.75
 		"rock":
 			return box.position.y < -0.005 and maxf(box.size.x, box.size.z) > 0.7
@@ -277,7 +281,7 @@ func _parts(vertices: PackedVector3Array) -> Array[Array]:
 
 ## Whether a part neither stands on the ground nor touches one that does
 func _floats(vertices: PackedVector3Array, kind: String) -> bool:
-	var ground := 0.03 if kind != "shrub" else 0.08
+	var ground := 0.03 if not kind.begins_with("shrub") else 0.08
 	var loose: Array[Array] = []
 	var held: Array[Array] = []
 	for part in _parts(vertices):
@@ -464,60 +468,54 @@ func _check_snow() -> void:
 # =============================================================================
 
 func _check_far_conifers() -> void:
+	# A near tree has gaps between its boughs, so a good part of a far one that
+	# hides as much must lie over them
+	_check_likeness("conifer", "conifer_far", 6, {"edge": 0.045, "overlap": 0.55, "area": 0.3, "color": 0.06, "snow": 0.2})
+	# These are drawn where a tree is a finger's breadth high
+	_check_likeness("conifer", "conifer_distant", 6, {"edge": 0.07, "overlap": 0.5, "area": 0.4, "color": 0.06, "snow": 0.2})
+	_check_likeness("shrub", "shrub_far", 3, {"edge": 0.15, "overlap": 0.6, "area": 0.3, "color": 0.06, "snow": 0.2})
+	_check_likeness("snag", "snag_far", 1, {"edge": 0.05, "overlap": 0.4, "area": 0.45, "color": 0.1, "snow": 0.2})
+
+
+func _check_far_boulders() -> void:
+	_check_likeness("boulder", "boulder_far", 8, {"edge": INF, "overlap": 0.85, "area": 0.15, "color": 0.07, "snow": INF})
+	_check_likeness("boulder", "boulder_distant", 8, {"edge": INF, "overlap": 0.75, "area": 0.3, "color": 0.09, "snow": INF})
+
+
+## A stand-in has fewer triangles than the mesh to walk past, its outline and its
+## colour. `most`: how far off it may be
+func _check_likeness(kind: String, stand_in: String, styles: int, most: Dictionary) -> void:
 	var worst_edge := 0.0
 	var worst_overlap := 1.0
 	var worst_area := 0.0
 	var worst_color := 0.0
 	var worst_snow := 0.0
 	var where := ""
-	for style in range(6):
+	var lighter := true
+	for style in range(styles):
 		for seed_value in SEEDS.slice(0, 4):
-			var near := _build("conifer", seed_value, style, 0.5)
-			var far := _build("conifer_far", seed_value, style, 0.5)
+			var near := _build(kind, seed_value, style, 0.5)
+			var far := _build(stand_in, seed_value, style, 0.5)
+			lighter = lighter and _triangles(far) < _triangles(near)
 			for view in range(2):
 				var a := _silhouette(near, 0.4 + 1.5 * float(view))
 				var b := _silhouette(far, 0.4 + 1.5 * float(view))
-				var off := _edges_apart(a, b)
-				if off > worst_edge:
-					worst_edge = off
+				worst_edge = maxf(worst_edge, _edges_apart(a, b))
+				if _overlap(a, b) < worst_overlap:
+					worst_overlap = _overlap(a, b)
 					where = "style %d seed %d" % [style, seed_value]
-				worst_overlap = minf(worst_overlap, _overlap(a, b))
 				worst_area = maxf(worst_area, absf(float(b.count(1)) / float(a.count(1)) - 1.0))
 			var mean := _mean_color(near)
 			var far_mean := _mean_color(far)
 			for channel in range(3):
 				worst_color = maxf(worst_color, absf(mean[channel] - far_mean[channel]))
 			worst_snow = maxf(worst_snow, absf(mean.a - far_mean.a))
-	# A near tree has gaps between its boughs, so a good part of a far one that
-	# hides as much must lie over them
-	_expect(worst_edge < 0.045, "far conifers have the outline of the near ones (%.3f of their height off at worst, %s)" % [worst_edge, where])
-	_expect(worst_overlap > 0.55, "lie over them (overlap %.2f at worst)" % worst_overlap)
-	_expect(worst_area < 0.3, "and hide as much of the sky (%.0f %% off at worst)" % (worst_area * 100.0))
-	_expect(worst_color < 0.06, "in the same colour (%.3f off at worst)" % worst_color)
-	_expect(worst_snow < 0.2, "under as much snow (%.2f off at worst)" % worst_snow)
-
-
-func _check_far_boulders() -> void:
-	var worst_overlap := 1.0
-	var worst_color := 0.0
-	var where := ""
-	var lighter := true
-	for style in range(8):
-		for seed_value in SEEDS.slice(0, 4):
-			var near := _build("boulder", seed_value, style, 0.5)
-			var far := _build("boulder_far", seed_value, style, 0.5)
-			lighter = lighter and _triangles(far) < _triangles(near)
-			var match_up := _overlap(_silhouette(near, 0.4), _silhouette(far, 0.4))
-			if match_up < worst_overlap:
-				worst_overlap = match_up
-				where = "style %d seed %d" % [style, seed_value]
-			var mean := _mean_color(near)
-			var far_mean := _mean_color(far)
-			for channel in range(3):
-				worst_color = maxf(worst_color, absf(mean[channel] - far_mean[channel]))
-	_expect(lighter, "far boulders have fewer triangles")
-	_expect(worst_overlap > 0.85, "and the outline of the near ones (overlap %.2f at worst, %s)" % [worst_overlap, where])
-	_expect(worst_color < 0.07, "in the same colour (%.3f off at worst)" % worst_color)
+	_expect(lighter, "%s: fewer triangles than %s" % [stand_in, kind])
+	_expect(worst_edge < most["edge"], "%s: the outline of the near one (%.3f of its size off at worst)" % [stand_in, worst_edge])
+	_expect(worst_overlap > most["overlap"], "%s: lies over it (overlap %.2f at worst, %s)" % [stand_in, worst_overlap, where])
+	_expect(worst_area < most["area"], "%s: hides as much of what is behind (%.0f %% off at worst)" % [stand_in, worst_area * 100.0])
+	_expect(worst_color < most["color"], "%s: in the same colour (%.3f off at worst)" % [stand_in, worst_color])
+	_expect(worst_snow < most["snow"], "%s: under as much snow (%.2f off at worst)" % [stand_in, worst_snow])
 
 
 ## The cells of the grid a mesh covers, seen level from `yaw`
@@ -749,8 +747,14 @@ func _check_materials() -> void:
 	_expect(grain != null and grain == rock.get_shader_parameter("grain_texture") and grain == ice.get_shader_parameter("grain_texture")
 		and grain == _meshes.foliage_material().get_shader_parameter("grain_texture"), "they all share one texture")
 	_expect(grain != null and grain.get_width() <= 256 and grain.get_height() <= 256, "a small one")
-	var reads := [foliage.shader.code.count("texture("), rock.shader.code.count("texture(")]
+	var reads: Array[int] = []
+	for material: ShaderMaterial in [foliage, rock]:
+		reads.append(material.shader.code.count("texture(") + material.shader.code.count("textureLod("))
 	_expect(reads[0] <= 1 and reads[1] <= 3, "read once for foliage and three times for rock at most (%s)" % [reads])
+	# The sun's camera is no eye a bough could be in the way of: measured from
+	# there every tree would be asked
+	_expect(foliage.shader.code.contains("bool follows = climber.w > 0.5 && PROJECTION_MATRIX[3][3] < 0.5;") and foliage.shader.code.count("climber.") == 2,
+		"trees look for the climber in the picture only, not in the shadow map")
 	_expect(foliage.shader.code.contains("OUTPUT_IS_SRGB") and rock.shader.code.contains("OUTPUT_IS_SRGB"),
 		"vertex colours are turned into light where the renderer reckons in light")
 
@@ -779,6 +783,7 @@ func _check_grain() -> void:
 	_expect(float(flat) / float(size * size) > 0.6, "plates are flat (%.0f %% of it)" % (100.0 * float(flat) / float(size * size)))
 	_expect(absf(tone - 0.5) < 0.06 and absf(plates - 0.5) < 0.1, "neither lightens or darkens the rock (%.2f, %.2f)" % [tone, plates])
 	var code: String = _meshes.ROCK_SHADER.code
+	_expect(code.contains("const float GRAIN_SIZE = %.1f;" % size), "the rock shader knows how large it is")
 	_expect(code.contains("(alpha - %.1f) / %.1f" % [darkest, 1.0 - darkest]), "the rock shader reads the plates as they were written")
 
 
@@ -813,14 +818,22 @@ func _build(kind: String, seed_value: int, style: int, snow: float, palette: Obj
 			return _meshes.build_conifer(seed_value, style, snow)
 		"conifer_far":
 			return _meshes.build_conifer(seed_value, style, snow, 0)
+		"conifer_distant":
+			return _meshes.build_conifer(seed_value, style, snow, -1)
 		"shrub":
 			return _meshes.build_shrub(seed_value, style, snow)
+		"shrub_far":
+			return _meshes.build_shrub(seed_value, style, snow, 0)
 		"snag":
 			return _meshes.build_snag(seed_value)
+		"snag_far":
+			return _meshes.build_snag(seed_value, 0)
 		"boulder":
 			return _meshes.build_boulder(seed_value, style, snow, 1, palette)
 		"boulder_far":
 			return _meshes.build_boulder(seed_value, style, snow, 0, palette)
+		"boulder_distant":
+			return _meshes.build_boulder(seed_value, style, snow, -1, palette)
 		"rock":
 			return _meshes.build_rock(seed_value, style, snow, palette)
 		"serac":

@@ -127,6 +127,7 @@ var weather_service: WeatherService
 # =============================================================================
 
 func _ready() -> void:
+	DrawnMotion.moves_with_ticks(self)
 	_setup_components()
 	_connect_services()
 
@@ -414,6 +415,7 @@ func reposition_to_subject(offset: Vector3 = TAKE_OFF_OFFSET) -> void:
 	subject_distance = global_position.distance_to(subject.global_position)
 	if subject_distance > 0.1:
 		look_at(subject.global_position, Vector3.UP)
+	DrawnMotion.jumped(self)
 	if drone_camera != null:
 		drone_camera.look_at_position(subject.global_position)
 

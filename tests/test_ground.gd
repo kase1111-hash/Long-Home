@@ -11,13 +11,19 @@ extends SceneTree
 ## are reached with load() and autoloads through /root (see smoke_goal.gd).
 
 const SHADER_PATH := "res://src/systems/terrain/terrain_ground.gdshader"
+## The land beyond the map is layered like the mountain
+const LAND_SHADER_PATH := "res://src/systems/environment/horizon_ground.gdshader"
 
 ## COLOR and UV come back from the mesh as they went in, but for one step of
 ## the bytes the engine stores colours in
 const NEARLY := 0.006
 
-## The most textures a pixel may read: more is too slow in a browser
-const MOST_READS := 9
+## The most textures a pixel may read: more is too slow in a browser. Bare rock is
+## what costs most to work out, so there it has to be fewer; the cells are read
+## without a filter, two pictures at a time
+const MOST_READS_SNOW := 6
+const MOST_READS_ROCK := 3
+const MOST_CELLS := 3
 
 var _enums: Node
 var _locator: Node
@@ -54,14 +60,19 @@ func _run() -> void:
 	# unsaid: so each says at its very end that it got there
 	_expect(_check_types(generator), "kinds of ground: checked to the end")
 	_expect(_check_shader(generator), "shader: checked to the end")
+	_expect(_check_chance(), "chance: checked to the end")
 	_expect(_check_textures(generator), "textures: checked to the end")
 	_expect(_check_all_chunks(terrain, generator), "finest meshes: checked to the end")
 	_expect(_check_coarse_meshes(terrain, generator), "coarser meshes: checked to the end")
+	_expect(_check_blocks(terrain, generator), "blocks: checked to the end")
+	_expect(_check_picture_detail(terrain, generator), "picture detail: checked to the end")
 	_expect(_check_snow_line(terrain, generator), "snow line: checked to the end")
 	_expect(_check_debris(terrain, generator), "debris: checked to the end")
 	_expect(_check_crevasse(terrain, generator), "crevasse: checked to the end")
 	_expect(_check_update_area(terrain, generator), "one area: checked to the end")
 	_expect(await _check_material(terrain, generator), "material: checked to the end")
+	_expect(_check_searches(terrain), "searches round a place: checked to the end")
+	_expect(await _check_edit_in_parts(terrain), "an edit in parts: checked to the end")
 	_finish("")
 
 
@@ -127,7 +138,7 @@ func _check_shader(generator: Object) -> bool:
 		known[str(uniform.name)] = true
 	_expect(known.size() >= 10, "the ground shader compiles (%d uniforms)" % known.size())
 	var strangers: Array[String] = []
-	for name in ["noise_map", "wind_map", "rock_light", "rock_dark", "scree_color", "soil_color", "lichen_color", "bed_height", "bed_dip", "growth", "wind_direction"]:
+	for name in ["noise_map", "wind_map", "cell_map", "third_cell_map", "rock_light", "rock_dark", "scree_color", "soil_color", "lichen_color", "bed_height", "bed_dip", "growth", "wind_direction"]:
 		if not known.has(name) or material.get_shader_parameter(name) == null:
 			strangers.append(name)
 	_expect(strangers.is_empty(), "the shader asks for what the generator gives it %s" % str(strangers))
@@ -135,13 +146,107 @@ func _check_shader(generator: Object) -> bool:
 	var code := ""
 	for line in material.shader.code.split("\n"):
 		code += line.get_slice("//", 0) + "\n"
-	# Every read of a texture is written out once; noise() is the one that is
-	# called from several places, so its own read does not count
-	var reads := code.count("texture(") + code.count("textureLod(") - 1 + code.count("noise(") - 1
-	_expect(reads > 0 and reads <= MOST_READS, "a pixel reads at most %d textures (%d)" % [MOST_READS, reads])
+	# What a pixel of each kind of ground reads: what is asked for before the
+	# kinds, and what the block of that kind asks for itself
+	var kinds := {}
+	for kind in ["rock > 0.0", "scree > 0.0", "ice > 0.0", "earth > 0.0", "snow_seen > 0.002"]:
+		_expect(code.count("if (%s) {" % kind) == 1, "a pixel without it passes over the block for %s" % kind.get_slice(" ", 0))
+		kinds[kind] = _block(code, "if (%s) {" % kind)
+	var shared := code.substr(code.find("void fragment()"))
+	for kind in kinds:
+		shared = shared.replace(kinds[kind], "")
+	# (Snow alone does without the noise that only borders and rock need)
+	var beside_snow := _block(code, "if (!all_snow) {")
+	_expect(_reads(beside_snow) == 1, "snow alone is spared one of the noises")
+	var on_snow := _reads(shared) - 1 + _reads(kinds["snow_seen > 0.002"])
+	_expect(on_snow > 0 and on_snow <= MOST_READS_SNOW, "snow reads at most %d pictures (%d)" % [MOST_READS_SNOW, on_snow])
+	for kind in ["rock > 0.0", "scree > 0.0", "earth > 0.0"]:
+		var on_rock: int = _reads(shared) + _reads(kinds[kind])
+		_expect(on_rock > 0 and on_rock <= MOST_READS_ROCK, "bare ground reads at most %d (%d, %s)" % [MOST_READS_ROCK, on_rock, kind])
+		_expect(kinds[kind].count("cells(") <= MOST_CELLS, "and looks for its cells %d times at most (%d)" % [MOST_CELLS, kinds[kind].count("cells(")])
+	# On a fine screen the grain of the snow can still be seen where it is left out
+	# on a coarse one
+	_expect(code.contains("(far < 14.0 || px < 0.02 || "), "the grain of the snow ends where it is too small to be seen, not at a ring")
+	# In a branch a GPU cannot tell by itself how fine a picture is to be read
+	_expect(code.count("texture(") == 0 and code.count("textureLod(") > 0, "every read says how fine it is to be")
+	_expect(_looped(code) == 0, "nothing is worked out over and over in a loop (%d)" % _looped(code))
+	for pair in [["CELLS", generator.CELLS], ["CELL_PARTS", generator.CELL_PARTS], ["MAP_SIZE", generator.NOISE_SIZE]]:
+		_expect(code.contains("const float %s = %.1f;" % pair), "the shader knows the size of its pictures: %s is %d" % pair)
 	_expect(not code.contains("hint_screen_texture") and not code.contains("hint_depth_texture") and not code.contains("SCREEN_TEXTURE") and not code.contains("DEPTH_TEXTURE"),
 		"the ground reads neither the screen nor the depth: the browser would copy them")
 	return true
+
+
+## The numbers for beds and crystals only look random: none may come round again
+## within a face or a few steps
+func _check_chance() -> bool:
+	for path in [SHADER_PATH, LAND_SHADER_PATH]:
+		var name: String = path.get_file()
+		var code: String = (load(path) as Shader).code
+		_expect(code.contains("bed_random = by_number(bed_id)"), "%s: beds take their numbers from by_number()" % name)
+		var found := _numbers(code, "h = fract\\(n \\* ([\\d.]+) \\+ ([\\d.]+)\\);\\s*h \\*= h \\+ ([\\d.]+);\\s*return fract\\(h \\* h \\* vec3\\(([\\d.]+), ([\\d.]+), ([\\d.]+)\\)\\)")
+		_expect(found.size() == 6, "%s: by_number() is read" % name)
+		if found.size() != 6:
+			return false
+		for which in range(3):
+			var tones: Array[float] = []
+			for bed in range(-150, 150):
+				var h := fposmod(bed * found[0] + found[1], 1.0)
+				h *= h + found[2]
+				tones.append(fposmod(h * h * found[3 + which], 1.0) - 0.5)
+			var alike := 0.0
+			var after := 0
+			for apart in range(1, 41):
+				var sum := 0.0
+				for bed in range(tones.size() - apart):
+					sum += tones[bed] * tones[bed + apart]
+				# (A twelfth is the mean square of numbers spread evenly over -0.5 to 0.5)
+				sum *= 12.0 / (tones.size() - apart)
+				if absf(sum) > absf(alike):
+					alike = sum
+					after = apart
+			_expect(absf(alike) < 0.35, "%s: the beds follow no pattern (number %d: %.2f alike after %d)" % [name, which, alike, after])
+	var steps := _numbers((load(SHADER_PATH) as Shader).code, "fract\\(floor\\(crystal_at\\) \\* vec2\\(([\\d.]+), ([\\d.]+)\\)\\)")
+	_expect(steps.size() == 2, "the crystals in the snow are read")
+	for step in steps:
+		var nearest := 1.0
+		for apart in range(1, 401):
+			nearest = minf(nearest, absf(apart * step - roundf(apart * step)))
+		_expect(nearest > 0.001, "no two crystals within four metres are the same (%.5f)" % nearest)
+	return true
+
+
+## The numbers a pattern finds in a piece of the shader, none if it is not there
+func _numbers(code: String, pattern: String) -> Array[float]:
+	var numbers: Array[float] = []
+	var found := RegEx.create_from_string(pattern).search(code)
+	if found != null:
+		for i in range(1, found.get_group_count() + 1):
+			numbers.append(float(found.get_string(i)))
+	return numbers
+
+
+## What stands between the brace at the end of start and the one that closes it
+func _block(code: String, start: String) -> String:
+	var from := code.find(start)
+	if from < 0:
+		return ""
+	from += start.length()
+	var depth := 1
+	var end := from
+	while end < code.length() and depth > 0:
+		depth += 1 if code[end] == "{" else (-1 if code[end] == "}" else 0)
+		end += 1
+	return code.substr(from, end - from)
+
+
+## Pictures read in a piece of the shader, but for those in which cells lie
+func _reads(code: String) -> int:
+	return code.count("textureLod(") + code.count("noise(")
+
+
+func _looped(code: String) -> int:
+	return code.count("for (") + code.count("while (")
 
 
 func _check_textures(generator: Object) -> bool:
@@ -166,7 +271,65 @@ func _check_textures(generator: Object) -> bool:
 			inside += _difference(image.get_pixel(half, i), image.get_pixel(half + 1, i))
 			inside += _difference(image.get_pixel(i, half), image.get_pixel(i, half + 1))
 		_expect(inside > 0.0 and over < 2.0 * inside, "the %s texture repeats without a seam (%.1f over the border, %.1f inside)" % [map[0], over, inside])
+	return _check_cells(generator)
+
+
+## The maps of the cells name the three nearest points for every part of the
+## plane, over the edge of the picture too
+func _check_cells(generator: Object) -> bool:
+	var side: int = generator.CELLS * generator.CELL_PARTS
+	var material: ShaderMaterial = generator.terrain_material
+	var pictures: Array[Image] = []
+	for name in ["cell_map", "third_cell_map"]:
+		var texture: ImageTexture = material.get_shader_parameter(name)
+		_expect(texture != null and texture.get_width() == side and texture.get_height() == side, "%s is there, %d pixels a side" % [name, side])
+		var image: Image = texture.get_image() if texture != null else null
+		if image == null or image.is_empty():
+			return true  # The dummy renderer of an older engine keeps no pictures
+		_expect(not image.has_mipmaps(), "%s has no mipmaps: the mean of two ways leads nowhere" % name)
+		pictures.append(image)
+	# The points themselves, from what the parts of the plane say of their nearest
+	var points := {}
+	for z in range(side):
+		for x in range(side):
+			points[_point_near(pictures[0], generator.CELL_PARTS, side, x, z, 0)] = true
+	_expect(points.size() == generator.CELLS * generator.CELLS, "one point to each cell (%d)" % points.size())
+	var wrong := 0
+	var tried := 0
+	var full := float(generator.CELLS)
+	for i in range(0, side * side, 131):
+		var x := i % side
+		var z := i / side
+		var here := (Vector2(x, z) + Vector2(0.5, 0.5)) / float(generator.CELL_PARTS)
+		var distances: Array[float] = []
+		for point: Vector2 in points:
+			var way := (point - here).abs()
+			way = Vector2(minf(way.x, full - way.x), minf(way.y, full - way.y))
+			distances.append(way.length())
+		distances.sort()
+		var told: Array[float] = []
+		for which in range(3):
+			told.append(_way_to(pictures[which / 2], x, z, which % 2).length())
+		told.sort()
+		tried += 1
+		for which in range(3):
+			if absf(told[which] - distances[which]) > 0.001:
+				wrong += 1
+	_expect(tried > 400 and wrong == 0, "each part of the plane knows its three nearest points (%d of %d wrong)" % [wrong, tried * 3])
 	return true
+
+
+## The way from the middle of a pixel to one of the points it names, in cells
+func _way_to(image: Image, x: int, z: int, which: int) -> Vector2:
+	var pixel := image.get_pixel(x, z)
+	var way := Vector2(pixel.r8, pixel.g8) if which == 0 else Vector2(pixel.b8, pixel.a8)
+	return (way - Vector2(128.0, 128.0)) / 64.0
+
+
+func _point_near(image: Image, parts: int, side: int, x: int, z: int, which: int) -> Vector2:
+	var full := side / parts
+	var point := (Vector2(x, z) + Vector2(0.5, 0.5)) / float(parts) + _way_to(image, x, z, which)
+	return Vector2(fposmod(point.x, full), fposmod(point.y, full)).snapped(Vector2.ONE / 64.0)
 
 
 func _difference(a: Color, b: Color) -> float:
@@ -274,6 +437,99 @@ func _check_coarse_meshes(terrain: Object, generator: Object) -> bool:
 	_expect(changed > 0, "a coarse vertex stands for the cells round it, not for one (%d follow their neighbours)" % changed)
 	_expect(seams > 0 and disagree == 0, "two chunks agree on the ground along their seam (%d of %d wrong)" % [disagree, seams])
 	_expect(bad_aprons == 0, "the aprons of the coarser meshes look like their edges (%d wrong)" % bad_aprons)
+	return true
+
+
+## Four chunks that want the same coarse mesh are drawn as one: the same ground
+## without the aprons between them, and none of it twice
+func _check_blocks(terrain: Object, generator: Object) -> bool:
+	var coords: Array = terrain.chunks.keys()
+	var last: Vector2i = coords.reduce(func(a: Vector2i, b: Vector2i) -> Vector2i: return Vector2i(maxi(a.x, b.x), maxi(a.y, b.y)))
+	var corner: Object = terrain.chunks[last]
+	var eye: Vector3 = corner.world_origin + Vector3(corner.chunk_size, corner.max_elevation, corner.chunk_size)
+	generator.update_lod(eye, false)
+	var waiting: int = generator._blocks_to_join.size()
+	var whole := _chunks_drawn(terrain, generator)
+	_expect(waiting > 3 and whole.is_empty(), "chunks stand in for the blocks that are not joined yet (%d of them): %s" % [waiting, whole])
+	generator._process(0.0)
+	_expect(generator._blocks_to_join.size() == waiting - 1, "which are joined one a frame")
+	generator.update_lod(eye)
+	whole = _chunks_drawn(terrain, generator)
+	_expect(generator._blocks_to_join.is_empty() and whole.is_empty(), "then every chunk is drawn once, in a block or alone: %s" % whole)
+
+	var joined := 0
+	var wrong := 0
+	for block: Vector2i in generator._block_nodes:
+		var node: MeshInstance3D = generator._block_nodes[block]
+		if not node.visible:
+			continue
+		joined += 1
+		if node.material_override != generator.terrain_material:
+			wrong += 1
+		# The ground of its chunks, corner by corner
+		var arrays := node.mesh.surface_get_arrays(0)
+		var here := {}
+		var triangles := 0
+		for z in range(2):
+			for x in range(2):
+				var chunk: Vector2i = generator._corner_of(block) + Vector2i(x, z)
+				var own: Array = generator.chunk_lod_meshes[chunk][generator.get_chunk_lod(chunk)].surface_get_arrays(0)
+				for i in own[Mesh.ARRAY_INDEX]:
+					here[((own[Mesh.ARRAY_VERTEX][i] + terrain.chunks[chunk].world_origin) * 100.0).round()] = true
+				triangles += own[Mesh.ARRAY_INDEX].size() / 3
+		for i in arrays[Mesh.ARRAY_INDEX]:
+			var at: Vector3 = ((arrays[Mesh.ARRAY_VERTEX][i] + node.position) * 100.0).round()
+			if not here.has(at):
+				wrong += 1
+		if arrays[Mesh.ARRAY_INDEX].size() / 3 >= triangles:
+			wrong += 1
+	_expect(joined > 3 and wrong == 0, "%d blocks have the vertices of their chunks and fewer triangles (%d wrong)" % [joined, wrong])
+
+	# From very far off nothing is left to be drawn chunk by chunk, not at the edges either
+	generator.update_lod(eye + Vector3.UP * 9000.0)
+	var alone := 0
+	for chunk: Vector2i in terrain.chunks:
+		alone += int(generator.chunk_meshes[chunk].visible)
+	_expect(alone == 0 and _chunks_drawn(terrain, generator).is_empty(), "the blocks cover the whole map (%d chunks beside them)" % alone)
+	generator.update_lod(eye)
+
+	# Ground that changes comes out of its block until the next look at the distances
+	var changed: Vector2i = generator._corner_of(generator._block_nodes.keys()[0])
+	generator.rebuild_chunk(changed)
+	whole = _chunks_drawn(terrain, generator)
+	_expect(whole.is_empty(), "a chunk built again is drawn as it is now: %s" % whole)
+	generator.update_lod(eye)
+	return true
+
+
+## What is wrong with the chunks drawn now: each is to be seen once
+func _chunks_drawn(terrain: Object, generator: Object) -> String:
+	for coords: Vector2i in terrain.chunks:
+		var node: MeshInstance3D = generator._block_nodes.get(generator._block_of(coords))
+		var in_block := node != null and node.visible
+		if generator.chunk_meshes[coords].visible == in_block:
+			return "%s is drawn %s" % [coords, "twice" if in_block else "nowhere"]
+	return ""
+
+
+## Fewer details, coarser ground nearer by
+func _check_picture_detail(terrain: Object, generator: Object) -> bool:
+	var picture_quality := load("res://src/systems/settings/picture_quality.gd") as GDScript
+	var levels: Dictionary = picture_quality.Detail
+	_expect(generator.is_in_group(picture_quality.GROUP), "the ground hears how much the picture may cost")
+	var eye: Vector3 = terrain.corridor[terrain.corridor.size() / 2]
+	var before: Array = generator.lod_distances.duplicate()
+	var triangles: Array[int] = []
+	for level in [levels.HIGH, levels.MEDIUM, levels.LOW, levels.HIGH]:
+		generator.set_picture_detail(level)
+		generator.update_lod(eye)
+		var count := 0
+		for coords in terrain.chunks:
+			count += generator.chunk_lod_meshes[coords][generator.get_chunk_lod(coords)].surface_get_array_index_len(0) / 3
+		triangles.append(count)
+	_expect(triangles[1] < triangles[0] and triangles[2] < triangles[1] and triangles[3] == triangles[0],
+		"with less detail it has fewer triangles, and with all of it as many as before (%s)" % [triangles])
+	_expect(generator.lod_distances == before, "which is how it was built")
 	return true
 
 
@@ -437,7 +693,8 @@ func _check_material(terrain: Object, generator: Object) -> bool:
 	var material: ShaderMaterial = generator.terrain_material
 	var noise: Texture2D = material.get_shader_parameter("noise_map")
 	var wind: Texture2D = material.get_shader_parameter("wind_map")
-	_expect(noise != null and wind != null, "the material has its noise")
+	var cells: Texture2D = material.get_shader_parameter("cell_map")
+	_expect(noise != null and wind != null and cells != null, "the material has its noise and its cells")
 	var growth := {}
 	var looks := {}
 	for id in ["storm_peak", "knife_edge", "long_way_down"]:
@@ -464,8 +721,116 @@ func _check_material(terrain: Object, generator: Object) -> bool:
 		looks[id] = palette.rock_light
 	_expect(looks["storm_peak"] != looks["knife_edge"], "two mountains are of different rock")
 	_expect(growth["knife_edge"] > growth["long_way_down"], "more grows on the mild mountain than on the cold one (%.2f and %.2f)" % [growth["knife_edge"], growth["long_way_down"]])
-	_expect(material.get_shader_parameter("noise_map") == noise and material.get_shader_parameter("wind_map") == wind, "the noise is made once and kept from mountain to mountain")
+	_expect(material.get_shader_parameter("noise_map") == noise and material.get_shader_parameter("wind_map") == wind and material.get_shader_parameter("cell_map") == cells, "the noise is made once and kept from mountain to mountain")
 	return true
+
+
+## A big edit is spread over many frames, and only what lies round it is worked
+## out anew: the ground comes out as if all of it were done at once
+func _check_edit_in_parts(terrain: Object) -> bool:
+	# A slab that leaves a bed, and its debris, over several seams
+	var middle: Vector2i = terrain.vertex_key(Vector2(terrain.corridor[terrain.corridor.size() / 2].x, terrain.corridor[terrain.corridor.size() / 2].z))
+	var deltas := {}
+	for z in range(-40, 40):
+		for x in range(-14, 15):
+			deltas[middle + Vector2i(x, z)] = -0.9 if z < 0 else 0.03 * (15 - absi(x)) + 0.4 * float((x * 7 + z * 3) % 3)
+	var mark := func(cell: Object, delta: float) -> void:
+		if delta > 0.0:
+			cell.debris_depth += delta
+		else:
+			cell.avalanche_bed = true
+
+	var mountain: String = terrain.current_mountain
+	terrain.load_terrain(mountain)
+	await process_frame
+	terrain.apply_height_deltas(deltas, mark)
+	var at_once := _ground_digest(terrain)
+	for coords in terrain.chunks:
+		terrain.chunks[coords].analyze(false)
+		terrain.chunks[coords].finalize_analysis()
+	_expect(_ground_digest(terrain) == at_once, "slopes and lists round an edit are those of the whole mountain analysed again")
+
+	terrain.load_terrain(mountain)
+	await process_frame
+	var count: int = terrain.apply_height_deltas(deltas, mark, "Test", true)
+	var frames := 0
+	while terrain.has_pending_meshes() and frames < 200:
+		await process_frame
+		frames += 1
+	_expect(count == deltas.size() and frames > 5 and frames < 200, "the same edit takes %d frames when it may" % frames)
+	_expect(_ground_digest(terrain) == at_once, "and leaves the same ground")
+
+	terrain.load_terrain(mountain)
+	await process_frame
+	terrain.apply_height_deltas(deltas, mark, "Test", true)
+	_expect((terrain.get_changes()["heights"] as Dictionary).size() == deltas.size(), "a run set aside in the middle of it has all of it")
+	return true
+
+
+## The cells round a place and the nearest exit zone are those that asking
+## every cell of the mountain gives: over a chunk, at its corner, off the map and
+## where the nearest exit zone lies in the next chunk
+func _check_searches(terrain: Object) -> bool:
+	var all: Array[Object] = []
+	for coords in terrain.chunks:
+		for column in terrain.chunks[coords].cells:
+			for cell in column:
+				all.append(cell)
+	var side: float = terrain.chunk_size
+	var corner: Vector3 = terrain.chunks[terrain.chunks.keys()[terrain.chunks.size() / 2]].world_origin
+	var places := [
+		[corner, 50.0], [corner + Vector3(0.5, 0.0, 0.5) * side, 50.0], [corner + Vector3(0.1, 0.0, 0.8) * side, 9.0],
+		[terrain.corridor[terrain.corridor.size() / 2], 100.0], [all[0].position - Vector3(20.0, 0.0, 20.0), 50.0],
+	]
+	# Just outside a chunk that has exit zones, on either side of it
+	for coords in terrain.chunks:
+		var zones: Array = terrain.chunks[coords].exit_zone_cells
+		if not zones.is_empty() and places.size() < 11:
+			var zone: Vector3 = terrain.chunks[coords].cells[zones[0].x][zones[0].y].position
+			var edge: float = terrain.chunks[coords].world_origin.x
+			places.append([Vector3(edge - 0.5, 0.0, zone.z), 50.0])
+			places.append([Vector3(edge + side + 0.5, 0.0, zone.z), 50.0])
+	var astray := 0
+	var beyond := 0
+	for place: Array in places:
+		var at: Vector3 = place[0]
+		at.y = terrain.get_height_at(at)
+		var radius: float = place[1]
+		var inside := {}
+		var nearest := radius
+		for cell in all:
+			if cell.position.distance_squared_to(at) <= radius * radius:
+				inside[cell] = true
+			if cell.is_exit_zone:
+				nearest = minf(nearest, cell.position.distance_to(at))
+		var cells: Array = terrain.get_cells_in_radius(at, radius)
+		var exit: Object = terrain.find_nearest_exit_zone(at, radius)
+		if cells.size() != inside.size() or not cells.all(func(cell: Object) -> bool: return inside.has(cell)):
+			astray += 1
+		if exit != null and terrain.get_chunk_at(exit.position) != terrain.get_chunk_at(at):
+			beyond += 1
+		if (exit != null) != (nearest < radius) or (exit != null and not is_equal_approx(exit.position.distance_to(at), nearest)):
+			astray += 1
+	_expect(astray == 0, "cells round a place and the nearest exit zone are the true ones (%d wrong)" % astray)
+	_expect(beyond > 0, "some of those zones lie in the next chunk (%d)" % beyond)
+	return true
+
+
+## All that is known of the cells, as one number
+func _ground_digest(terrain: Object) -> int:
+	var known := []
+	for coords in terrain.chunks:
+		var chunk: Object = terrain.chunks[coords]
+		var lists := [chunk.cliff_cells, chunk.exit_zone_cells, chunk.rope_required_cells]
+		for list: Array in lists:
+			var sorted := list.duplicate()
+			sorted.sort()
+			known.append(hash(sorted))
+		known.append(snappedf(chunk.average_slope, 0.01))
+		for column in chunk.cells:
+			for cell in column:
+				known.append(hash([cell.elevation, cell.normal, cell.slope_angle, cell.surface_type, cell.is_cliff, cell.is_exit_zone, cell.is_slideable, cell.slide_risk]))
+	return hash(known)
 
 
 # =============================================================================

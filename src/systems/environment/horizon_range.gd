@@ -34,6 +34,9 @@ const FLANK_ROWS: Array[float] = [0.0, 2.5, 6.0, 11.0, 18.0, 27.0, 38.0, 51.0, 6
 const FLANK_STRIDES: Array[int] = [1, 1, 2, 2, 2, 4, 4, 4, 4, 4, 4]
 const LAND_STRIDE := 4
 
+## All of the rim (_read_rim)
+const EVERYWHERE := Rect2(-1.0e6, -1.0e6, 2.0e6, 2.0e6)
+
 ## The rows go round the square at first and round a circle from here on (metres
 ## from the rim)
 const ROUND_FROM := 60.0
@@ -136,6 +139,8 @@ var _row_slots: Array[PackedInt32Array] = []
 ## What the flanks are made of, as the terrain's material reads it
 var _flank_shares: PackedColorArray = PackedColorArray()
 var _flank_traits: PackedVector2Array = PackedVector2Array()
+## By side: the triangles of its mesh, which stay the same whatever its heights
+var _flank_indices: Dictionary = {}
 ## What the land is made of, as horizon_ground.gdshader reads it, one entry for
 ## each point from the last row of the flanks on
 var _land_shares: PackedColorArray = PackedColorArray()
@@ -171,6 +176,11 @@ func _init() -> void:
 	name = "HorizonRange"
 	_land_material = ShaderMaterial.new()
 	_land_material.shader = LAND_SHADER
+	if EnvironmentVisuals.detect_rendering_method() != "gl_compatibility":
+		# The mountain throws its shadow several hundred metres there: under a low
+		# sun the first slopes beyond the rim would be lit, and the rim a hard edge
+		_land_material.shader = Shader.new()
+		_land_material.shader.code = LAND_SHADER.code.replace(", shadows_disabled", "")
 	# In fog the sky comes through the land, which makes it a transparent thing:
 	# it goes before clouds, falling snow and the light over base camp
 	_land_material.render_priority = -1
@@ -206,25 +216,39 @@ func build(terrain: TerrainService) -> void:
 
 
 ## The ground at the rim may have changed (an avalanche, a fallen bridge): let
-## the flanks begin at its new heights again
+## the flanks begin at its new heights again. Only what lies outside the change
+## is worked out anew
 func follow_rim(terrain: TerrainService) -> void:
 	if terrain == null or terrain.load_serial != _built_serial or _flanks.is_empty():
+		return
+	# (A vertex leans with its neighbours)
+	var area := terrain.changed_area.grow(1.5 * terrain.chunk_size / terrain.chunk_resolution)
+	var inside := Rect2(_rim[0].x, _rim[0].z, 0.0, 0.0).expand(Vector2(_rim[_corners[2]].x, _rim[_corners[2]].z)).grow(-0.01)
+	if inside.encloses(area):
 		return
 	# (Copies: a packed array is handed on by reference)
 	var old := _rim.duplicate()
 	var old_shares := _rim_shares.duplicate()
 	var old_traits := _rim_traits.duplicate()
 	var old_normals := _rim_normals.duplicate()
-	_read_rim(terrain)
+	_read_rim(terrain, area)
 	var sides := {}
+	# What is to be done again: the changed parts of the rim and a little more to
+	# either side, since the slopes outside lean with their neighbours
+	var count := _rim.size() - 1
+	var again := PackedByteArray()
+	again.resize(count + 1)
 	for i in range(_rim.size()):
 		# (Beside an edit a vertex may stay where it is and still lean another
 		# way, and fresh debris on snow is snow of another kind)
 		if _rim[i].y == old[i].y and _rim_normals[i] == old_normals[i] and _rim_shares[i] == old_shares[i] and _rim_traits[i] == old_traits[i]:
 			continue
-		for side in range(4):
-			if i >= _corners[side] and i <= _corners[side + 1]:
-				sides[side] = true
+		for beside in range(i - LAND_STRIDE, i + LAND_STRIDE + 1):
+			again[posmod(beside, count)] = 1
+	again[count] = again[0]
+	for side in range(4):
+		if again.slice(_corners[side], _corners[side + 1] + 1).count(1) > 0:
+			sides[side] = true
 	if sides.is_empty():
 		return
 	# The change dies away over the first few rows
@@ -234,12 +258,14 @@ func follow_rim(terrain: TerrainService) -> void:
 			break
 		var slots := _row_slots[row]
 		for k in range(slots.size()):
+			if again[slots[k]] == 0:
+				continue
 			if row == 0:
 				_points[k] = _rim[slots[k]]
 			else:
 				_points[_row_start[row] + k].y += (_rim[slots[k]].y - old[slots[k]].y) * part
-	_find_normals(FLANK_ROWS.size())
-	_paint_flanks()
+	_find_normals(FLANK_ROWS.size(), again)
+	_paint_flanks(again)
 	for side: int in sides:
 		_flanks[side].mesh = _flank_mesh(side)
 
@@ -270,6 +296,7 @@ func _clear() -> void:
 		remove_child(node)
 		node.queue_free()
 	_flanks.clear()
+	_flank_indices.clear()
 	_land = null
 	_trees.clear()
 	triangle_count = 0
@@ -302,7 +329,7 @@ func _read_mountain(terrain: TerrainService) -> void:
 
 
 ## The edge of the terrain, vertex by vertex, exactly as TerrainGenerator draws it
-func _read_rim(terrain: TerrainService) -> void:
+func _read_rim(terrain: TerrainService, area: Rect2 = EVERYWHERE) -> void:
 	var first := Vector2i(1 << 20, 1 << 20)
 	var last := -first
 	for coords: Vector2i in terrain.chunks:
@@ -332,6 +359,9 @@ func _read_rim(terrain: TerrainService) -> void:
 		var along := i - _corners[side]
 		var gx: int = [along, width, width - along, 0][side]
 		var gz: int = [0, along, depth, depth - along][side]
+		if not area.has_point(Vector2(origin.x + gx * cell, origin.y + gz * cell)):
+			height = _rim[i].y
+			continue
 		var coords := Vector2i(mini(gx / res, last.x - first.x), mini(gz / res, last.y - first.y))
 		var x := gx - coords.x * res
 		var z := gz - coords.y * res
@@ -716,9 +746,11 @@ static func _join(a: float, b: float, width: float) -> float:
 	return maxf(a, b) + near * near * width * 0.25
 
 
-## The normals of the first rows, from the points round each point
-func _find_normals(rows: int) -> void:
+## The normals of the first rows, from the points round each point. only: 1 for
+## each rim vertex whose points are to be done, the others stay as they are
+func _find_normals(rows: int, only: PackedByteArray = PackedByteArray()) -> void:
 	_normals.resize(_points.size())
+	var everywhere := only.is_empty()
 	for i in range(_rim_normals.size()):
 		_normals[i] = _rim_normals[i]
 	for row in range(1, rows):
@@ -731,8 +763,12 @@ func _find_normals(rows: int) -> void:
 			outside = _row_start[row + 1]
 		if inside == outside:
 			outside = at
+		var slots := _row_slots[row]
 		var before := size - 2
 		for k in range(size - 1):
+			if not everywhere and only[slots[k]] == 0:
+				before = k
+				continue
 			var out := _points[outside + k] - _points[inside + k]
 			var along := _points[at + k + 1] - _points[at + before]
 			_normals[at + k] = along.cross(out).normalized()
@@ -747,7 +783,8 @@ func _find_normals(rows: int) -> void:
 ## The flanks, in the shares and traits of the terrain's own material: like the
 ## ground at the rim at first, rock where it is steep and where the wind has
 ## blown it clear, snow elsewhere
-func _paint_flanks() -> void:
+func _paint_flanks(only: PackedByteArray = PackedByteArray()) -> void:
+	var everywhere := only.is_empty()
 	var rows := FLANK_ROWS.size()
 	var count := _row_start[rows - 1] + _row_slots[rows - 1].size()
 	_flank_shares.resize(count)
@@ -763,6 +800,8 @@ func _paint_flanks() -> void:
 		var away := _row_away[row]
 		for k in range(slots.size()):
 			var i := slots[k]
+			if not everywhere and only[i] == 0:
+				continue
 			var index := at + k
 			if row == 0:
 				_flank_shares[index] = _rim_shares[i]
@@ -877,8 +916,12 @@ func _flank_mesh(side: int) -> ArrayMesh:
 		if row < 0:
 			for i in range(vertices.size()):
 				vertices[i].y -= APRON
-	for row in range(row_first.size() - 1):
-		_stitch(indices, row_first[row], row_slots[row], row_first[row + 1], row_slots[row + 1])
+	if _flank_indices.has(side):
+		indices = _flank_indices[side]
+	else:
+		for row in range(row_first.size() - 1):
+			_stitch(indices, row_first[row], row_slots[row], row_first[row + 1], row_slots[row + 1])
+		_flank_indices[side] = indices
 	return _new_mesh(vertices, normals, shares, traits, indices)
 
 

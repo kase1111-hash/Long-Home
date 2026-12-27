@@ -14,6 +14,11 @@ extends Node3D
 ## below zero how wet the ground is). terrain_ground.gdshader draws the ground
 ## from them, in the colours of the mountain's MountainPalette; all chunks share
 ## one material.
+##
+## A chunk is its own mesh near the camera. Further off, where four that form a
+## square are drawn equally coarse, one mesh takes the place of the four: a view
+## down the whole mountain would otherwise be a hundred draw calls of ground, and
+## as many again for its shadows.
 
 # =============================================================================
 # SIGNALS
@@ -32,8 +37,25 @@ signal all_meshes_generated()
 ## Generate collision shapes
 @export var generate_collision: bool = true
 
-## LOD distances
+## LOD distances: metres from the camera to the middle of a chunk from which the
+## next coarser mesh will do. Set by set_picture_detail()
 @export var lod_distances: Array[float] = [140.0, 280.0, 560.0]
+
+## The LOD distances for each PictureQuality.Detail
+const LOD_DISTANCES := {
+	PictureQuality.Detail.LOW: [75.0, 170.0, 560.0],
+	PictureQuality.Detail.MEDIUM: [105.0, 220.0, 560.0],
+	PictureQuality.Detail.HIGH: [140.0, 280.0, 560.0],
+}
+
+## Chunks along the side of a block, which is drawn as one mesh when all of them
+## are equally coarse
+const BLOCK := 2
+
+## The ground is drawn after everything that stands on it (Material.
+## render_priority): each of its pixels costs more than any other, so those that
+## a tree, a boulder or the climber hides are not to be worked out at all
+const DRAWN_AFTER := 1
 
 ## Depth of the apron hanging from each chunk edge (hides LOD seam cracks)
 @export var skirt_depth: float = 6.0
@@ -44,8 +66,13 @@ signal all_meshes_generated()
 ## Draws the ground from what the vertices carry
 const GROUND_SHADER: Shader = preload("res://src/systems/terrain/terrain_ground.gdshader")
 
-## Pixels along the side of the ground shader's noise textures
+## Pixels along the side of the ground shader's noise textures (MAP_SIZE there)
 const NOISE_SIZE := 256
+
+## The ground shader's irregular cells: how many along the side of its map before
+## they repeat, and into how many parts the map divides the side of one
+const CELLS := 16
+const CELL_PARTS := 16
 
 ## The state of the ground as the shader reads it: above zero the kind of snow,
 ## from powder over firm to the lumps an avalanche leaves; below zero, wet
@@ -74,8 +101,25 @@ var chunk_meshes: Dictionary = {}
 ## LOD meshes per chunk (chunk_coords -> Array[ArrayMesh])
 var chunk_lod_meshes: Dictionary = {}
 
+## What the coarser ones of them were made from, to join them into blocks
+## without reading them back from the graphics card (chunk_coords -> arrays by LOD)
+var _chunk_lod_arrays: Dictionary = {}
+
 ## Current LOD level per chunk (chunk_coords -> int)
 var chunk_current_lod: Dictionary = {}
+
+## The coarse meshes of whole blocks, made when first wanted and thrown away when
+## one of their chunks is built anew, and the nodes that show them:
+## Vector3i(block x, block z, LOD) -> ArrayMesh, block -> MeshInstance3D
+var _block_meshes: Dictionary = {}
+var _block_nodes: Dictionary = {}
+## Corners of a block mesh for each LOD: the same for all blocks
+var _block_indices: Dictionary = {}
+## Blocks whose mesh of the LOD they want is still to be made (block -> LOD)
+var _blocks_to_join: Dictionary = {}
+## The chunk in the corner of the map, from which the blocks are counted: from
+## anywhere else those along its edges might want chunks that are not there
+var _first_chunk: Vector2i = Vector2i.ZERO
 
 ## Generated collision shapes (chunk_coords -> StaticBody3D)
 var chunk_colliders: Dictionary = {}
@@ -95,9 +139,10 @@ var lod_update_interval: float = 0.25
 ## Time since last LOD update
 var lod_update_timer: float = 0.0
 
-## The two noise textures of the ground shader, made once for the whole session
+## The textures of the ground shader, made once for the whole session
 static var _noise_map: ImageTexture = null
 static var _wind_map: ImageTexture = null
+static var _cell_maps: Array[ImageTexture] = []
 
 ## Shares and traits by GameEnums.SurfaceType, and the cells of the chunk being
 ## built: (resolution + 1)^2, the seam row and column from the neighbours.
@@ -133,6 +178,10 @@ func _ready() -> void:
 	_build_type_tables()
 	if terrain_material == null:
 		terrain_material = _create_ground_material()
+	terrain_material.render_priority = DRAWN_AFTER
+
+	add_to_group(PictureQuality.GROUP)
+	set_picture_detail(PictureQuality.detail)
 
 	# Get terrain service
 	ServiceLocator.get_service_async("TerrainService", _on_terrain_service_ready)
@@ -157,10 +206,14 @@ func _process(delta: float) -> void:
 	lod_update_timer += delta
 	if lod_update_timer >= lod_update_interval:
 		lod_update_timer = 0.0
-		_update_lod_from_camera()
+		_update_lod_from_camera(false)
+	elif not _blocks_to_join.is_empty():
+		var block: Vector2i = _blocks_to_join.keys()[0]
+		_show_block(block, _blocks_to_join[block])
+		_blocks_to_join.erase(block)
 
 
-func _update_lod_from_camera() -> void:
+func _update_lod_from_camera(at_once: bool = true) -> void:
 	# Always follow the camera that is rendering right now. A camera cached
 	# earlier (the drone's, before it found its subject, sits near the
 	# origin 3 km below the mountain) would drive every chunk to its
@@ -171,24 +224,27 @@ func _update_lod_from_camera() -> void:
 	if active == null:
 		return
 
-	update_lod(active.global_position)
+	update_lod(active.global_position, at_once)
 
 
 # =============================================================================
 # GROUND MATERIAL
 # =============================================================================
 
-## The ground shader with its noise; _dress_for_mountain() gives it the colours
+## The ground shader with its textures; _dress_for_mountain() gives it the colours
 func _create_ground_material() -> ShaderMaterial:
-	if _noise_map == null or _wind_map == null:
+	if _noise_map == null or _wind_map == null or _cell_maps.is_empty():
 		var started := Time.get_ticks_msec()
 		_noise_map = _make_noise_map()
 		_wind_map = _make_wind_map()
+		_cell_maps = _make_cell_maps()
 		print("[TerrainGenerator] Ground textures made in %d ms" % (Time.get_ticks_msec() - started))
 	var material := ShaderMaterial.new()
 	material.shader = GROUND_SHADER
 	material.set_shader_parameter("noise_map", _noise_map)
 	material.set_shader_parameter("wind_map", _wind_map)
+	material.set_shader_parameter("cell_map", _cell_maps[0])
+	material.set_shader_parameter("third_cell_map", _cell_maps[1])
 	return material
 
 
@@ -242,6 +298,110 @@ static func _make_wind_map() -> ImageTexture:
 	var ripples := _make_slopes(_make_noise(5077, FastNoiseLite.TYPE_SIMPLEX_SMOOTH, 15.0, 2, 4), 4, 5.0)
 	var drifts := _make_slopes(_make_noise(6133, FastNoiseLite.TYPE_SIMPLEX_SMOOTH, 7.0, 3, 2), 2, 7.0)
 	return _pack_texture([ripples, ripples, drifts, drifts], [0, 1, 0, 1])
+
+
+## Where the irregular cells of the ground lie: blocks and chips of rock, stones,
+## plates of ice, lumps of debris. The plane is a grid of squares with a point
+## somewhere in each, and to a cell belongs whatever is nearest to its point.
+##
+## For every part of a square the maps hold the way from its middle to the three
+## nearest points, in 64ths of a square and 128 more: the first two in one map,
+## the third in the other. The shader needs only those three to find out which
+## point is the nearest to a pixel and how far it is to the border with the next,
+## so the borders are sharp lines whatever the size of these pictures. (With two
+## some corners would have a notch, a fourth changes nothing that can be seen.)
+static func _make_cell_maps() -> Array[ImageTexture]:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7013
+	var points_x := PackedInt32Array()
+	var points_z := PackedInt32Array()
+	for i in range(CELLS * CELLS):
+		points_x.append(rng.randi_range(6, 58))
+		points_z.append(rng.randi_range(6, 58))
+
+	var side := CELLS * CELL_PARTS
+	var nearest := PackedByteArray()
+	nearest.resize(side * side * 4)
+	var third := PackedByteArray()
+	third.resize(side * side * 4)
+	var part := 64 / CELL_PARTS
+	var block := 4
+	# From the middle of a block to that of the part in its corner
+	var reach := 0.5 * (block - 1) * part * sqrt(2.0)
+	var near_x := PackedInt32Array()
+	var near_z := PackedInt32Array()
+	var distances := PackedFloat32Array()
+	near_x.resize(25)
+	near_z.resize(25)
+	distances.resize(25)
+	for cell in range(CELLS * CELLS):
+		var cell_x := cell % CELLS
+		var cell_z := cell / CELLS
+		for i in range(25):
+			var dx := i % 5 - 2
+			var dz := i / 5 - 2
+			var from := posmod(cell_z + dz, CELLS) * CELLS + posmod(cell_x + dx, CELLS)
+			near_x[i] = points_x[from] + dx * 64
+			near_z[i] = points_z[from] + dz * 64
+		for corner in range(0, CELL_PARTS * CELL_PARTS, block):
+			if corner / CELL_PARTS % block != 0:
+				continue
+			# Few points can be among the three nearest anywhere in a block
+			var corner_x := corner % CELL_PARTS
+			var corner_z := corner / CELL_PARTS
+			var middle := Vector2(corner_x + 0.5 * block, corner_z + 0.5 * block) * part
+			for i in range(25):
+				distances[i] = middle.distance_to(Vector2(near_x[i], near_z[i]))
+			var sorted := distances.duplicate()
+			sorted.sort()
+			var limit := sorted[2] + 2.0 * reach + 0.01
+			var close := PackedInt32Array()
+			for i in range(25):
+				if distances[i] <= limit:
+					close.append(i)
+			for z in range(corner_z, corner_z + block):
+				var middle_z := z * part + part / 2
+				var at := ((cell_z * CELL_PARTS + z) * side + cell_x * CELL_PARTS + corner_x) * 4
+				for x in range(corner_x, corner_x + block):
+					var middle_x := x * part + part / 2
+					var first := 0
+					var second := 0
+					var last := 0
+					var first_far := 1 << 30
+					var second_far := 1 << 30
+					var last_far := 1 << 30
+					for i in close:
+						var way_x := near_x[i] - middle_x
+						var way_z := near_z[i] - middle_z
+						var far := way_x * way_x + way_z * way_z
+						if far >= last_far:
+							continue
+						if far >= second_far:
+							last = i
+							last_far = far
+						elif far >= first_far:
+							last = second
+							last_far = second_far
+							second = i
+							second_far = far
+						else:
+							last = second
+							last_far = second_far
+							second = first
+							second_far = first_far
+							first = i
+							first_far = far
+					nearest[at] = near_x[first] - middle_x + 128
+					nearest[at + 1] = near_z[first] - middle_z + 128
+					nearest[at + 2] = near_x[second] - middle_x + 128
+					nearest[at + 3] = near_z[second] - middle_z + 128
+					third[at] = near_x[last] - middle_x + 128
+					third[at + 1] = near_z[last] - middle_z + 128
+					at += 4
+	var maps: Array[ImageTexture] = []
+	for bytes: PackedByteArray in [nearest, third]:
+		maps.append(ImageTexture.create_from_image(Image.create_from_data(side, side, false, Image.FORMAT_RGBA8, bytes)))
+	return maps
 
 
 ## A seamless noise image, NOISE_SIZE wide, with this many features along a
@@ -331,6 +491,9 @@ func rebuild_all() -> void:
 	_built_serial = terrain_service.load_serial
 	_dress_for_mountain(terrain_service.current_mountain)
 
+	_first_chunk = Vector2i(1 << 20, 1 << 20)
+	for coords: Vector2i in terrain_service.chunks:
+		_first_chunk = Vector2i(mini(_first_chunk.x, coords.x), mini(_first_chunk.y, coords.y))
 	for coords in terrain_service.chunks:
 		_build_chunk(coords)
 
@@ -383,7 +546,14 @@ func _clear_all_meshes() -> void:
 
 	# Clear LOD data
 	chunk_lod_meshes.clear()
+	_chunk_lod_arrays.clear()
 	chunk_current_lod.clear()
+	for node: MeshInstance3D in _block_nodes.values():
+		node.mesh = null
+		node.queue_free()
+	_block_nodes.clear()
+	_block_meshes.clear()
+	_blocks_to_join.clear()
 
 
 ## Gather (resolution + 3)^2 samples around the chunk, seams included
@@ -444,9 +614,15 @@ func _fill_cell_ground(chunk: TerrainChunk) -> void:
 func _generate_chunk_mesh(chunk: TerrainChunk) -> void:
 	# Generate meshes for all LOD levels
 	var lod_meshes: Array[ArrayMesh] = []
+	var lod_arrays: Array[Array] = []
 	for resolution in lod_resolutions:
-		var mesh := _create_terrain_mesh(chunk, resolution)
+		var arrays := _create_terrain_arrays(chunk, resolution)
+		var mesh := ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 		lod_meshes.append(mesh)
+		# (The finest is never part of a block)
+		lod_arrays.append(arrays if resolution < 1.0 else [])
+	_chunk_lod_arrays[chunk.chunk_coords] = lod_arrays
 
 	# Store LOD meshes for this chunk
 	chunk_lod_meshes[chunk.chunk_coords] = lod_meshes
@@ -468,10 +644,13 @@ func _generate_chunk_mesh(chunk: TerrainChunk) -> void:
 	# Initialize current LOD level
 	chunk_current_lod[chunk.chunk_coords] = 0
 
+	# What its block looked like is out of date, and this mesh stands in for its
+	# own part of it until the next look at the distances
+	_drop_block(_block_of(chunk.chunk_coords))
 
-## Create terrain mesh from the padded sample grid
-func _create_terrain_mesh(chunk: TerrainChunk, resolution_scale: float) -> ArrayMesh:
-	var mesh := ArrayMesh.new()
+
+## The arrays of a terrain mesh, from the padded sample grid
+func _create_terrain_arrays(chunk: TerrainChunk, resolution_scale: float) -> Array:
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 
@@ -486,7 +665,7 @@ func _create_terrain_mesh(chunk: TerrainChunk, resolution_scale: float) -> Array
 	var surface_vertex_count := (grid_size + 1) * (grid_size + 1)
 	var skirt_vertex_count := 4 * (grid_size + 1)
 	var vertex_count := surface_vertex_count + skirt_vertex_count
-	var index_count := grid_size * grid_size * 6 + 4 * grid_size * 12
+	var index_count := grid_size * grid_size * 6 + 4 * grid_size * 6
 
 	var vertices := PackedVector3Array()
 	var normals := PackedVector3Array()
@@ -574,8 +753,9 @@ func _create_terrain_mesh(chunk: TerrainChunk, resolution_scale: float) -> Array
 
 			index_idx += 6
 
-	# Skirts: copy each edge row/column downward and stitch it with both
-	# windings so cracks between differently tessellated neighbours never show
+	# Skirts: copy each edge row/column downward and stitch it, facing outwards,
+	# so cracks between differently tessellated neighbours never show: where one
+	# mesh stands higher than its neighbour one looks at its skirt from outside
 	var skirt_base := surface_vertex_count
 	var edges: Array[PackedInt32Array] = []
 	var north := PackedInt32Array()
@@ -592,7 +772,10 @@ func _create_terrain_mesh(chunk: TerrainChunk, resolution_scale: float) -> Array
 	edges.append(west)
 	edges.append(east)
 
-	for edge in edges:
+	for k in range(edges.size()):
+		var edge := edges[k]
+		# North and east run the other way round, seen from outside
+		var turned := k == 0 or k == 3
 		for i in range(edge.size()):
 			var src := edge[i]
 			vertices[skirt_base + i] = vertices[src] - Vector3(0.0, skirt_depth, 0.0)
@@ -605,18 +788,12 @@ func _create_terrain_mesh(chunk: TerrainChunk, resolution_scale: float) -> Array
 			var c := skirt_base + i
 			var d := skirt_base + i + 1
 			indices[index_idx] = a
-			indices[index_idx + 1] = b
-			indices[index_idx + 2] = c
+			indices[index_idx + 1] = c if turned else b
+			indices[index_idx + 2] = b if turned else c
 			indices[index_idx + 3] = b
-			indices[index_idx + 4] = d
-			indices[index_idx + 5] = c
-			indices[index_idx + 6] = a
-			indices[index_idx + 7] = c
-			indices[index_idx + 8] = b
-			indices[index_idx + 9] = b
-			indices[index_idx + 10] = c
-			indices[index_idx + 11] = d
-			index_idx += 12
+			indices[index_idx + 4] = c if turned else d
+			indices[index_idx + 5] = d if turned else c
+			index_idx += 6
 		skirt_base += edge.size()
 
 	arrays[Mesh.ARRAY_VERTEX] = vertices
@@ -624,10 +801,7 @@ func _create_terrain_mesh(chunk: TerrainChunk, resolution_scale: float) -> Array
 	arrays[Mesh.ARRAY_COLOR] = shares
 	arrays[Mesh.ARRAY_TEX_UV] = traits
 	arrays[Mesh.ARRAY_INDEX] = indices
-
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-
-	return mesh
+	return arrays
 
 
 ## The shares and traits of each surface type
@@ -728,12 +902,23 @@ func _generate_chunk_collision(chunk: TerrainChunk) -> void:
 # LOD MANAGEMENT
 # =============================================================================
 
-## Update LOD based on camera position
-func update_lod(camera_pos: Vector3) -> void:
-	for coords in chunk_meshes:
-		var mesh_instance: MeshInstance3D = chunk_meshes[coords]
-		var chunk: TerrainChunk = terrain_service.chunks.get(coords)
+## How much the picture may cost (PictureQuality.Detail): how far off the ground
+## is drawn how finely
+func set_picture_detail(level: int) -> void:
+	lod_distances.assign(LOD_DISTANCES.get(level, LOD_DISTANCES[PictureQuality.Detail.HIGH]))
+	if terrain_service != null and is_inside_tree():
+		_update_lod_from_camera()
 
+
+## Update LOD based on camera position. at_once: join the meshes of the blocks
+## that have not been joined yet now, instead of one a frame
+func update_lod(camera_pos: Vector3, at_once: bool = true) -> void:
+	_blocks_to_join.clear()
+	# Blocks whose chunks do not all want the same coarse mesh, and what those of
+	# the others want
+	var wanted := {}
+	for coords: Vector2i in chunk_meshes:
+		var chunk: TerrainChunk = terrain_service.chunks.get(coords)
 		if chunk == null:
 			continue
 
@@ -742,7 +927,6 @@ func update_lod(camera_pos: Vector3) -> void:
 			(chunk.min_elevation + chunk.max_elevation) * 0.5,
 			chunk.chunk_size * 0.5
 		)
-
 		var distance := camera_pos.distance_to(chunk_center)
 
 		# Determine LOD level based on distance thresholds
@@ -754,20 +938,117 @@ func update_lod(camera_pos: Vector3) -> void:
 		# Clamp to available LOD levels
 		target_lod = mini(target_lod, lod_resolutions.size() - 1)
 
-		# Get current LOD level for this chunk
-		var current_lod: int = chunk_current_lod.get(coords, 0)
-
 		# Switch mesh if LOD level changed
-		if target_lod != current_lod:
-			var lod_meshes: Array = chunk_lod_meshes.get(coords, [])
-			if target_lod < lod_meshes.size():
-				mesh_instance.mesh = lod_meshes[target_lod]
-				chunk_current_lod[coords] = target_lod
+		if target_lod != int(chunk_current_lod.get(coords, 0)):
+			set_chunk_lod(coords, target_lod)
 
-		# The whole mountain stays visible (fog handles distance); LOD alone
-		# keeps the triangle count down. Distance culling once hid every
-		# chunk when a far-away camera was sampled
-		mesh_instance.visible = true
+		var block := _block_of(coords)
+		var others: Vector2i = wanted.get(block, Vector2i(target_lod, 0))
+		wanted[block] = Vector2i(target_lod if others.x == target_lod else 0, others.y + 1)
+
+	# The whole mountain stays visible (fog handles distance); LOD alone
+	# keeps the triangle count down. Distance culling once hid every
+	# chunk when a far-away camera was sampled
+	for block: Vector2i in wanted:
+		var alike: Vector2i = wanted[block]
+		var joined_lod := alike.x if alike.y == BLOCK * BLOCK else 0
+		if joined_lod > 0 and not at_once and not _block_meshes.has(Vector3i(block.x, block.y, joined_lod)):
+			# (Until then its chunks are drawn one by one)
+			_blocks_to_join[block] = joined_lod
+			joined_lod = 0
+		_show_block(block, joined_lod)
+
+
+func _block_of(chunk_coords: Vector2i) -> Vector2i:
+	var from_corner := chunk_coords - _first_chunk
+	return Vector2i(floori(float(from_corner.x) / BLOCK), floori(float(from_corner.y) / BLOCK))
+
+
+## The chunk of a block with the least x and z
+func _corner_of(block: Vector2i) -> Vector2i:
+	return _first_chunk + block * BLOCK
+
+
+## Draw a block as one mesh of this LOD, or, with 0, chunk by chunk
+func _show_block(block: Vector2i, lod_level: int) -> void:
+	var node: MeshInstance3D = _block_nodes.get(block)
+	if lod_level > 0:
+		if node == null:
+			node = MeshInstance3D.new()
+			node.name = "Block_%d_%d" % [block.x, block.y]
+			node.material_override = terrain_material
+			mesh_parent.add_child(node)
+			_block_nodes[block] = node
+		var key := Vector3i(block.x, block.y, lod_level)
+		if not _block_meshes.has(key):
+			_block_meshes[key] = _create_block_mesh(block, lod_level)
+		if node.mesh != _block_meshes[key]:
+			node.mesh = _block_meshes[key]
+			node.position = terrain_service.chunks[_corner_of(block)].world_origin
+	if node != null:
+		node.visible = lod_level > 0
+	for z in range(BLOCK):
+		for x in range(BLOCK):
+			var own: MeshInstance3D = chunk_meshes.get(_corner_of(block) + Vector2i(x, z))
+			if own != null:
+				own.visible = lod_level <= 0
+
+
+func _drop_block(block: Vector2i) -> void:
+	for lod_level in range(1, lod_resolutions.size()):
+		_block_meshes.erase(Vector3i(block.x, block.y, lod_level))
+	if _block_nodes.has(block):
+		_show_block(block, 0)
+
+
+## The meshes of a block's chunks joined into one, without the skirts between them
+func _create_block_mesh(block: Vector2i, lod_level: int) -> ArrayMesh:
+	var joined := []
+	joined.resize(Mesh.ARRAY_MAX)
+	var vertices := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var shares := PackedColorArray()
+	var traits := PackedVector2Array()
+	var origin: Vector3 = terrain_service.chunks[_corner_of(block)].world_origin
+	for z in range(BLOCK):
+		for x in range(BLOCK):
+			var coords := _corner_of(block) + Vector2i(x, z)
+			var own: Array = _chunk_lod_arrays[coords][lod_level]
+			var place := Transform3D(Basis.IDENTITY, terrain_service.chunks[coords].world_origin - origin)
+			vertices.append_array(place * (own[Mesh.ARRAY_VERTEX] as PackedVector3Array))
+			normals.append_array(own[Mesh.ARRAY_NORMAL])
+			shares.append_array(own[Mesh.ARRAY_COLOR])
+			traits.append_array(own[Mesh.ARRAY_TEX_UV])
+			if not _block_indices.has(lod_level):
+				_block_indices[lod_level] = _join_block_indices(own[Mesh.ARRAY_INDEX], own[Mesh.ARRAY_VERTEX].size())
+	joined[Mesh.ARRAY_VERTEX] = vertices
+	joined[Mesh.ARRAY_NORMAL] = normals
+	joined[Mesh.ARRAY_COLOR] = shares
+	joined[Mesh.ARRAY_TEX_UV] = traits
+	joined[Mesh.ARRAY_INDEX] = _block_indices[lod_level]
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, joined)
+	return mesh
+
+
+## The corners of a block's chunks one after the other, given those of one: its
+## surface and then its four skirts of equal length (north, south, west, east)
+static func _join_block_indices(own: PackedInt32Array, vertex_count: int) -> PackedInt32Array:
+	# grid * grid * 6 corners of ground, and 6 for each step along a skirt
+	var grid := roundi(sqrt(4.0 + own.size() / 6.0)) - 2
+	var ground := grid * grid * 6
+	var joined := PackedInt32Array()
+	for z in range(BLOCK):
+		for x in range(BLOCK):
+			var first := (z * BLOCK + x) * vertex_count
+			for i in range(ground):
+				joined.append(own[i] + first)
+			var outside: Array[bool] = [z == 0, z == BLOCK - 1, x == 0, x == BLOCK - 1]
+			for side in range(4):
+				if outside[side]:
+					for i in range(ground + side * grid * 6, ground + (side + 1) * grid * 6):
+						joined.append(own[i] + first)
+	return joined
 
 
 ## Get current LOD level for a chunk

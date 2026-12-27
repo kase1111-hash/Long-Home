@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (a smoother picture)
+
+- **The game finds out how much picture a computer can draw smoothly**, in the first seconds of the
+  first descent, and remembers it. Settings > Display > Picture is Automatic, Low, Medium, High
+  or Own; "Trees, stones and shadows" is a setting of its own.
+- The play page's test report says how smoothly the last half minute ran, which waits were the
+  longest, what held the frames up, and every change of picture.
+- `tests/test_even_motion.gd` and `tests/test_picture_quality.gd`.
+
+### Changed (a smoother picture)
+
+- In the browser a view takes about half the triangles and 40% fewer draw calls. Trees and
+  boulders far away have a simpler shape, their shadows come from simple ones, and the climber's
+  shadow from one small one.
+- The ground and the land beyond the map look the same and are cheaper to draw: a pixel works out
+  only what lies there. Single stones and cracks lie in other places than before.
+- What the snow reflects of the sky is made again only when the sky has visibly changed, not
+  all the time.
+- After an avalanche or a fallen bridge, the ground away from the climber is worked out over
+  several frames.
+
+### Fixed (a smoother picture)
+
+- **A glissade stuttered badly**: 60 times a second the game went through all the ground around to
+  find a place to stop.
+- In the browser the game stopped for a moment when the first avalanche came. What it shows is
+  prepared before the descent begins, like snowfall and the rope.
+- The climber, the camera and the replay moved in uneven steps whenever the screen did not show
+  exactly 60 pictures a second. In the browser build the climber, the drone and avalanches are now
+  drawn between two physics ticks, and the camera moves with every picture. In both builds a replay
+  runs as evenly as the run did.
+- The camera could end up behind a big block next to the climber, or in it, and so could the one
+  of the replay.
+
 ### Added (the mountain)
 
 - **The ground has a shape.** Ribs of rock run down the faces, crags and buttresses stand out of

@@ -257,9 +257,9 @@ the analysed terrain cells: 9,000-13,000 things on each.
   the built one, fitted to the object's size from its bounding box (what stands by its height, what
   lies by its longer side), and `<kind>_far_<variant>` the
   simple one drawn further off.
-- **Drawing.** `ScatterRings` draws the full meshes close to the camera and simple ones beyond,
-  each kind and distance in one draw call. A whole view down a mountain stays below 270 draw calls
-  and 540,000 triangles with the Compatibility renderer.
+- **Drawing.** `ScatterRings` draws the full meshes close to the camera, simple ones beyond and the
+  simplest far away, each kind and distance in one draw call. What a whole view may cost is under
+  [What a Picture Costs](#what-a-picture-costs-implemented).
 
 ### Beyond the Edge of the Map (implemented)
 
@@ -272,6 +272,37 @@ It is only to look at: at most 60,000 triangles and 10 draw calls, no colliders 
   and snowfall, storm and whiteout swallow the ranges.
 - **The edge.** Nobody walks, slides or skis off the map: toward its edge the climber is slowed
   down, stops 3 m from it, and says to turn back. Along it and back they move freely.
+
+### What a Picture Costs (implemented)
+
+| Detail | Triangles in the heaviest views | Draw calls | The sun's shadow map (Compatibility) |
+|--------|---------------------------------|------------|--------------------------------------|
+| High   | about 375,000 | 200 | 4096 dots over 180 m |
+| Medium | about 315,000 | 175 | 2048 dots over 110 m |
+| Low    | about 270,000 | 170 | 1024 dots over 60 m |
+
+These are the browser's figures, shadow map and picture together. The desktop draws a pass for the
+depth alone as well.
+
+- **The ground.** One shader draws beds, blocks, cracks, stones and plates of ice as irregular
+  cells. A pixel works out only the kinds of ground that lie there. Two small pictures made at the
+  start name the three nearest cell points, and the borders are worked out as exact lines, so
+  they are sharp at any distance. A detail is left out only after it has faded to its mean.
+- **The sky.** What the snow reflects of it is made again only when the sky has visibly changed,
+  a side at a time.
+- **Bursts.** After an avalanche or a fallen bridge the heights are right at once. Slopes,
+  surfaces, meshes and objects away from the climber follow over the next frames.
+- **Automatic picture.** A ladder of seven steps, from 4x anti-aliasing at full resolution and
+  high detail to none at half resolution and low detail. The aim is 60 frames a second, or the
+  screen's own pace if that is slower. It goes down one step at a time, two if it is bad, and never
+  up within a descent. One step more is tried at the start of a descent, after several good ones;
+  if that fails it goes back to the step that is known to do. It changes nothing when drawing
+  less would not help: when the game's own work fills 70% of the frame or, in a browser, when the
+  page's one thread is busy for 70% of it and the scripts and physics alone for 35%.
+- **Even movement.** Physics runs 60 times a second, and pictures come as fast as the machine
+  makes them. The climber, the drone and an avalanche's blocks are drawn between their last two
+  places, and the camera moves and turns with every picture. This needs Godot 4.4 or newer, as in
+  the browser build; before that, things are drawn where physics has them.
 
 ### Glaciers and Crevasses (implemented)
 

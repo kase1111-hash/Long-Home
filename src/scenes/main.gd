@@ -127,6 +127,9 @@ const FULL_ROUTE_START_OFFSET := 9.0
 # =============================================================================
 
 func _ready() -> void:
+	# What moves with the physics ticks says so itself
+	DrawnMotion.moves_with_pictures(self)
+
 	print("[Main] Long Home starting...")
 	print("[Main] Version: 0.1.0")
 
@@ -201,6 +204,8 @@ func _bootstrap_core_services() -> void:
 
 	# The player's settings (after the audio stack: it sets the sound levels)
 	_bootstrap_service("GameSettings", GameSettings, self)
+	# How much is drawn (before anything is built that comes in several costs)
+	_bootstrap_service("PictureQuality", PictureQuality, self)
 
 	# Camera Director AI (components resolve each other via ServiceLocator)
 	_bootstrap_service("SignalDetector", SignalDetector, self)
@@ -851,6 +856,15 @@ func _start_descent() -> void:
 
 	if browser != null:
 		await browser.rehearse(world)
+
+	# From here on frames count. In a browser the note stays up while the picture
+	# finds out, on the first descent, what this computer can keep up with
+	var quality := ServiceLocator.get_service("PictureQuality") as PictureQuality
+	if quality != null:
+		quality.begin()
+	if browser != null:
+		if quality != null:
+			await quality.found()
 		browser.done()
 
 	print("[Main] Descent initialized")

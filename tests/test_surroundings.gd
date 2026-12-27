@@ -16,7 +16,7 @@ const LAND_SHADER := "res://src/systems/environment/horizon_ground.gdshader"
 
 const MOST_TRIANGLES := 60000
 const MOST_DRAWS := 10
-const MOST_READS := 5
+const MOST_READS := 4
 const MOST_BUILD_MS := 300
 ## What _time_sums() takes on the machine the milliseconds are meant for
 const SUMS_MS := 10.0
@@ -89,6 +89,8 @@ func _run() -> void:
 
 	_expect(_check_shader(), "shader: checked to the end")
 	_expect(await _check_weather(), "weather: checked to the end")
+	_expect(_check_sky(), "sky: checked to the end")
+	_expect(_check_sun_detail(), "sun's shadow: checked to the end")
 	_expect(await _check_height_edits(), "height edits: checked to the end")
 	_expect(await _check_rebuilding(prints), "rebuilding: checked to the end")
 	_expect(await _check_height_file(), "height file: checked to the end")
@@ -451,6 +453,7 @@ func _check_rays(id: String) -> bool:
 func _check_shader() -> bool:
 	var material := _named("Land")[0].material_override as ShaderMaterial
 	_expect(material != null and material.shader != null and material.shader.resource_path == LAND_SHADER, "the land is drawn by its shader")
+	_expect((load(LAND_SHADER) as Shader).code.count(", shadows_disabled") == 1, "which takes no shadows, but for the desktop that can be taken out")
 	if material == null or material.shader == null:
 		return false
 	# A shader that does not compile has no uniforms at all
@@ -569,6 +572,65 @@ func _check_weather() -> bool:
 # =============================================================================
 # CHANGES
 # =============================================================================
+
+## The background follows the sun and the hour; what the snow reflects is made
+## anew only when there is a difference to be seen (it takes several frames)
+func _check_sky() -> bool:
+	var sky: Object = _visuals.sky
+	_expect(_visuals.environment.sky == sky and _visuals.sun_light.sky_mode == DirectionalLight3D.SKY_MODE_LIGHT_ONLY,
+		"the sky paints the sun itself: its light does not touch the reflection")
+	var top := Color(0.2, 0.4, 0.8)
+	var rim := Color(0.7, 0.8, 0.9)
+	var sun := Vector3(0.0, 0.6, 0.8)
+	sky.paint(top, rim, rim, sun, Color.WHITE, 1.0, 0.0, 0.25, true)
+	var reflected: PackedVector3Array = sky._reflected.duplicate()
+	_expect(reflected == sky._shown, "another day is reflected at once")
+	# A minute in which the sun goes on and the sky turns by a hair at a time
+	var followed := 0
+	var steps := 240
+	for i in range(steps):
+		sun = sun.rotated(Vector3.UP, deg_to_rad(0.0105))
+		top.r += 0.0001
+		sky.paint(top, rim, rim, sun, Color.WHITE, 1.0, 0.0, 0.25)
+		if sky._reflected != reflected:
+			followed += 1
+			reflected = sky._reflected.duplicate()
+	_expect(sky._shown[3].is_equal_approx(sun), "the disc stands where the sun is")
+	_expect(followed >= 1 and followed <= 3, "its reflection was made %d times in %d looks at the sky" % [followed, steps])
+	sky.paint(Color(0.45, 0.47, 0.5), Color(0.5, 0.5, 0.52), rim, Vector3.ZERO, Color.WHITE, 0.2, 0.0, 0.25)
+	_expect(sky._reflected == sky._shown, "a storm is reflected as soon as it is there")
+	_visuals._refresh(0.0)
+	return true
+
+
+## A cheaper picture has a smaller shadow map, which reaches less far, so that
+## its dots stay as fine; and with Forward+ nothing changes
+func _check_sun_detail() -> bool:
+	var picture_quality := load("res://src/systems/settings/picture_quality.gd") as GDScript
+	_expect(_visuals.is_in_group(picture_quality.GROUP), "the sun's shadow hears how much the picture may cost")
+	var sun: DirectionalLight3D = _visuals.sun_light
+	var levels: Dictionary = picture_quality.Detail
+	var compatibility: bool = _visuals._is_compatibility
+	var reach := sun.directional_shadow_max_distance
+	var blur := sun.shadow_blur
+	_visuals._is_compatibility = false
+	_visuals.set_picture_detail(levels.LOW)
+	_expect(sun.directional_shadow_max_distance == reach, "with Forward+ the shadow stays as it is")
+	_visuals._is_compatibility = true
+	var reaches: Array[float] = []
+	var dots: Array[float] = []
+	for level in [levels.LOW, levels.MEDIUM, levels.HIGH]:
+		_visuals.set_picture_detail(level)
+		reaches.append(sun.directional_shadow_max_distance)
+		dots.append(sun.directional_shadow_max_distance / _visuals.SHADOWS[level]["size"])
+	_expect(reaches[0] < reaches[1] and reaches[1] < reaches[2] and dots.max() < dots.min() * 1.4,
+		"the cheaper the picture, the nearer the shadow ends (%s m), as fine as ever" % [reaches])
+	_visuals.set_picture_detail(picture_quality.detail)
+	_visuals._is_compatibility = compatibility
+	sun.directional_shadow_max_distance = reach
+	sun.shadow_blur = blur
+	return true
+
 
 ## An avalanche near the rim takes the flank with it
 func _check_height_edits() -> bool:

@@ -141,20 +141,34 @@ python3 tools/web/build.py --serve
 This makes `build/web` and serves it on your own machine; open the address it prints. The
 folder is plain files (about 22 MB) that any web host can serve. It needs Python 3.9 or newer
 and git, in a clone of the repository. The page has the controls, buttons that start a descent on any mountain without the
-menus, and **Copy test report**, which collects the build, the browser, the graphics card, where
-the climber is and the game's last messages for a bug report.
+menus, and **Copy test report**, which collects the build, the browser, the graphics card, how
+smoothly the last half minute ran and what held it up, where the climber is and the game's last
+messages for a bug report.
 
 The web version is made with Godot 4.7.2, which the script downloads the first time (about
 90 MB, 180 MB on a Mac, into `build/`): Godot 4.2's own web export only runs on servers that send special
 headers. The project itself stays with 4.2. What is different in a browser:
 
 - The picture is the Compatibility renderer's: no volumetric fog, for one.
+- In the first seconds of the first descent the game finds out how much picture the computer can
+  draw smoothly, and remembers it (see [Picture quality](#picture-quality)).
+- The climber is drawn between two ticks of the physics, so movement stays even at any frame rate.
+  Godot 4.2 cannot do that; on the desktop it is even at 60 frames a second.
 - The browser hands the mouse over after a click, and takes it back on `Esc`, which pauses. In
   full screen the same `Esc` leaves full screen, so `P` pauses as well.
 - A mountain takes some seconds to load, and the page stands still meanwhile.
 - Progress is kept in the browser. A tab closed on a descent offers **Continue** next
   time, unless another descent is already set aside.
 - There is no OBS connection, and no **Quit**.
+
+### Picture quality
+
+**Settings > Display > Picture** is **Automatic** unless you choose otherwise: the game watches how
+long frames take on a descent and goes down a step at a time until they come evenly, from
+everything drawn at full resolution to half the resolution and the least detail. Menus and text stay
+sharp. It never goes up in the middle of a descent; after several that ran well it tries one step
+more at the start of the next. **Low**, **Medium** and **High** are fixed. Changing anti-aliasing, 3D
+resolution or "Trees, stones and shadows" yourself makes the picture your **Own**.
 
 ### Running Tests
 
@@ -201,6 +215,13 @@ godot --headless --audio-driver Dummy --path . -s res://tests/test_ground.gd
 
 # Beyond the edge of the map: no gap at the rim, ground wherever one looks, the weather in it
 godot --headless --audio-driver Dummy --path . -s res://tests/test_surroundings.gd
+
+# The automatic picture: which step it finds on made-up computers, and when it leaves things alone
+godot --headless --audio-driver Dummy --path . -s res://tests/test_picture_quality.gd
+
+# What moves is drawn moving evenly at any frame rate (add --fixed-fps 45, 50, 75 or 144 before -s
+# for just that rate; Godot 4.2 draws nothing between two ticks, so there it checks less)
+godot --headless --audio-driver Dummy --path . -s res://tests/test_even_motion.gd
 
 # Glaciers and crevasses: generation on every mountain, ice and snow zones, open slots and
 # walkable bridges, maps and grades, and in a live descent: probe, a bridge collapse, climbing
@@ -643,6 +664,7 @@ Long-Home/
 │   │   ├── enums.gd                  # Game enumerations & constants
 │   │   ├── service_locator.gd        # Dependency injection system
 │   │   ├── game_state_manager.gd     # Global state machine
+│   │   ├── drawn_motion.gd           # Where moving things are drawn between two physics ticks
 │   │   └── data/                     # Core data structures
 │   │       ├── run_context.gd        # Complete run state
 │   │       ├── body_state.gd         # Physical condition tracking
@@ -682,7 +704,7 @@ Long-Home/
 │   │   ├── glacier/                  # Crevasse falls, bridge collapse, climbing out, probing
 │   │   ├── avalanche/                # Snowpack + bulletin, release field, Voellmy flow, caught/buried,
 │   │   │                             # snow pits, reduction method
-│   │   ├── environment/              # Weather, time, sky/clouds/ranges/fog/precipitation visuals (8 files)
+│   │   ├── environment/              # Weather, time, sky/clouds/ranges/fog/precipitation visuals (9 files)
 │   │   ├── descent_goal.gd           # Base camp marker + run completion
 │   │   ├── risk/                     # Risk detection (5 files)
 │   │   ├── drone/                    # Drone camera (5 files)
@@ -693,7 +715,8 @@ Long-Home/
 │   │   ├── tutorial/                 # First-time experience (4 files)
 │   │   ├── save/                     # Persistence: profile, history, progression, a run set aside (5 files)
 │   │   ├── settings/                 # The player's settings: sound levels, display, camera,
-│   │   │                             # and the controls (controls_map: actions, bindings, prompts)
+│   │   │                             # the picture and what it may cost (picture_quality), and the
+│   │   │                             # controls (controls_map: actions, bindings, prompts)
 │   │   ├── streaming/                # OBS integration (1 file)
 │   │   └── web/                      # What a browser asks of the game (web builds only)
 │   │
@@ -737,7 +760,8 @@ Long-Home/
 │                                     # test_scatter, test_glacier, test_avalanche, test_audio,
 │                                     # test_front_end, test_continue, test_replay, test_browser,
 │                                     # test_climber, test_camera, test_landforms, test_ground,
-│                                     # test_scatter_meshes, test_surroundings), climber_studio
+│                                     # test_scatter_meshes, test_surroundings, test_even_motion,
+│                                     # test_picture_quality), climber_studio
 │                                     # (pictures of the climber) and Python validators
 ├── SPEC-SHEET.md                     # Complete game specification
 ├── PROGRAMMING-ROADMAP.md            # Implementation guide
@@ -908,6 +932,7 @@ All feedback is diegetic - no numerical displays.
 - [x] The day chosen at the hut (how the climb went, the weather window), and weather that follows it
 - [x] Save and Quit, and Continue
 - [x] The film crew's drone on screen (`B`)
+- [x] A picture quality that finds itself, or is chosen (Settings > Display)
 - [x] An optional run timer with splits (Settings > Display)
 - [x] A saved run keeps the mountain as it was left (debris, fallen bridges, probe holes)
 - [x] Key and gamepad-button rebinding; gamepad play, menus included

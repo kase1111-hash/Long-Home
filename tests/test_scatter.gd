@@ -62,6 +62,7 @@ var _state_manager: Node
 var _main: Node
 var _scatter_script: GDScript
 var _meshes: GDScript
+var _picture_quality: GDScript
 var _failures: Array[String] = []
 var _checks := 0
 ## Trees per mountain (id -> conifers)
@@ -81,6 +82,7 @@ func _run() -> void:
 		return
 	_scatter_script = load("res://src/systems/terrain/terrain_scatter.gd")
 	_meshes = load("res://src/systems/terrain/scatter_meshes.gd")
+	_picture_quality = load("res://src/systems/settings/picture_quality.gd")
 
 	_check_meshes()
 
@@ -716,12 +718,13 @@ func _check_drawing(terrain: Object, id: String) -> void:
 					out_to = ring.outer
 			for n in range(times.size()):
 				var at := Vector2(last.transforms[n * 12 + 3], last.transforms[n * 12 + 11])
-				var visible_to: float = minf(out_to, rings.SMALL_BOULDER_RANGE) if draw_set.tiles[n] >= rings.SMALL_TILES else out_to
+				var visible_to: float = minf(out_to, rings._reach["small_boulders"]) if draw_set.tiles[n] >= rings.SMALL_TILES else out_to
 				if times[n] > 1 or times[n] == 0 and at.distance_to(_flat(eye)) < visible_to - 6.0:
 					wrong += 1
 		most_drawn = maxi(most_drawn, drawn)
 	_expect(wrong == 0, "%s: near and far rings together draw every object once out to where it can be seen, from any place (%d wrong)" % [id, wrong])
-	_expect(most_drawn <= 85, "%s: that is at most %d draw calls, shadows included" % [id, most_drawn])
+	# (Everything else in a frame takes about as many again)
+	_expect(most_drawn <= 100, "%s: that is at most %d draw calls, shadows included" % [id, most_drawn])
 
 
 ## Rock and ice stop the climber where they are seen to: walking up to a big block
@@ -1069,6 +1072,7 @@ func _check_lowered_ground(terrain: Object) -> void:
 		if scatter.objects[index].position.y > before[index] + 0.001:
 			risen += 1
 	_expect(risen == 0, "debris buries things and lifts none (%d risen)" % risen)
+	_check_lowering_in_view(scatter, middle)
 	terrain.load_terrain(terrain.current_mountain)
 	var fresh := true
 	for index in range(scatter.objects.size()):
@@ -1078,8 +1082,40 @@ func _check_lowered_ground(terrain: Object) -> void:
 	terrain.load_terrain(terrain.current_mountain)
 
 
+## A big slab comes down square by square, one a frame, while the camera moves on
+func _check_lowering_in_view(scatter: Object, middle: Vector3) -> void:
+	var rings: Object = scatter.rings
+	var moved := {}
+	for obj in scatter.get_objects_near(middle, 9.0):
+		moved[scatter.objects.find(obj)] = 0.0
+	# To a place from which nothing near is in reach any more
+	rings.focus_on(middle + Vector3.UP * 3.0)
+	rings.lower(moved)
+	rings.focus_on(middle + Vector3.UP * 180.0)
+	_expect(_astray_from_objects(scatter) == 0, "from high above nothing is left of the rings round the last place")
+	var camera := Camera3D.new()
+	root.add_child(camera)
+	var last := root.get_camera_3d()
+	camera.make_current()
+	camera.global_position = middle + Vector3.UP * 3.0
+	rings.focus_on(camera.global_position)
+	var behind := 0.0
+	for _f in range(40):
+		camera.global_position.x += 0.4
+		rings.lower(moved)
+		rings._process(0.0)
+		behind = maxf(behind, camera.global_position.distance_to(rings._focus))
+	_expect(behind < 2.0 * rings.RING_FOLLOW, "the rings follow the camera while the ground comes down (%.1f m behind)" % behind)
+	if last != null:
+		last.make_current()
+	camera.queue_free()
+
+
 ## Colliders and drawn instances that are not at the height of their object
 func _astray_from_objects(scatter: Object) -> int:
+	# (What has come down is drawn there within the next few frames)
+	for _f in range(scatter.rings.RING_FRAMES):
+		scatter.rings._process(0.0)
 	var astray := 0
 	for body in [scatter.find_child("ScatterColliders", false, false), scatter.find_child("ScatterBlocks", false, false)]:
 		for id in body.get_shape_owners():
@@ -1260,14 +1296,41 @@ func _check_rings_follow(terrain: Object, player: CharacterBody3D) -> void:
 		for draw_set in rings.draw_sets:
 			for ring in draw_set.rings:
 				drawn.append(ring.cuts.duplicate())
-		rings.focus_on(rings._focus)
+		rings._set_focus(rings._focus, rings._wide_focus)
 		for draw_set in rings.draw_sets:
+			rings._fill_rings(draw_set)
 			for ring in draw_set.rings:
 				if ring.cuts != drawn.pop_front():
 					stale += 1
 	_expect(walked < rings.RING_JUMP and farthest < 6.0 and stale == 0,
 		"the rings follow the camera (%.1f m from its place at most, %d not up to date)" % [farthest, stale])
 	_expect(untold == 0, "and the trees between it and the climber are told to make way (%d times not)" % untold)
+	_check_picture_detail(rings)
+
+
+## Fewer details, fewer things drawn, and all of them back again afterwards
+func _check_picture_detail(rings: Object) -> void:
+	var levels: Dictionary = _picture_quality.Detail
+	_expect(rings.is_in_group(_picture_quality.GROUP), "the rings hear how much the picture may cost")
+	var before: int = _picture_quality.detail
+	var nodes: int = rings.get_child_count()
+	var drawn: Array[float] = []
+	for level in [levels.HIGH, levels.MEDIUM, levels.LOW, levels.HIGH]:
+		rings.set_picture_detail(level)
+		rings.focus_on(rings._focus)
+		var triangles := 0.0
+		for draw_set in rings.draw_sets:
+			for ring in draw_set.rings:
+				var mesh: Mesh = ring.instance.multimesh.mesh
+				for surface in range(mesh.get_surface_count()):
+					var corners: int = mesh.surface_get_array_index_len(surface)
+					if corners == 0:
+						corners = mesh.surface_get_array_len(surface)
+					triangles += ring.instance.multimesh.instance_count * corners / 3000.0
+		drawn.append(triangles)
+	rings.set_picture_detail(before)
+	_expect(drawn[1] < drawn[0] * 0.85 and drawn[2] < drawn[1] * 0.85, "with less detail there is less to draw (%.0f k triangles, %.0f k, %.0f k)" % [drawn[0], drawn[1], drawn[2]])
+	_expect(drawn[3] == drawn[0] and rings.get_child_count() == nodes, "and with all of it again as much as before")
 
 
 func _find_on_gentle_ground(terrain: Object, kind: int, min_size: float):

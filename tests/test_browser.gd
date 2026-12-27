@@ -27,6 +27,10 @@ class Page extends RefCounted:
 	var room: int = 5_000_000
 	var status: String = ""
 	var listening: bool = false
+	var playing: bool = false
+	var picture: String = ""
+	var pace: float = 1000.0 / 144.0
+	var work: float = 12.0
 
 	func listen(_hidden: Variant, _shown: Variant) -> void:
 		listening = true
@@ -76,6 +80,10 @@ func _run() -> void:
 	var page := Page.new()
 	var host: Node = _add_host(page)
 	_expect(page.listening, "the page is asked to say when it is hidden")
+	var quality: Node = _locator.get_service("PictureQuality")
+	_expect(is_equal_approx(quality.screen_pace, 1.0 / 144.0), "the page says how often the screen shows a picture")
+	_expect(is_equal_approx(quality.whole_work.call(), 0.012), "and how long the last frame kept it busy")
+	_expect(page.picture.begins_with("Automatic, step 1 of 7"), "and is told how much is drawn (%s)" % page.picture)
 	var lacking := _symbols_without_glyph("res://src", ThemeDB.fallback_font.get_rids())
 	_expect(lacking.is_empty(), "every symbol in the game's texts has a glyph (%s)" % lacking)
 
@@ -107,6 +115,7 @@ func _run() -> void:
 	_press(KEY_ESCAPE)
 	_press(KEY_M)
 	_expect(host.is_waiting() and _state() == "DESCENT", "Esc and the map do nothing during the wait")
+	_expect(not page.playing, "nor do frames count for the page's measurements")
 	root.propagate_notification(Node.NOTIFICATION_WM_WINDOW_FOCUS_OUT)
 	await _until(func() -> bool: return _main.player != null and not host.is_waiting(), 40.0)
 	_expect(_state() == "PAUSED" and _main.player != null, "a player who went away during the wait finds the descent paused")
@@ -118,13 +127,34 @@ func _run() -> void:
 	await _seconds(1.0)
 	_expect(is_equal_approx(AudioServer.get_bus_volume_db(0), loud), "the sound is as loud as before the wait")
 	_expect(_state() == "DESCENT" and host._prompt.visible, "without the mouse the game goes on, and says how to give it")
+	_expect(page.playing, "and the page is told that it is being played")
+	_expect(quality._on, "and from here on its frames count for the automatic picture")
+	_locator.get_service("GameSettings").set_value("picture", quality.Choice.LOW)
+	_expect(page.picture.begins_with("Low: anti-aliasing off"), "a change of picture is passed on (%s)" % page.picture)
+	_locator.get_service("GameSettings").set_value("picture", quality.Choice.AUTOMATIC)
 
 	# The rehearsal behind the note: once out of all lamplight, and the lamps back
 	var lamps := (_main.get("world") as Node).find_children("*", "OmniLight3D", true, false).filter(func(one: OmniLight3D) -> bool: return one.visible)
+	var usual := root.msaa_3d
+	quality.watch_anyway = true
 	host.rehearse(_main.get("world"))
+	quality.watch_anyway = false
 	_expect(not lamps.is_empty() and lamps.all(func(one: OmniLight3D) -> bool: return not one.visible), "the rehearsal draws without the lamps (%d)" % lamps.size())
-	await _wait(8)
+	var ahead: Array = _locator.get_service("AvalancheSystem").get_drawn_later()
+	var missing := ahead.filter(func(one: GeometryInstance3D) -> bool: return not _is_drawn_ahead(root.get_camera_3d(), one))
+	_expect(ahead.size() == 4 and missing.is_empty(), "with what an avalanche will show, before the first one comes (%d of %d missing)" % [missing.size(), ahead.size()])
+	var drawn_in: Array[int] = []
+	for i in 16:
+		if root.msaa_3d not in drawn_in:
+			drawn_in.append(root.msaa_3d)
+		await _wait(1)
 	_expect(lamps.all(func(one: OmniLight3D) -> bool: return one.visible), "and lights them again")
+	_expect(ahead.all(func(one: GeometryInstance3D) -> bool:
+		return host._kept_looks.any(func(look: Material) -> bool: return _is_same_look(look, host.look_of(one)))),
+		"the looks stay when what was drawn ahead is gone, or their programs would go too")
+	for one: Node in ahead:
+		one.queue_free()
+	_expect(drawn_in == [1, 0, 2] and root.msaa_3d == usual, "it draws in every anti-aliasing the picture may come to, and goes back (%s)" % str(drawn_in))
 
 	# Nothing may happen by chance from here on
 	_main.player.posture.micro_slip_probability_scale = 0.0
@@ -133,7 +163,7 @@ func _run() -> void:
 	# Esc: the browser takes the mouse back, and may or may not pass the key on
 	host._had_mouse = true
 	await _wait(2)
-	_expect(_state() == "PAUSED" and paused, "losing the mouse pauses")
+	_expect(_state() == "PAUSED" and paused and not page.playing, "losing the mouse pauses")
 	_press(KEY_ESCAPE)
 	await _wait(2)
 	_expect(_state() == "PAUSED", "and the same Esc does not start it again")
@@ -318,6 +348,28 @@ func _key(key: Key, down: bool) -> InputEventKey:
 	event.keycode = key
 	event.pressed = down
 	return event
+
+
+## Whether something of the same look stands in front of the camera
+func _is_drawn_ahead(camera: Camera3D, thing: GeometryInstance3D) -> bool:
+	return camera.get_children().any(func(child: Node) -> bool:
+		return child is GeometryInstance3D and _look_of(child) == _look_of(thing))
+
+
+func _is_same_look(a: Material, b: Material) -> bool:
+	return a is StandardMaterial3D and b is StandardMaterial3D and a.shading_mode == b.shading_mode \
+		and a.billboard_mode == b.billboard_mode and a.albedo_color == b.albedo_color
+
+
+## What a browser makes a program of its own for
+func _look_of(thing: GeometryInstance3D) -> Array:
+	var many := thing as MultiMeshInstance3D
+	var material := load("res://src/systems/web/browser_host.gd").look_of(thing) as StandardMaterial3D
+	if material == null:
+		return [thing]
+	var is_cloud := thing is CPUParticles3D or many != null and many.multimesh.use_colors
+	return [is_cloud, is_cloud or many != null, material.shading_mode, material.cull_mode, material.transparency,
+		material.billboard_mode, material.albedo_color]
 
 
 func _wait(frames: int) -> void:

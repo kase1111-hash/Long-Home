@@ -395,7 +395,8 @@ static func _first_mesh(node: Node) -> Mesh:
 ## round pine, 3 spruce loaded with snow, 4 wind-flagged (its branches stream
 ## towards +X, the lee side), 5 spruce with a broken or a double top.
 ## `snow` 0..1 is how much lies on the branches. detail 1 is the tree to walk
-## past, 0 the one for the distance: the same outline and colour in 16 faces.
+## past, 0 the one for the distance: the same outline and colour in 16 faces; -1
+## in about half as many, where the whole tree is a finger's breadth on the screen.
 static func build_conifer(seed_value: int, style: int, snow: float, detail: int = 1) -> ArrayMesh:
 	var rng := _rng(seed_value)
 	var shape := Shape.new()
@@ -442,7 +443,7 @@ static func build_conifer(seed_value: int, style: int, snow: float, detail: int 
 		for whorl: Whorl in crown:
 			_add_whorl(shape, rng, whorl, FOLIAGE_COLORS[style], lying)
 	if detail <= 0:
-		return _far_conifer(shape, trunk_end, crowns)
+		return _far_conifer(shape, trunk_end, crowns, detail < 0)
 	return shape.to_mesh()
 
 
@@ -551,14 +552,13 @@ static func _add_whorl(shape: Shape, rng: RandomNumberGenerator, whorl: Whorl, f
 			shape.facet(whorl.hub, side, tips[i], outward, core, notch_color, tip_color)
 
 
-## The tree as seen from far off: skirts that run through the tips of the
-## whorls, and two crossed blades for the trunk. They are painted with the
-## average of the near tree, and carry snow over as large a part of them.
-static func _far_conifer(near: Shape, trunk_end: int, crowns: Array[Array]) -> ArrayMesh:
+## The average colour of a shape's leaves (its triangles from this vertex on), and
+## in alpha which part of them lies under snow
+static func _average(near: Shape, from: int) -> Color:
 	var mean := Color(0.0, 0.0, 0.0, 0.0)
 	var total := 0.0
 	var white := 0.0
-	for i in range(trunk_end, near.vertices.size(), 3):
+	for i in range(from, near.vertices.size(), 3):
 		var area := (near.vertices[i + 1] - near.vertices[i]).cross(near.vertices[i + 2] - near.vertices[i]).length()
 		var color := (near.colors[i] + near.colors[i + 1] + near.colors[i + 2]) / 3.0
 		mean += color * area
@@ -572,6 +572,16 @@ static func _far_conifer(near: Shape, trunk_end: int, crowns: Array[Array]) -> A
 	# A little snow lies on tips that are too thin to be seen from far off, a
 	# lot of it hides the needles between them too
 	white = minf(white * lerpf(0.7, 1.25, white), 1.0)
+	return Color(mean.r, mean.g, mean.b, white)
+
+
+## The tree as seen from far off: skirts that run through the tips of the
+## whorls, and two crossed blades for the trunk. They are painted with the
+## average of the near tree, and carry snow over as large a part of them. In the
+## distance two skirts and one blade will do.
+static func _far_conifer(near: Shape, trunk_end: int, crowns: Array[Array], distant: bool) -> ArrayMesh:
+	var mean := _average(near, trunk_end)
+	var white := mean.a
 	var shape := Shape.new()
 	var half := 0.0
 	for i in range(trunk_end):
@@ -580,7 +590,8 @@ static func _far_conifer(near: Shape, trunk_end: int, crowns: Array[Array]) -> A
 	# It ends inside the crown: next to the leader it would look like a second one
 	var trunk_top: Vector3 = crowns[0][crowns[0].size() - 1].hub * 0.8
 	var bark := near.colors[0]
-	for side: Vector3 in [Vector3(half, 0.0, half) * 0.75, Vector3(half, 0.0, -half) * 0.75]:
+	var blades: Array[Vector3] = [Vector3(half, 0.0, half) * 0.75, Vector3(half, 0.0, -half) * 0.75]
+	for side in blades.slice(0, 1 if distant else 2):
 		shape.facet(side, -side, trunk_top, side.cross(Vector3.UP), bark, bark, bark)
 	for c in range(crowns.size()):
 		var crown: Array[Whorl] = crowns[c]
@@ -593,6 +604,8 @@ static func _far_conifer(near: Shape, trunk_end: int, crowns: Array[Array]) -> A
 		elif top.y < 0.95:
 			sides = [4, 4, 3]
 			_add_skirt(shape, Vector3(0.0, top.y - 0.06, 0.0), Vector3(0.0, 1.0, 0.0), Vector3.ONE * 0.03, Vector3(0.0, top.y - 0.06, 0.0), 0.0, 3, 0.0, SNAG_COLOR, 0.0)
+		if distant:
+			sides = [4, 3] if crowns.size() == 1 else [3]
 		for s in range(sides.size()):
 			var whorl := crown[crown.size() * s / sides.size()]
 			var apex := top
@@ -637,7 +650,9 @@ static func _add_skirt(shape: Shape, centre: Vector3, apex: Vector3, reach: Vect
 ## Krummholz: conifers the wind and the snow keep down, wider than tall.
 ## Styles: 0 a round cushion, 1 a mat streaming towards +X (the lee side), 2 a
 ## clump of dwarf trees
-static func build_shrub(seed_value: int, style: int, snow: float) -> ArrayMesh:
+## detail 0 is the one for the distance: a skirt for each mat of branches and each
+## shoot.
+static func build_shrub(seed_value: int, style: int, snow: float, detail: int = 1) -> ArrayMesh:
 	var rng := _rng(seed_value)
 	var shape := Shape.new()
 	style = clampi(style, 0, SHRUB_STYLES - 1)
@@ -664,10 +679,26 @@ static func build_shrub(seed_value: int, style: int, snow: float) -> ArrayMesh:
 			shoots = [Vector3(0.02, 1.0, 0.04), Vector3(0.42, 0.74, 0.12), Vector3(-0.36, 0.82, -0.14), Vector3(0.05, 0.62, -0.44)]
 	for whorl in whorls:
 		_add_whorl(shape, rng, whorl, SHRUB_COLORS[style], snow)
+	if detail <= 0:
+		return _far_shrub(shape, whorls, shoots)
 	for top in shoots:
 		for i in range(2):
 			var shoot := _mat_whorl(top - Vector3(0.0, 0.24 * float(1 - i), 0.0), lerpf(0.3, 0.17, float(i)) * lerpf(0.8, 1.1, top.y), 0.34, 6 - i, 0.5 if style == 1 else 0.0)
 			_add_whorl(shape, rng, shoot, SHRUB_COLORS[style], snow)
+	return shape.to_mesh()
+
+
+static func _far_shrub(near: Shape, whorls: Array[Whorl], shoots: Array[Vector3]) -> ArrayMesh:
+	var mean := _average(near, 0)
+	var shape := Shape.new()
+	for w in range(whorls.size()):
+		var whorl := whorls[w]
+		var reach := whorl.box.size * 0.5 * FAR_REACH
+		_add_skirt(shape, whorl.box.get_center(), whorl.hub, reach, whorl.hub, whorl.drop / (whorl.radius * FAR_REACH), 6 if whorls.size() < 3 else 4, 0.7 * float(w), mean, mean.a)
+	for top in shoots:
+		var wide := 0.24 * lerpf(0.8, 1.1, top.y)
+		var foot := Vector3(top.x, top.y - 0.4, top.z)
+		_add_skirt(shape, foot, top, Vector3.ONE * wide, top, 0.4 / wide, 3, top.x, mean, mean.a)
 	return shape.to_mesh()
 
 
@@ -731,8 +762,9 @@ static func _add_break(shape: Shape, rng: RandomNumberGenerator, centre: Vector3
 
 
 ## A dead snag: a silver-grey trunk that has lost its bark, its top and most of
-## its branches
-static func build_snag(seed_value: int) -> ArrayMesh:
+## its branches. detail 0 is the one for the distance: a post with the longer of
+## them
+static func build_snag(seed_value: int, detail: int = 1) -> ArrayMesh:
 	var rng := _rng(seed_value)
 	var shape := Shape.new()
 	var trunk := PackedVector3Array()
@@ -742,8 +774,15 @@ static func build_snag(seed_value: int) -> ArrayMesh:
 		trunk.append(Vector3(sway.x * sin(y * 5.0), y, sway.z * sin(y * 4.0 + 1.0) - sway.z * sin(1.0)))
 		# Spreading into the roots at the foot
 		radii.append(0.052 if y == 0.0 else lerpf(0.036, 0.015, y))
-	_add_limb(shape, trunk, radii, 6, BARK_COLOR.lerp(SNAG_COLOR, 0.35), SNAG_COLOR, 0.0)
-	_add_break(shape, rng, trunk[4], Vector3(0.0, 0.1, 0.0), radii[4], 6)
+	var bark := BARK_COLOR.lerp(SNAG_COLOR, 0.35)
+	if detail > 0:
+		_add_limb(shape, trunk, radii, 6, bark, SNAG_COLOR, 0.0)
+		_add_break(shape, rng, trunk[4], Vector3(0.0, 0.1, 0.0), radii[4], 6)
+	else:
+		# (As many numbers drawn as for the break, or the branches would grow elsewhere)
+		_add_break(Shape.new(), rng, trunk[4], Vector3(0.0, 0.1, 0.0), radii[4], 6)
+		var post := PackedVector3Array([trunk[0], trunk[2], trunk[4] + Vector3(0.0, 0.1, 0.0)])
+		_add_limb(shape, post, PackedFloat32Array([0.042, radii[2], 0.006]), 3, bark, SNAG_COLOR, 0.0)
 	var branches := rng.randi_range(6, 8)
 	for i in range(branches):
 		var y := lerpf(0.26, 0.84, (float(i) + rng.randf_range(0.0, 0.7)) / float(branches))
@@ -754,6 +793,10 @@ static func build_snag(seed_value: int) -> ArrayMesh:
 		var root := _along_path(trunk, y)
 		var elbow := root + direction * length * 0.6 + Vector3.UP * length * rng.randf_range(-0.15, 0.1)
 		var end := elbow + direction * length * 0.45 + Vector3.UP * length * rng.randf_range(0.05, 0.4)
+		if detail <= 0:
+			if length > 0.12:
+				_add_limb(shape, PackedVector3Array([root, end]), PackedFloat32Array([0.011, 0.0]), 3, SNAG_COLOR, _tone(SNAG_COLOR, 0.85, 1.0), 0.3)
+			continue
 		_add_limb(shape, PackedVector3Array([root, elbow, end]), PackedFloat32Array([0.012, 0.008, 0.0]), 3, SNAG_COLOR, _tone(SNAG_COLOR, 0.85, 1.0), 0.3)
 	return shape.to_mesh()
 
@@ -844,7 +887,8 @@ static func build_tuft(seed_value: int, style: int, snow: float) -> ArrayMesh:
 ## Boulder): 0 angular block, 1 tilted slab, 2 split in two with a gap, 3
 ## rounded, 4 one on top of another, 5 wedge, 6 tall fin, 7 low broad outcrop.
 ## `snow` 0 keeps it bare whatever the material says. `subdivisions` 0 leaves out
-## the small breaks (the same boulder from far off), 2 adds more of them.
+## the small breaks (the same boulder from far off), -1 broken edges and corners
+## as well (in the distance), 2 adds more of them.
 static func build_boulder(seed_value: int, style: int, snow: float, subdivisions: int = 1, palette: MountainPalette = null) -> ArrayMesh:
 	var rng := _rng(seed_value)
 	var shape := Shape.new()
@@ -904,8 +948,8 @@ class RockPaint:
 
 
 ## A block roughly 2 * half in size with no two faces quite square to each
-## other, some of its edges and corners broken off
-static func _hew(rng: RandomNumberGenerator, half: Vector3, askew: float, edges: int, corners: int) -> Block:
+## other, some of its edges and corners broken off, except in the distance
+static func _hew(rng: RandomNumberGenerator, paint: RockPaint, half: Vector3, askew: float, edges: int, corners: int) -> Block:
 	# Generous, so that nothing of the box itself is left
 	var block := Block.box(half * 2.2)
 	for axis in range(3):
@@ -919,11 +963,15 @@ static func _hew(rng: RandomNumberGenerator, half: Vector3, askew: float, edges:
 		var skipped := rng.randi_range(0, 2)
 		direction[skipped] = rng.randf_range(-0.25, 0.25)
 		direction /= half
-		block.chip(direction, rng.randf_range(0.12, 0.3) * minf(half.x, minf(half.y, half.z)))
+		var depth := rng.randf_range(0.12, 0.3) * minf(half.x, minf(half.y, half.z))
+		if paint.detail >= 0:
+			block.chip(direction, depth)
 	for _c in range(corners):
 		var corner := Vector3(-1.0 if rng.randf() < 0.5 else 1.0, 1.0 if rng.randf() < 0.75 else -0.6, -1.0 if rng.randf() < 0.5 else 1.0)
 		corner = (corner + Vector3(rng.randf_range(-0.5, 0.5), rng.randf_range(-0.5, 0.5), rng.randf_range(-0.5, 0.5))) / half
-		block.chip(corner, rng.randf_range(0.2, 0.5) * minf(half.x, minf(half.y, half.z)))
+		var depth := rng.randf_range(0.2, 0.5) * minf(half.x, minf(half.y, half.z))
+		if paint.detail >= 0:
+			block.chip(corner, depth)
 	return block
 
 
@@ -1016,7 +1064,7 @@ static func _bed_down(block: Block, depth: float) -> void:
 ## Three pieces of one block: a bed below, and the one above it cracked across,
 ## one part of it broken off lower than the other
 static func _build_block(shape: Shape, rng: RandomNumberGenerator, paint: RockPaint) -> void:
-	var block := _hew(rng, Vector3(0.44, 0.42, 0.39), 0.15, 2, 2)
+	var block := _hew(rng, paint, Vector3(0.44, 0.42, 0.39), 0.15, 2, 2)
 	var turn := Basis(Vector3.UP, rng.randf_range(0.0, TAU)) * Basis(Vector3.RIGHT, rng.randf_range(0.08, 0.18))
 	var bed := Vector3(rng.randf_range(-0.12, 0.12), 1.0, rng.randf_range(-0.12, 0.12)).normalized()
 	var bed_height := rng.randf_range(-0.1, 0.02)
@@ -1045,14 +1093,14 @@ static func _build_block(shape: Shape, rng: RandomNumberGenerator, paint: RockPa
 ## A plate leaning on a stone
 static func _build_slab(shape: Shape, rng: RandomNumberGenerator, paint: RockPaint) -> void:
 	var tilt := rng.randf_range(0.42, 0.56)
-	var slab := _hew(rng, Vector3(0.56, 0.1, 0.4), 0.1, 2, 2)
+	var slab := _hew(rng, paint, Vector3(0.56, 0.1, 0.4), 0.1, 2, 2)
 	slab.chip(Vector3(1.0, 0.0, rng.randf_range(-0.9, 0.9)), 0.12)
 	slab.chip(Vector3(-0.8, 0.0, rng.randf_range(-0.9, 0.9)), 0.12)
 	_weather(slab, paint, 3, 0.05)
 	slab.place(Transform3D(Basis(Vector3.BACK, tilt), Vector3(0.0, 0.26, 0.0)))
 	_bed_down(slab, 0.06)
 	_add_rock(shape, slab, paint)
-	var prop := _hew(rng, Vector3(0.17, 0.22, 0.24), 0.2, 2, 1)
+	var prop := _hew(rng, paint, Vector3(0.17, 0.22, 0.24), 0.2, 2, 1)
 	prop.place(Transform3D(Basis(Vector3.UP, rng.randf_range(-0.5, 0.5)), Vector3(0.3, 0.1, rng.randf_range(-0.06, 0.06))))
 	_bed_down(prop, 0.06)
 	_add_rock(shape, prop, paint)
@@ -1060,7 +1108,7 @@ static func _build_slab(shape: Shape, rng: RandomNumberGenerator, paint: RockPai
 
 ## One boulder that frost has burst, its halves leaning apart
 static func _build_split(shape: Shape, rng: RandomNumberGenerator, paint: RockPaint) -> void:
-	var block := _hew(rng, Vector3(0.48, 0.42, 0.42), 0.2, 4, 3)
+	var block := _hew(rng, paint, Vector3(0.48, 0.42, 0.42), 0.2, 4, 3)
 	var across := Vector3(1.0, 0.0, rng.randf_range(-0.35, 0.35)).normalized()
 	var offset := rng.randf_range(-0.1, 0.06)
 	for way in [-1.0, 1.0]:
@@ -1087,7 +1135,12 @@ static func _build_rounded(shape: Shape, rng: RandomNumberGenerator, paint: Rock
 		var direction := _heading(2.39996 * float(i)) * sqrt(1.0 - y * y) + Vector3.UP * y
 		direction = (direction + Vector3(rng.randf_range(-0.2, 0.2), rng.randf_range(-0.2, 0.2), rng.randf_range(-0.2, 0.2))).normalized()
 		var normal := (direction / half).normalized()
-		block.cut(Plane(normal, normal.dot(direction * half) * rng.randf_range(0.93, 1.04)))
+		var at := normal.dot(direction * half) * rng.randf_range(0.93, 1.04)
+		# With half the faces it would stand out further between them
+		if paint.detail >= 0:
+			block.cut(Plane(normal, at))
+		elif i % 2 == 0:
+			block.cut(Plane(normal, at * 0.92))
 	_weather(block, paint, 8, 0.035)
 	block.place(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)) * Basis(Vector3.RIGHT, 0.12), Vector3(0.0, 0.3, 0.0)))
 	_bed_down(block, 0.07)
@@ -1096,12 +1149,12 @@ static func _build_rounded(shape: Shape, rng: RandomNumberGenerator, paint: Rock
 
 ## A smaller block left on top of a broad one
 static func _build_stacked(shape: Shape, rng: RandomNumberGenerator, paint: RockPaint) -> void:
-	var lower := _hew(rng, Vector3(0.5, 0.24, 0.42), 0.22, 4, 2)
+	var lower := _hew(rng, paint, Vector3(0.5, 0.24, 0.42), 0.22, 4, 2)
 	_weather(lower, paint, 3, 0.05, Vector3.UP)
 	lower.place(Transform3D(Basis(Vector3.BACK, rng.randf_range(-0.08, 0.08)), Vector3(0.0, 0.15, 0.0)))
 	_bed_down(lower, 0.07)
 	_add_rock(shape, lower, paint)
-	var upper := _hew(rng, Vector3(0.31, 0.2, 0.27), 0.18, 3, 2)
+	var upper := _hew(rng, paint, Vector3(0.31, 0.2, 0.27), 0.18, 3, 2)
 	_weather(upper, paint, 3, 0.045)
 	upper.place(Transform3D(Basis(Vector3.UP, rng.randf_range(0.3, 1.2)) * Basis(Vector3.BACK, rng.randf_range(0.08, 0.18)), Vector3(rng.randf_range(-0.04, 0.06), 0.53, rng.randf_range(-0.05, 0.05))))
 	paint.foot = 0.1
@@ -1111,7 +1164,7 @@ static func _build_stacked(shape: Shape, rng: RandomNumberGenerator, paint: Rock
 
 ## Steep on one side, a ramp on the other
 static func _build_wedge(shape: Shape, rng: RandomNumberGenerator, paint: RockPaint) -> void:
-	var block := _hew(rng, Vector3(0.52, 0.4, 0.36), 0.12, 1, 1)
+	var block := _hew(rng, paint, Vector3(0.52, 0.4, 0.36), 0.12, 1, 1)
 	block.cut(Plane(Vector3(-rng.randf_range(0.6, 0.75), 1.0, rng.randf_range(-0.2, 0.2)).normalized(), 0.08))
 	block.chip(Vector3(1.0, 0.6, rng.randf_range(-0.5, 0.5)), 0.06)
 	_weather(block, paint, 4, 0.06)
@@ -1126,10 +1179,11 @@ static func _build_fin(shape: Shape, rng: RandomNumberGenerator, paint: RockPain
 	var heights := [rng.randf_range(0.55, 0.68), 0.98, rng.randf_range(0.7, 0.84)]
 	for i in range(3):
 		var tall: float = heights[i]
-		var plate := _hew(rng, Vector3(rng.randf_range(0.36, 0.44), tall * 0.5 + 0.06, 0.085), 0.07, 0, 0)
+		var plate := _hew(rng, paint, Vector3(rng.randf_range(0.36, 0.44), tall * 0.5 + 0.06, 0.085), 0.07, 0, 0)
 		var way := -1.0 if rng.randf() < 0.5 else 1.0
 		plate.chip(Vector3(way * 0.9, 1.0, 0.0), 0.2)
-		plate.chip(Vector3(-way * 1.4, 0.8, 0.0), 0.1)
+		if paint.detail >= 0:
+			plate.chip(Vector3(-way * 1.4, 0.8, 0.0), 0.1)
 		_weather(plate, paint, 2, 0.05)
 		plate.place(Transform3D(lean, Vector3(rng.randf_range(-0.05, 0.05), tall * 0.5 - 0.04, (float(i) - 1.0) * 0.15)))
 		_bed_down(plate, 0.07)
@@ -1141,9 +1195,12 @@ static func _build_outcrop(shape: Shape, rng: RandomNumberGenerator, paint: Rock
 	var dip := Basis(Vector3.BACK, rng.randf_range(0.12, 0.2))
 	var set_back := 0.0
 	for i in range(3):
-		var bed := _hew(rng, Vector3(0.56 - 0.1 * float(i), 0.075, 0.42 - 0.07 * float(i)), 0.06, 0, 0)
+		var bed := _hew(rng, paint, Vector3(0.56 - 0.1 * float(i), 0.075, 0.42 - 0.07 * float(i)), 0.06, 0, 0)
 		for _s in range(2):
-			bed.chip(_heading(rng.randf_range(0.0, TAU)), rng.randf_range(0.05, 0.14))
+			var direction := _heading(rng.randf_range(0.0, TAU))
+			var depth := rng.randf_range(0.05, 0.14)
+			if paint.detail >= 0:
+				bed.chip(direction, depth)
 		_weather(bed, paint, 2, 0.04, Vector3.UP if i < 2 else Vector3.ZERO)
 		bed.place(Transform3D(dip * Basis(Vector3.UP, rng.randf_range(-0.12, 0.12)), Vector3(set_back, 0.02 + 0.135 * float(i), rng.randf_range(-0.03, 0.03))))
 		_bed_down(bed, 0.07)
@@ -1180,7 +1237,7 @@ static func build_rock(seed_value: int, style: int, snow: float, palette: Mounta
 				size = 0.3 if i == 0 else size * 0.7
 				half = Vector3(size, size * 0.72, size * 0.85)
 				cuts += 1 if i == 0 else 0
-		var stone := _hew(rng, half, 0.12 if style == 1 else 0.3, 0, 0)
+		var stone := _hew(rng, paint, half, 0.12 if style == 1 else 0.3, 0, 0)
 		for _c in range(cuts):
 			var break_off := Vector3(rng.randf_range(-1.0, 1.0), rng.randf_range(-0.2, 1.0), rng.randf_range(-1.0, 1.0)) / half
 			stone.chip(break_off, minf(half.x, half.y) * rng.randf_range(0.3, 0.7))
@@ -1219,18 +1276,18 @@ static func build_serac(seed_value: int, style: int) -> ArrayMesh:
 	paint.pale = 1.0
 	match clampi(style, 0, SERAC_STYLES - 1):
 		0:
-			var tower := _hew(rng, Vector3(0.3, 0.56, 0.26), 0.14, 3, 2)
+			var tower := _hew(rng, paint, Vector3(0.3, 0.56, 0.26), 0.14, 3, 2)
 			_add_ice(shape, rng, paint, tower, Vector3(0.0, 0.46, 0.0), Vector3(0.22, 0.0, 0.08), Vector3(1.0, 0.25, 0.3))
 		1:
 			for i in range(4):
 				var tall: float = [1.0, 0.74, 0.5, 0.32][i]
-				var piece := _hew(rng, Vector3(tall * 0.2 + 0.06, tall * 0.5 + 0.04, tall * 0.17 + 0.06), 0.18, 2 if i < 2 else 1, 1)
+				var piece := _hew(rng, paint, Vector3(tall * 0.2 + 0.06, tall * 0.5 + 0.04, tall * 0.17 + 0.06), 0.18, 2 if i < 2 else 1, 1)
 				piece.place(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)), Vector3.ZERO))
 				var spot := _heading(2.1 * float(i) + rng.randf_range(-0.3, 0.3)) * (0.0 if i == 0 else 0.3)
 				var lean := _heading(rng.randf_range(0.0, TAU)) * rng.randf_range(0.15, 0.3)
 				_add_ice(shape, rng, paint, piece, spot + Vector3(0.0, tall * 0.5 - 0.04, 0.0), lean, Vector3.ZERO)
 		2:
-			var fin := _hew(rng, Vector3(0.42, 0.56, 0.16), 0.14, 1, 2)
+			var fin := _hew(rng, paint, Vector3(0.42, 0.56, 0.16), 0.14, 1, 2)
 			fin.chip(Vector3(0.8, 1.0, 0.0), 0.3)
 			_add_ice(shape, rng, paint, fin, Vector3(0.0, 0.46, 0.0), Vector3(0.1, 0.0, 0.25), Vector3(0.5, 1.0, 0.1))
 	# However it broke, the highest corner is at 1
