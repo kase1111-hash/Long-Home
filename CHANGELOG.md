@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (the camera)
+
+- Looking down a slope of 25 degrees and more, the bottom of the screen could show the grey void
+  under the snow: the camera sat a hand's breadth off the ground. It now keeps 0.35 m over the
+  terrain, and comes in toward the climber where a ridge or a wall is in the way.
+- The same void showed beside walls of 60 degrees and more, on a rappel and in crevasses, and the
+  view could swing right round there. The camera now keeps out of the rock to every side, looks
+  over the other shoulder where a wall leaves no room behind the usual one, and passes over the
+  climber's helmet instead of through them.
+- `tests/test_camera.gd` checks the camera on slopes and walls, and looking round beside them.
+
 ### Added (the climber)
 
 - **A new climber**, jointed from the toes to the fingers, in place of the capsules. They walk
