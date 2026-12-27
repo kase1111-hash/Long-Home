@@ -31,6 +31,24 @@ const HEEL := 0.055
 ## Seconds a shuffling step takes when it is not the speed that times it
 const SHUFFLE_TIME := 0.36
 
+## Seconds a walking step takes when it comes out of turn
+const HURRIED_TIME := 0.20
+
+## How much faster than the ground goes by the stride runs to catch up with a
+## foot that is ahead of it (strides/s)
+const HURRIED_STRIDE := 2.0
+
+## How fast the feet follow a turn (rad/s)
+const COURSE_RATE := 12.0
+
+## The furthest a step goes down (m), and how far above the climber's ground a
+## foot can stay behind
+const STEP_DOWN := 0.30
+const STAYS_ABOVE := 0.25
+
+## How much further than half its stride a foot can be from the climber (m)
+const STAYS_BEHIND := 0.14
+
 
 ## One foot's place in the world, and on its way to the next
 class Step:
@@ -47,6 +65,8 @@ class Step:
 	var next_normal := Vector3.UP
 	## Down: metres walked since
 	var walked := 0.0
+	## In the air when the climber set off: its way changes little by little
+	var taken_over := false
 
 
 var steps: Array[Step] = [Step.new(), Step.new()]
@@ -63,6 +83,12 @@ var _pace := 0.0
 var _swing_arms := 0.0
 var _placed := false
 var _stood := 0.0
+
+## The way the feet are heading, as a yaw
+var _course := 0.0
+## How far the hips have come to rest over the middle of both feet: 0 walking, 1
+## standing
+var _settled := 1.0
 
 ## On a slope the axe is a stick: where its spike stands (world), or where it was
 ## pulled out and how far it is on its way to the next place
@@ -85,7 +111,9 @@ func enter(sense: ClimberSense, _shown: ClimberPose) -> void:
 
 func ease_in(_sense: ClimberSense, before: ClimberSense.Activity) -> float:
 	match before:
-		ClimberSense.Activity.ARREST, ClimberSense.Activity.TUMBLE, ClimberSense.Activity.CRASHED, \
+		ClimberSense.Activity.ARREST:
+			return 1.2
+		ClimberSense.Activity.TUMBLE, ClimberSense.Activity.CRASHED, \
 		ClimberSense.Activity.BURIED, ClimberSense.Activity.LIE:
 			return 0.75
 		ClimberSense.Activity.GLISSADE, ClimberSense.Activity.GEAR, ClimberSense.Activity.ANCHOR:
@@ -163,8 +191,10 @@ func _measure_stride(sense: ClimberSense) -> void:
 
 ## The foot that is furthest behind goes first
 func _set_off(sense: ClimberSense, ahead: Vector3) -> void:
+	_course = atan2(-ahead.x, -ahead.z)
 	for side in 2:
 		if not steps[side].down:
+			steps[side].taken_over = true
 			stride = fposmod(_duty + steps[side].progress * (1.0 - _duty) - 0.5 * side, 1.0)
 			return
 	var left := (steps[0].at - sense.place.origin).dot(ahead)
@@ -175,22 +205,49 @@ func _set_off(sense: ClimberSense, ahead: Vector3) -> void:
 func _walk(sense: ClimberSense, level: Vector3) -> void:
 	var gone := Vector2(sense.moved.x, sense.moved.z).length()
 	stride = fposmod(stride + gone / _length, 1.0)
-	var ahead := level.normalized() if level.length_squared() > 0.0001 else -sense.place.basis.z
+	# Quickly, but not at once: a foot in the air would be thrown from one side
+	# of the climber to the other when they turn back
+	if level.length_squared() > 0.01:
+		var off := wrapf(atan2(-level.x, -level.z) - _course, -PI, PI)
+		_course += clampf(off, -COURSE_RATE * sense.delta, COURSE_RATE * sense.delta)
+	var ahead := Vector3(-sin(_course), 0.0, -cos(_course))
 	for side in 2:
 		var step := steps[side]
 		var phase := fposmod(stride + 0.5 * side, 1.0)
 		if step.down:
 			step.walked += gone
 			var late := phase >= _duty
-			# Left behind by a turn or a jolt: lift it early
-			var away := step.at - sense.place.origin
-			if late or (Vector2(away.x, away.z).length() > 0.62 and steps[1 - side].down):
+			if late or _left_behind(sense, step, ahead):
 				_lift(step)
 		if not step.down:
-			step.progress = maxf(step.progress, (phase - _duty) / (1.0 - _duty)) if phase >= _duty else 1.0
+			# Timed by the stride. Out of turn, by the clock: down before its turn
+			# comes, or as far as beside the other leg to wait for the stride there
+			var by_stride := (phase - _duty) / (1.0 - _duty)
+			if by_stride < step.progress:
+				var by_clock := step.progress + sense.delta / HURRIED_TIME
+				if by_stride >= 0.0 and step.progress > 0.5:
+					# Further on than its turn: the stride hurries after it, so that
+					# both come to the end together
+					var to_go := maxf((1.0 - by_stride) * (1.0 - _duty), 0.0001)
+					var share := minf(sense.delta * HURRIED_STRIDE / to_go, (by_clock - step.progress) / (1.0 - step.progress))
+					share = minf(share, 1.0)
+					stride = fposmod(stride + to_go * share, 1.0)
+					by_stride = lerpf(step.progress, 1.0, share)
+				else:
+					by_stride = minf(by_clock, 1.0 if by_stride < 0.0 else 0.5)
+			step.progress = by_stride
 			_aim_ahead(sense, side, ahead, (1.0 - step.progress) * (1.0 - _duty) * _length + _duty * _length * 0.5)
-			if step.progress >= 1.0:
+			if step.progress > 0.999:
 				_put_down(sense, side)
+
+
+## By a turn or a jolt: further away than a stride ever leaves a foot. Or up on
+## an edge the climber has gone over.
+func _left_behind(sense: ClimberSense, step: Step, ahead: Vector3) -> bool:
+	var away := step.at - sense.place.origin
+	if Vector2(away.x, away.z).length() > _duty * _length * 0.5 + STAYS_BEHIND:
+		return true
+	return away.dot(ahead) < 0.0 and away.y + sense.height > STAYS_ABOVE
 
 
 ## Standing: bring a foot home when it is out of place, one at a time
@@ -199,8 +256,9 @@ func _shuffle(sense: ClimberSense) -> void:
 		var step := steps[side]
 		if not step.down:
 			step.progress += sense.delta / SHUFFLE_TIME
-			step.next_at = _home(sense, side)
-			step.next_yaw = _home_yaw(sense, side)
+			# (one that was nearly down when they stopped comes down there first)
+			step.next_at = step.next_at.move_toward(_home(sense, side), sense.delta * 2.5)
+			_turn_home(sense, side)
 			_feel_ground(sense, step)
 			if step.progress >= 1.0:
 				_put_down(sense, side)
@@ -219,6 +277,7 @@ func _shuffle(sense: ClimberSense) -> void:
 
 func _lift(step: Step) -> void:
 	step.down = false
+	step.taken_over = false
 	step.progress = 0.0
 	step.next_at = step.at
 	step.next_yaw = step.yaw
@@ -242,12 +301,42 @@ func _aim_ahead(sense: ClimberSense, side: int, ahead: Vector3, lead: float) -> 
 	var step := steps[side]
 	var right := sense.place.basis.x
 	var track := HALF_TRACK + 0.05 * sense.unsteady + 0.03 * ramp(0.25, 0.55, sense.slope)
-	var at := sense.place.origin + ahead * lead + right * (track * ClimberPose.SIDE[side])
-	var model_at := sense.to_model(at)
-	model_at.y = sense.ground_at(model_at)
-	step.next_at = sense.to_world(model_at)
-	step.next_yaw = _home_yaw(sense, side)
+	var beside := right * (track * ClimberPose.SIDE[side])
+	var under := -sense.height
+	var model_at := _ground_by(sense, beside + ahead * lead)
+	if under - model_at.y > STEP_DOWN:
+		# Over an edge, a shorter step: the other leg can only bend so far. Along
+		# one, not as far out to the side either.
+		var aside := under - _ground_by(sense, beside).y
+		if aside < STEP_DOWN:
+			lead *= (STEP_DOWN - aside) / (under - model_at.y - aside)
+		else:
+			lead = 0.0
+			beside *= STEP_DOWN / aside
+		model_at = _ground_by(sense, beside + ahead * lead)
+	var goal := sense.to_world(model_at)
+	if step.taken_over:
+		var so_far := (step.next_at + Vector3(sense.moved.x, 0.0, sense.moved.z)).move_toward(goal, sense.delta * 2.5)
+		step.taken_over = so_far != goal
+		goal = sense.to_world(_ground_by(sense, so_far - sense.place.origin))
+	step.next_at = goal
+	_turn_home(sense, side)
 	_feel_ground(sense, step)
+
+
+## The ground this far from the climber (`off` as the world has it), in the
+## model's space
+func _ground_by(sense: ClimberSense, off: Vector3) -> Vector3:
+	var model_at := sense.to_model(sense.place.origin + off)
+	model_at.y = sense.ground_at(model_at)
+	return model_at
+
+
+## Toes the way the climber faces by now: the shorter way round when the foot was
+## lifted, and on round that way, however far they turn meanwhile
+func _turn_home(sense: ClimberSense, side: int) -> void:
+	var step := steps[side]
+	step.next_yaw += wrapf(_home_yaw(sense, side) - step.next_yaw, -PI, PI)
 
 
 func _feel_ground(sense: ClimberSense, step: Step) -> void:
@@ -284,7 +373,7 @@ func _pose_feet(sense: ClimberSense, out: ClimberPose) -> void:
 		else:
 			var t := step.progress
 			at = step.at.lerp(step.next_at, t * t * (3.0 - 2.0 * t))
-			yaw = lerp_angle(step.yaw, step.next_yaw, t)
+			yaw = lerpf(step.yaw, step.next_yaw, t)
 			normal = step.normal.slerp(step.next_normal, t) if not step.normal.is_equal_approx(step.next_normal) else step.normal
 			var reach := Vector2(step.next_at.x - step.at.x, step.next_at.z - step.at.z).length()
 			var high := clampf(0.035 + 0.075 * reach + 0.09 * soft + 0.10 * maxf(sense.slope - 0.3, 0.0), 0.03, 0.24)
@@ -323,12 +412,15 @@ func _pose_body(sense: ClimberSense, out: ClimberPose) -> void:
 	var bob := -0.017 * cos(2.0 * turn) * brisk
 	var sway := -sin(turn) * 0.022 * gait * (1.0 + 0.6 * sense.fatigue)
 	out.hips_at = Vector3(sway, ground + HIP_HEIGHT - crouch, 0.0)
+	var at_rest := 0.0 if _walking else 1.0
+	_settled = at_rest if sense.jumped else lerpf(_settled, at_rest, 1.0 - exp(-sense.delta * 8.0))
+	out.hips_at.x += between.x * 0.8 * _settled
+	out.hips_at.z += between.z * 0.8 * _settled
 	if not _walking:
 		# Weight on one leg, now and then on the other
 		var weight := signf(sin(sense.clock * 0.23 + 0.6)) * ramp(0.0, 1.0, absf(sin(sense.clock * 0.23 + 0.6)) * 2.5)
 		weight *= ramp(0.6, 2.4, _stood) * (1.0 - steep)
-		out.hips_at.x += lerpf(0.0, between.x, 0.8) + 0.030 * weight
-		out.hips_at.z += between.z * 0.8
+		out.hips_at.x += 0.030 * weight
 		out.hips = ClimberPose.turned(0.0, 0.0, 0.045 * weight)
 		out.spine = ClimberPose.turned(0.0, 0.0, -0.055 * weight)
 	out.hips_at.y = minf(out.hips_at.y, model.rig.reachable_hips(out))

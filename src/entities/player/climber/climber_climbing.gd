@@ -69,6 +69,9 @@ const WALL_BEHIND := 1.2
 const WALL_POINTS := 30
 const WALL_STEP := 0.15
 
+## Level metres from the feet to the ground in front of the chest
+const CHEST_AT := 0.7
+
 const LEFT := ClimberPose.LEFT
 const RIGHT := ClimberPose.RIGHT
 
@@ -113,6 +116,8 @@ class Hold:
 	var rested := 1.0
 	## Hands: metres the arm is too short for the hold
 	var short_by := 0.0
+	## Hands: where it is right now, on its way too
+	var now := Spot.new()
 
 
 # =============================================================================
@@ -157,11 +162,11 @@ var _axe_side := RIGHT
 var _passing := 1.0
 
 ## In a crevasse: the wall ahead, as metres ahead of the climber and height in
-## their space, and how far ahead their feet are on it; how far they have got up
-## from their knees at the top
+## their space, and how far ahead their feet are on it
 var _on_ice := false
 var _wall := PackedVector2Array()
 var _wall_feet := 0.0
+## Facing in, at the top: how far they have got up from hands and knees
 var _risen := 0.0
 
 ## The hips where they would like to be, and where the legs let them be
@@ -233,9 +238,13 @@ func pose(sense: ClimberSense, out: ClimberPose) -> void:
 
 func _read_face(sense: ClimberSense) -> void:
 	_normal = sense.normal
-	_angle = clampf(sense.slope, 0.45, 1.2)
 	if sense.downhill != Vector3.ZERO:
 		_uphill = -sense.downhill
+	# A cell's slope is an average: at the upper edge of a face there is less of it
+	# in front of the climber, and in the end nothing for the hands to hold
+	var ahead := atan2(sense.ground_at(_uphill * CHEST_AT) - sense.ground_at(Vector3.ZERO), CHEST_AT)
+	_angle = clampf(minf(sense.slope, ahead), 0.45, 1.2)
+	_risen = 1.0 - ramp(0.40, 0.56, ahead)
 	_across = Vector3(-_uphill.z, 0.0, _uphill.x)
 	_along = (_uphill * cos(_angle) + Vector3.UP * sin(_angle)).normalized()
 	_base = -_normal * (sense.height * _normal.y)
@@ -408,7 +417,8 @@ func _fly(sense: ClimberSense, hold: Hold, is_hand: bool, side: int) -> void:
 		hold.down = true
 		hold.rested = 0.0
 		hold.here.copy(hold.next)
-		if not is_hand and planted.is_valid():
+		# On the ice GearAudioManager plays the axe and the points
+		if not is_hand and not _on_ice and planted.is_valid():
 			planted.call(side)
 
 
@@ -457,6 +467,7 @@ func _take_over(sense: ClimberSense, shown: ClimberPose) -> void:
 		hand.here.at = sense.to_world(fist.origin)
 		hand.here.turn = sense.place.basis.get_rotation_quaternion() * fist.basis.get_rotation_quaternion()
 		hand.here.grip = 0.0
+		hand.now.copy(hand.here)
 		if not hand.loose:
 			hand.down = false
 			hand.progress = 0.15
@@ -489,21 +500,23 @@ func _find_foothold(sense: ClimberSense, side: int, lead: Vector3) -> void:
 	# gives, the uphill edge in the snow. Toes a little down the slope.
 	var above := s * clampf(_uphill.x * 3.0, -1.0, 1.0)
 	var side_at := _base + lead + _uphill * (HALF_STEP * above) + Vector3(0.0, 0.0, 0.045 * above)
-	var facing_at := _base + lead + _across * (HALF_STANCE * s) + _uphill * (TOE_REACH * 0.62)
+	var points := _into * (1.0 - _risen)
+	var facing_at := _base + lead + _across * (HALF_STANCE * s) + _uphill * (TOE_REACH * 0.62 * points)
 	var at := side_at.lerp(facing_at, _into)
 	at.y = sense.ground_at(at)
 	var normal := sense.normal_at(at)
 	var flat := Quaternion.IDENTITY.slerp(Quaternion(Vector3.UP, normal), 0.62)
 	var toes_down := (0.16 if above > 0.0 else 0.34) * signf(_uphill.x)
 	var side_turn := flat * Quaternion(Vector3.UP, toes_down)
-	# Facing it: straight in, heels a little low
+	# Facing it: straight in, heels a little low; flat again on the top of it
 	var heading := atan2(-_uphill.x, -_uphill.z) - 0.10 * s
 	var toes_up := 0.08 + 0.22 * (1.0 - ramp(0.70, 0.95, _angle))
 	var facing_turn := Quaternion(Vector3.UP, heading) * Quaternion(Vector3.RIGHT, toes_up)
+	facing_turn = facing_turn.slerp(flat * Quaternion(Vector3.UP, heading), _risen)
 	_spot.turn = side_turn.slerp(facing_turn, _into)
-	_spot.at = at + _spot.turn * Vector3(0.0, 0.0, TOE_REACH * _into) - normal * 0.012 * (1.0 - _into)
-	_spot.out = normal.lerp(_spot.turn * Vector3(0.0, 0.30, 1.0), _into).normalized()
-	_spot.clear = lerpf(0.085, 0.10 if sense.footwear == GameEnums.Footwear.CRAMPONS else 0.17, _into)
+	_spot.at = at + _spot.turn * Vector3(0.0, 0.0, TOE_REACH * points) - normal * 0.012 * (1.0 - points)
+	_spot.out = normal.lerp(_spot.turn * Vector3(0.0, 0.30, 1.0), points).normalized()
+	_spot.clear = lerpf(0.085, 0.10 if sense.footwear == GameEnums.Footwear.CRAMPONS else 0.17, points)
 	_spot.grip = 0.0
 
 
@@ -560,11 +573,11 @@ func _find_handhold(sense: ClimberSense, side: int, lead: Vector3) -> void:
 # THE AXE FROM HAND TO HAND
 # =============================================================================
 
-## Side-on, a hand that has nothing to hold is in the air
+## Side-on, and on top of the face, a hand that has nothing to hold is in the air
 func _is_loose(sense: ClimberSense, side: int) -> bool:
-	if _on_ice:
+	if _into >= 0.5:
 		return _risen > 0.35
-	return _into < 0.5 and not (sense.has_axe and side == _axe_side)
+	return not (sense.has_axe and side == _axe_side)
 
 
 ## Side-on the axe belongs in the uphill hand
@@ -583,6 +596,10 @@ func _choose_axe_hand(sense: ClimberSense) -> void:
 			hand.down = false
 			hand.progress = 0.2
 			hand.seconds = 0.55
+		elif loose and not hand.loose and not hand.down:
+			# Called off on its way: on from where it has got to
+			hand.here.copy(hand.now)
+			hand.down = true
 		hand.loose = loose
 
 
@@ -593,7 +610,7 @@ func _pose_loose_hand(sense: ClimberSense, side: int) -> void:
 	var sway := 0.05 * sin(TAU * beat * 2.0) * _going
 	var at := _belt + Vector3(s * (0.42 + 0.10 * sense.unsteady), 0.03 + 0.08 * sense.unsteady, -0.16 + sway)
 	var turn := ClimberPose.hand_turn(side, Vector3(-s * 0.35, 0.25, -1.0), Vector3(s * 0.75, -0.55, -0.35))
-	if _on_ice and side == _axe_side:
+	if _risen > 0.35 and sense.has_axe and side == _axe_side:
 		# Up on the snow again: the axe hangs like a stick
 		at = _belt + Vector3(s * 0.30, -0.08, -0.06)
 		turn = Quaternion(Vector3.UP, 0.15)
@@ -657,8 +674,7 @@ func _hips_facing_in() -> Vector2:
 		# Off a wall that stands upright; bent double over the edge at its top
 		hips = hips.lerp(Vector2(-0.13, 0.85), ramp(1.10, 1.55, _angle))
 		hips = hips.lerp(Vector2(0.10, 0.64), ramp(0.80, 0.35, _angle))
-		hips = hips.lerp(Vector2(0.0, 0.94), _risen)
-	return hips
+	return hips.lerp(Vector2(0.0, 0.94), _risen)
 
 
 ## Facing in: how far the back leans toward the slope (radians)
@@ -667,8 +683,7 @@ func _lean_facing_in() -> float:
 	if _on_ice:
 		lean = lerpf(lean, 0.03, ramp(1.10, 1.55, _angle))
 		lean = lerpf(lean, 1.12, ramp(0.80, 0.35, _angle))
-		lean = lerpf(lean, 0.20, _risen)
-	return lean
+	return lerpf(lean, 0.20, _risen)
 
 
 func _pose_body(sense: ClimberSense, out: ClimberPose) -> void:
@@ -881,14 +896,19 @@ func _pose_hands(sense: ClimberSense, out: ClimberPose) -> void:
 			# Swung from the wrist and elbow: the head goes back furthest
 			if grip > DAGGER_GRIP * 2.0:
 				turn = turn * Quaternion(Vector3.RIGHT, 0.95 * ramp(0.30, 0.68, t) * _off_the_snow(t))
+		hold.now.at = at
+		hold.now.turn = turn
+		hold.now.grip = grip
 		hand.at = sense.to_model(at)
 		hand.turn = turn_back * turn
 		hand.fixed = 1.0
-		# Past the shoulder at an arm's width, not through it
+		# Past the shoulder at an arm's width, not through it: round the front
 		var from_shoulder := _wrist(hand, side) - _shoulder(out, side)
 		var room := 0.21 if hold.down else lerpf(0.21, 0.27, _off_the_snow(hold.progress))
-		if from_shoulder.length() < room:
-			hand.at += from_shoulder.normalized() * (room - from_shoulder.length())
+		var inside := room - from_shoulder.length()
+		if inside > 0.0:
+			var ahead := out.hips * out.spine * out.chest * Vector3(0.0, 0.0, -inside)
+			hand.at += (from_shoulder + ahead).normalized() * room - from_shoulder
 		hold.short_by = from_shoulder.length() - ARM
 		_elbows[side] = _elbows[side].lerp(_elbow_side(out, side, hand), elbows_follow)
 		hand.elbow = _elbows[side]

@@ -405,6 +405,8 @@ func _check_live(terrain: Object) -> void:
 			for _f in range(10):
 				await physics_frame
 
+	await _check_free_when_it_settles(terrain, system, player)
+
 	# --- Natural releases and a serac fall
 	_place(player, terrain, Vector2(terrain.start_position.x, terrain.start_position.z))
 	var released := []
@@ -612,6 +614,47 @@ func _crack_pieces(system: Object) -> PackedVector3Array:
 			ends.append((verts[i] + verts[i + 5]) * 0.5)
 			ends.append((verts[i + 1] + verts[i + 2]) * 0.5)
 	return ends
+
+
+## Out of the slide, but where its debris comes to rest: the climber is lifted
+## onto it, and stays there
+func _check_free_when_it_settles(terrain: Object, system: Object, player: CharacterBody3D) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 3
+	var spot := Vector2.INF
+	var flow: Object = null
+	var deepest := 0.0
+	for _attempt in range(12):
+		flow = system._build_flow(system.field.pick_start(rng, 0.0), true, 120)
+		if flow == null:
+			continue
+		flow.run_to_end(terrain, 0.05)
+		deepest = 0.0
+		for key in flow.deposit:
+			var at: Vector2 = flow.deposit_point(key)
+			var cell: Object = terrain.get_cell_at(Vector3(at.x, 0, at.y))
+			if cell != null and cell.slope_angle < 30.0 and flow.debris_depth(key) > deepest:
+				deepest = flow.debris_depth(key)
+				spot = at
+		if deepest > 1.0:
+			break
+	_expect(deepest > 1.0, "a slide that comes to rest on gentle ground (%.1f m deep)" % deepest)
+	_place(player, terrain, spot)
+	player.change_state(_enums.PlayerMovementState["STANDING"])
+	for _f in range(5):
+		await physics_frame
+	var before: float = terrain.get_height_at(player.global_position)
+	system._finish_flow(flow)
+	terrain.flush_pending_meshes()
+	var rose: float = terrain.get_height_at(player.global_position) - before
+	var lowest := INF
+	var falls := false
+	for _f in range(60):
+		await physics_frame
+		lowest = minf(lowest, player.global_position.y - terrain.get_height_at(player.global_position))
+		falls = falls or player.current_state == _enums.PlayerMovementState["FALLING"]
+	_expect(rose > 0.5 and lowest > -0.1 and not falls,
+		"debris that settles where the climber stands lifts them onto it (%.1f m up, %.2f m over the snow at least)" % [rose, lowest])
 
 
 ## Wait until the climber is out of the snow (or the run ends); returns the

@@ -109,6 +109,8 @@ func pose(sense: ClimberSense, out: ClimberPose) -> void:
 ## Things shown by this class alone
 func _put_away() -> void:
 	model.show_prop(&"gear_ski", &"")
+	model.show_prop(&"gear_crampon_left", &"")
+	model.show_prop(&"gear_crampon_right", &"")
 
 
 ## Where the feet are when the climber stops: that is where they stay until they
@@ -435,7 +437,8 @@ func _plan_axe(sense: ClimberSense) -> void:
 			_axe_place = axe_in_ground(sense, 0.46, -0.02)
 			_axe_stands = true
 		ClimberSense.Activity.LIE:
-			_axe_stands = true
+			# (on boards it is on the pack, and there it stays)
+			_axe_stands = not _on_boards(sense)
 
 
 # =============================================================================
@@ -704,7 +707,9 @@ func _strap_crampons(sense: ClimberSense, out: ClimberPose, on: bool, air: float
 		_kneel_at_boot(sense, _two, first_down, 0.0, on, air)
 		_move_over(out, _one, _two, through / 0.10, front)
 	elif through < 0.47:
-		_kneel_at_boot(sense, out, first_down, (through - 0.10) / 0.37, on, air)
+		# There is nothing to strap on until it has come off the pack
+		var works := (through - 0.20) / 0.27 if on else (through - 0.10) / 0.37
+		_kneel_at_boot(sense, out, first_down, maxf(works, 0.0), on, air)
 	elif through < 0.56:
 		_kneel_at_boot(sense, _one, first_down, 1.0, on, air)
 		_kneel_at_boot(sense, _two, front, 0.0, on, air)
@@ -712,15 +717,15 @@ func _strap_crampons(sense: ClimberSense, out: ClimberPose, on: bool, air: float
 		_move_over(out, _one, _two, change, first_down)
 		out.hips_at.y += 0.13 * sin(PI * change)
 	elif through < 0.87:
-		_kneel_at_boot(sense, out, front, (through - 0.56) / 0.31, on, air)
+		# Nor anything left to do with both on the snow, to be packed away
+		_kneel_at_boot(sense, out, front, minf((through - 0.56) / (0.31 if on else 0.20), 1.0), on, air)
 	else:
 		_kneel_at_boot(sense, _one, front, 1.0, on, air)
 		_stand_ready(sense, _two, air)
 		_move_over(out, _one, _two, clampf((through - 0.87) / 0.075, 0.0, 1.0), front)
 		_stamp(sense, out, (through - 0.945) / 0.055)
 	out.hips_at.y = minf(out.hips_at.y, model.rig.reachable_hips(out))
-	if on and through < 0.90:
-		_carry_crampons(sense, out, through, front)
+	_carry_crampons(sense, out, through, front, on)
 	_leave_axe_beside(sense, out, through)
 
 
@@ -821,35 +826,62 @@ func _work_at_boot(sense: ClimberSense, out: ClimberPose, boot_side: int, throug
 		hand.curl = 0.62 + 0.22 * sin(sense.clock * quick * 0.61 + 1.7 * side)
 
 
-## The pair of crampons: off the pack, down beside the boot, and over to the other
-func _carry_crampons(sense: ClimberSense, out: ClimberPose, through: float, front: int) -> void:
-	var beside := _crampons_beside(sense, front)
-	if through > 0.47:
-		beside = beside.interpolate_with(_crampons_beside(sense, 1 - front), ramp(0.48, 0.57, through))
-		beside.origin.y += 0.10 * sin(PI * ramp(0.48, 0.57, through))
+## The pair comes off the pack and down on the snow between the boots. From there
+## each crampon goes under its boot, and off again the same way back.
+func _carry_crampons(sense: ClimberSense, out: ClimberPose, through: float, front: int, on: bool) -> void:
+	const TAKES := 0.05
+	var between := _crampon_between(sense)
+	for side in 2:
+		var first := side == front
+		var goes := (through - (0.215 if first else 0.585)) / TAKES if on \
+				else 1.0 - (through - (0.39 if first else 0.715)) / TAKES
+		_crampon_to_boot(out, side, clampf(goes, 0.0, 1.0), between)
+	# When it is as far with the pair as in putting them on: laid down at 0.215
+	var at := through if on else 0.215 - (through - 0.765) * 0.96
+	if at > 0.245:
+		return
+	var bundle := between * Transform3D(Basis(Vector3.RIGHT, -PI * 0.5), Vector3(0.0, 0.035, -0.06))
 	var hand := out.hands[ClimberPose.LEFT]
-	if through < 0.24:
-		# Back to the pack for them, round the side, and to the front again
-		var chest := chest_of(out)
-		var back := ramp(0.02, 0.09, through) * (1.0 - ramp(0.12, 0.20, through))
-		var turn := chest.basis.get_rotation_quaternion()
-		bring(hand, back, chest * Vector3(-0.30, 1.13, 0.22), turn * ClimberPose.hand_turn(ClimberPose.LEFT,
-				Vector3(0.0, 0.3, -1.0), Vector3(0.7, -0.5, 0.4)), chest.basis * Vector3(-0.6, 0.3, 1.0), 0.8)
-		bring(hand, spell(through, 0.13, 0.245, 0.05), beside.origin + Vector3(0.0, 0.07, 0.0),
-				ClimberPose.hand_turn(ClimberPose.LEFT, Vector3(0.2, 0.0, -1.0), Vector3(0.1, -1.0, 0.0)),
-				Vector3(-0.9, 0.3, 0.4), 0.8)
-		if through < 0.10:
-			return
-		var carried := Transform3D(Basis(hand.turn), hand.at) * Transform3D(Basis(Vector3.RIGHT, PI * 0.5), Vector3(0.0, -0.05, 0.0))
-		beside = carried.interpolate_with(beside, ramp(0.17, 0.205, through))
-	set_down(out, ClimberPose.LEFT, &"crampons_stowed", beside)
+	# Back to the pack, round the side, and to the front
+	var chest := chest_of(out)
+	var back := ramp(0.02, 0.09, at) * (1.0 - ramp(0.12, 0.20, at))
+	var turn := chest.basis.get_rotation_quaternion()
+	bring(hand, back, chest * Vector3(-0.30, 1.13, 0.22), turn * ClimberPose.hand_turn(ClimberPose.LEFT,
+			Vector3(0.0, 0.3, -1.0), Vector3(0.7, -0.5, 0.4)), chest.basis * Vector3(-0.6, 0.3, 1.0), 0.8)
+	bring(hand, spell(at, 0.13, 0.245, 0.05), bundle.origin + Vector3(0.0, 0.07, 0.0),
+			ClimberPose.hand_turn(ClimberPose.LEFT, Vector3(0.2, 0.0, -1.0), Vector3(0.1, -1.0, 0.0)),
+			Vector3(-0.9, 0.3, 0.4), 0.8)
+	if at > 0.215:
+		return
+	model.show_prop(&"gear_crampon_left", &"")
+	model.show_prop(&"gear_crampon_right", &"")
+	if at < 0.10:
+		for foot in out.feet:
+			foot.crampon = ClimberPose.Crampon.STOWED
+		return
+	var carried := Transform3D(Basis(hand.turn), hand.at) * Transform3D(Basis(Vector3.RIGHT, PI * 0.5), Vector3(0.0, -0.05, 0.0))
+	set_down(out, ClimberPose.LEFT, &"crampons_stowed", carried.interpolate_with(bundle, ramp(0.17, 0.205, at)))
 
 
-func _crampons_beside(sense: ClimberSense, boot_side: int) -> Transform3D:
-	var s := ClimberPose.SIDE[boot_side]
-	var at := _on_ground(sense, 0.29 * s, -0.36)
-	var turn := Quaternion(Vector3.UP, sense.normal_at(at)) * Quaternion(Vector3.UP, 0.3 * s) * Quaternion(Vector3.RIGHT, -PI * 0.5)
-	return Transform3D(Basis(turn), at + Vector3(0.0, 0.035, 0.0))
+## A crampon on its way from the snow (0) to the boot (1), which is lifted for it
+func _crampon_to_boot(out: ClimberPose, side: int, goes: float, between: Transform3D) -> void:
+	var foot := out.feet[side]
+	var key: StringName = &"gear_crampon_left" if side == ClimberPose.LEFT else &"gear_crampon_right"
+	if goes >= 1.0:
+		foot.crampon = ClimberPose.Crampon.ON
+		model.show_prop(key, &"")
+		return
+	foot.crampon = ClimberPose.Crampon.OUT
+	var under := Transform3D(Basis(foot.turn), foot.at)
+	model.show_prop(key, &"crampon_left" if side == ClimberPose.LEFT else &"crampon_right",
+			between.interpolate_with(under, ramp(0.15, 0.80, goes)))
+	foot.at.y += 0.06 * spell(goes, 0.0, 1.0, 0.25)
+
+
+## Where a crampon lies: between the boots, its points in the snow
+func _crampon_between(sense: ClimberSense) -> Transform3D:
+	var at := _on_ground(sense, 0.0, -0.30)
+	return Transform3D(Basis(Quaternion(Vector3.UP, sense.normal_at(at))), at)
 
 
 ## Into the snow on the way down, out of it on the way up
@@ -1208,6 +1240,9 @@ func _lie(sense: ClimberSense, out: ClimberPose) -> void:
 		_lie_on_side(sense, out, side, air, t)
 	if _axe_stands:
 		_drop_axe(sense, out, t)
+	elif sense.footwear == GameEnums.Footwear.SKIS:
+		for hand in 2:
+			_drop_pole(sense, out, hand, side, t)
 
 
 ## Sitting back on the heels, the head down; `gives` 0-1: over onto one arm
@@ -1296,6 +1331,21 @@ func _onto_slope(sense: ClimberSense) -> Transform3D:
 	var dz := sense.ground_at(Vector3(0.0, 0.0, HALF)) - sense.ground_at(Vector3(0.0, 0.0, -HALF))
 	var normal := Vector3(-dx, 2.0 * HALF, -dz).normalized()
 	return Transform3D(Basis(Quaternion(Vector3.UP, normal)), _on_ground(sense, 0.0, 0.0))
+
+
+## A pole slips out of its hand: ahead of the climber on the side they go down on,
+## behind them on the other, clear of the skis
+func _drop_pole(sense: ClimberSense, out: ClimberPose, hand_side: int, down: int, t: float) -> void:
+	var s := ClimberPose.SIDE[down]
+	var grip := _on_ground(sense, 0.50 * s, -0.74) if hand_side == down else _on_ground(sense, -0.22 * s, 0.62)
+	var tip := _on_ground(sense, 1.62 * s, -0.60) if hand_side == down else _on_ground(sense, -0.96 * s, 1.52)
+	var up := tip.direction_to(grip)
+	var side_on := up.cross(sense.normal_at(grip)).normalized()
+	var lies := Transform3D(Basis(side_on, up, side_on.cross(up)), grip + Vector3(0.0, 0.03, 0.0))
+	var hand := out.hands[hand_side]
+	var held := out.figure * Transform3D(Basis(hand.turn), hand.at) * ClimberProps.UPRIGHT
+	var late := 0.15 * float(hand_side)
+	set_down(out, hand_side, &"pole", held.interpolate_with(lies, ramp(0.30 + late, 0.85 + late, t)))
 
 
 ## The axe slips out of the hand and lies in the snow

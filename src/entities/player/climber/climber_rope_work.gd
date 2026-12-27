@@ -63,7 +63,9 @@ const THROWS := 0.63
 const TURNS_BACK := 0.68
 const STOWS_AXE := 0.89
 
-## Taking it apart, 0-1: when the hand is back on the axe
+## Taking it apart, 0-1: an axe still in the hand stands in the snow; the hand
+## is back on it
+const PUTS_AXE := 0.12
 const TAKES_AXE := 0.57
 
 ## The rope hangs down this far below the climber, if it is as long (m)
@@ -84,6 +86,9 @@ enum Build {
 	CUT,    ## A trench round a block of snow
 	LOOP,   ## A sling over a horn, a boulder, a tree
 }
+
+## What the hands are at when they build one
+enum Job { NONE, PLACE, TEST, THREAD, THROW, STRIP }
 
 
 ## A foot's place in the world, and on its way to the next
@@ -108,6 +113,8 @@ var _other_strand: ClimberRope
 var _heap: ClimberRope
 var _heap_coils := -1
 var _heap_at := Vector3.ZERO
+## and how far from the camera: that says how thick it is drawn
+var _heap_seen_from := 0.0
 var _sling: ClimberRope
 var _peg: ClimberRope
 
@@ -130,6 +137,16 @@ var _want_yaw := 0.0
 var _want_shift := Vector3.ZERO
 ## 1 worked at on a knee, 0 standing
 var _kneels := 1.0
+var _job := Job.NONE
+## How far it was made, 0-1, before it was given up
+var _reached := 1.0
+## It is being taken apart
+var _strips := false
+## The one just tried did not hold: up again and on to the next. How many did not.
+var _moves_on := false
+var _failed := 0
+## The axe stands in the snow
+var _axe_stands_there := false
 
 ## The face the climber hangs on: normal (world), and metres from it to the
 ## origin
@@ -149,6 +166,9 @@ var _from := ClimberPose.new()
 var _mixed := ClimberPose.new()
 var _eased := 1.0
 var _ease_time := 1.0
+## Only the body above the feet is eased, from one job at the anchor to the next
+var _on_the_spot := false
+var _last := ClimberPose.new()
 
 ## How far the fists and the harness came out from where the last pose had them
 var _drift: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
@@ -180,6 +200,8 @@ func _new_rope(rope_name: String, colour: StringName, thick: float) -> ClimberRo
 func enter(sense: ClimberSense, shown: ClimberPose) -> void:
 	var going_on := _in_use and not sense.jumped
 	_eased = 1.0
+	_on_the_spot = false
+	_job = Job.NONE
 	if going_on:
 		_from.copy_from(shown)
 		_from.figure = sense.place_inverse * _last_place * shown.figure
@@ -231,6 +253,10 @@ func pose(sense: ClimberSense, out: ClimberPose) -> void:
 		ClimberSense.Activity.PULL_ROPE:
 			_pull_down(sense, out)
 	_ease_over(sense, out)
+	if sense.activity == ClimberSense.Activity.ANCHOR:
+		_last.copy_from(out)
+		if _axe_stands_there:
+			_leave_axe(sense, out, Transform3D(Basis(Vector3.UP, _want_yaw), _want_shift))
 	_remember(sense, out)
 	match sense.activity:
 		ClimberSense.Activity.ANCHOR:
@@ -246,8 +272,26 @@ func _ease_over(sense: ClimberSense, out: ClimberPose) -> void:
 	if _eased >= 1.0:
 		return
 	_eased = minf(_eased + sense.delta / _ease_time, 1.0)
+	if _on_the_spot:
+		_from.figure = out.figure
+		for side in 2:
+			_from.feet[side].at = out.feet[side].at
+			_from.feet[side].turn = out.feet[side].turn
 	_mixed.blend(_from, out, ramp(0.0, 1.0, _eased))
 	out.copy_from(_mixed)
+
+
+## The hands go over to another job at the anchor
+func _take_up(sense: ClimberSense, job: Job) -> void:
+	if job == _job:
+		return
+	if _job != Job.NONE and not sense.jumped:
+		_on_the_spot = _on_the_spot or _eased >= 1.0
+		_from.copy_from(_last)
+		_eased = 0.0
+		# Up from the ground with the loops they mean to throw
+		_ease_time = 0.8 if job == Job.THROW else 0.4
+	_job = job
 
 
 ## The rope has to go through the fists as they are shown, not as they were
@@ -322,6 +366,9 @@ func _put_down(sense: ClimberSense, side: int) -> void:
 	step.progress = 0.0
 	step.at = step.next_at
 	step.turn = step.next_turn
+	# On the rope GearAudioManager makes the sound of the steps, but not in a replay
+	if sense.activity == ClimberSense.Activity.RAPPEL and not sense.puppet:
+		return
 	if sense.delta > 0.0 and planted.is_valid():
 		planted.call(side)
 
@@ -429,6 +476,11 @@ static func _during(x: float, from: float, to: float, soft: float) -> float:
 # =============================================================================
 
 func _begin_anchor(sense: ClimberSense) -> void:
+	_moves_on = false
+	_failed = 0
+	_strips = false
+	_reached = 1.0 if sense.amount < 0.0 else 0.0
+	_axe_stands_there = false
 	_find_work(sense)
 	_down = 0.0
 	if sense.jumped:
@@ -461,6 +513,10 @@ func _find_work(sense: ClimberSense) -> void:
 			toward = flat.normalized()
 			away = flat.length()
 			height = clampf(at.y - sense.ground_at(at), 0.0, 0.9) + 0.12
+	elif _failed > 0:
+		# Nobody says where the next one is: a step to the side of the last
+		toward = uphill.rotated(Vector3.UP, 0.8 if _failed % 2 == 1 else -0.8)
+		away += 0.4
 	# Nobody kneels head down on a steep slope: across it at the most
 	var left := atan2(-toward.x, -toward.z)
 	var straight_up := atan2(-uphill.x, -uphill.z)
@@ -558,20 +614,29 @@ func _kneeling_homes(sense: ClimberSense, figure: Transform3D, incline: float) -
 
 func _make_anchor(sense: ClimberSense, out: ClimberPose) -> void:
 	var far := sense.amount
-	var stripping := far < 0.0
-	var made := clampf(far / MADE, 0.0, 1.0)
+	_strips = far < 0.0 or (_strips and far == 0.0)
+	if not _strips:
+		var now := clampf(far / MADE, 0.0, 1.0)
+		if now < _reached - 0.5:
+			_moves_on = true
+			_failed += 1
+		_reached = now
+	if _moves_on and _down <= 0.0:
+		_moves_on = false
+		_find_work(sense)
+	var made := _reached
 	var tested := clampf((far - MADE) / (TESTED - MADE), 0.0, 1.0)
 	var threaded := clampf((far - TESTED) / (1.0 - TESTED), 0.0, 1.0)
-	var stripped := 1.0 + far if stripping else 0.0
+	var stripped := 1.0 + far if _strips else 0.0
 
 	# Up again to throw the rope, facing down; then back to face the slope
 	var yaw := _want_yaw
 	var shift := _want_shift
-	var kneels := threaded < GETS_UP
-	if stripping:
-		made = 1.0
-		kneels = stripped < 0.62
-		if stripped > 0.68:
+	var kneels := threaded < GETS_UP and not _moves_on
+	var bare := _strips and _nothing_set()
+	if _strips:
+		kneels = stripped < 0.62 and not bare
+		if stripped > 0.68 or (bare and _down <= 0.0):
 			yaw = 0.0
 			shift = Vector3.ZERO
 	elif threaded > GETS_UP:
@@ -589,18 +654,35 @@ func _make_anchor(sense: ClimberSense, out: ClimberPose) -> void:
 	var pulls := _during(tested, 0.12, 0.30, 0.10) * 0.5 + _during(tested, 0.42, 0.94, 0.10)
 	var work := out.figure.affine_inverse() * (Transform3D(Basis(Vector3.UP, _want_yaw), _want_shift) * _work)
 	_get_down(sense, out, work, made, threaded, pulls)
-	if stripping:
+	var axe_left := _axe_is_left(made) and threaded <= 0.80
+	if _strips:
+		_take_up(sense, Job.STRIP)
+	if bare:
+		# Nothing to take apart: up again the way they got down
+		_place_anchor(sense, out, work, 0.0)
+		axe_left = false
+	elif _strips:
 		_strip(sense, out, work, stripped)
+		axe_left = stripped < TAKES_AXE and (axe_left or stripped >= PUTS_AXE)
 	elif tested <= 0.0:
+		_take_up(sense, Job.PLACE)
 		_place_anchor(sense, out, work, made)
 	elif threaded <= 0.0:
+		_take_up(sense, Job.TEST)
 		_test_anchor(sense, out, work, pulls)
 	elif threaded < GETS_UP + 0.02:
+		_take_up(sense, Job.THREAD)
 		_thread_rope(sense, out, work, threaded)
 	else:
+		_take_up(sense, Job.THROW)
 		_throw_rope(sense, out, threaded, Transform3D(Basis(Vector3.UP, _want_yaw), _want_shift))
-	if (_axe_is_left(made) or stripping) and stripped < TAKES_AXE and threaded <= 0.80:
-		_leave_axe(sense, out, Transform3D(Basis(Vector3.UP, _want_yaw), _want_shift))
+	# It stands until the hand has come back to it
+	_axe_stands_there = axe_left or (_axe_stands_there and _eased < 1.0)
+
+
+## Whether there would be nothing to take apart again
+func _nothing_set() -> bool:
+	return _reached <= (SWEPT + 0.02 if _build == Build.DRIVE or _build == Build.SCREW else IN + 0.06)
 
 
 ## The body between standing and kneeling, bent toward the work
@@ -720,11 +802,15 @@ func _rope_place(sense: ClimberSense, out: ClimberPose) -> Vector3:
 
 ## The spike in the snow on the right, the hand on the head
 func _lean_on_axe(sense: ClimberSense, out: ClimberPose, weight: float) -> void:
-	var head := out.figure.affine_inverse() * _axe_stands(sense, out.figure)
-	_reach(out, 1, head, Vector3(-0.2, 0.0, -1.0), Vector3(-0.1, -1.0, -0.2), weight, 0.8)
+	_hand_to_axe(sense, out, weight)
 	# Like a stick on the way there, upright once it stands
 	var upright := Quaternion.IDENTITY.slerp(out.hands[1].turn.inverse(), weight)
 	out.hold(1, &"axe", Transform3D(Basis(upright), Vector3.ZERO))
+
+
+func _hand_to_axe(sense: ClimberSense, out: ClimberPose, weight: float) -> void:
+	_reach(out, 1, out.figure.affine_inverse() * _axe_stands(sense, out.figure), Vector3(-0.2, 0.0, -1.0),
+			Vector3(-0.1, -1.0, -0.2), weight, 0.8)
 
 
 ## Where the head of the axe is when it stands in the snow, within reach of who
@@ -745,6 +831,9 @@ func _axe_is_left(made: float) -> bool:
 func _leave_axe(sense: ClimberSense, out: ClimberPose, to_work: Transform3D) -> void:
 	if not sense.has_axe:
 		return
+	for held in out.hands:
+		if held.holds == &"axe":
+			held.holds = &""
 	var side := 0 if out.hands[1].holds != &"" else 1
 	var hand := out.hands[side]
 	if hand.holds != &"":
@@ -785,11 +874,11 @@ func _hammer(sense: ClimberSense, out: ClimberPose, work: Vector3, weight: float
 	const BLOW := 0.70
 	var beat := sense.clock / BLOW
 	var bout := fposmod(beat, 5.5)
-	var t := fposmod(beat, 1.0)
+	var t := fposmod(bout, 1.0)
 	var hits := 1.0 if bout < 4.0 else 0.0
 	# Up slowly, down fast, and a moment's rest on the head of it
 	var up := (ramp(0.18, 0.68, t) - pow(ramp(0.70, 0.86, t), 2.0)) * hits
-	up *= 0.85 + 0.15 * sin(floorf(beat) * 2.3)
+	up *= 0.85 + 0.15 * sin((beat - t) * 2.3)
 	var off := ramp(4.0, 4.4, bout) * (1.0 - ramp(5.1, 5.5, bout))
 	var head := work + Vector3(0.0, 0.01 - 0.075 * ramp(SET, IN, made), 0.0)
 	var at := head + Vector3(0.07 + 0.09 * up, 0.035 + 0.34 * up, 0.21 + 0.05 * up) + Vector3(0.05, 0.10, 0.04) * off
@@ -932,7 +1021,9 @@ func _throw_rope(sense: ClimberSense, out: ClimberPose, threaded: float, to_work
 	var tie := out.hips_at + out.hips * (TIE_IN + Vector3(0.0, 0.05, -0.09))
 	var busy := 0.02 * sin(sense.clock * 4.1)
 	_reach(out, 0, tie + Vector3(-0.03, 0.10 + busy, -0.05), Vector3(0.2, 0.9, -0.5), Vector3(0.5, -0.2, -1.0), after)
-	_reach(out, 1, tie + Vector3(0.05, 0.01 - busy, 0.0), Vector3(-0.8, 0.4, -0.3), Vector3(-0.3, -0.7, -0.8), clips)
+	# The elbow comes down with the hand, to where ClimberRig puts it by itself
+	var elbow := out.hips * out.spine * out.chest * Vector3(0.45, -0.75, 0.55)
+	_reach(out, 1, tie + Vector3(0.05, 0.01 - busy, 0.0), Vector3(-0.8, 0.4, -0.3), Vector3(-0.3, -0.7, -0.8), clips, 1.0, elbow)
 	_look_at(out, tie, after)
 
 
@@ -946,6 +1037,9 @@ func _stow_axe(out: ClimberPose, threaded: float, stands: Vector3) -> void:
 	var thumb := Vector3(-0.2, 0.0, -1.0).lerp(Vector3(-0.2, 0.9, 0.5), lifts)
 	var fingers := Vector3(-0.1, -1.0, -0.2).lerp(Vector3(0.0, 0.5, 1.0), lifts)
 	_reach(out, 1, at, thumb, fingers, takes, 1.0, Vector3(0.6, -0.2, -0.6) * lifts)
+	if lifts >= 1.0:
+		# Down again round the shoulder, not through it
+		out.hands[1].at += Vector3(0.14, 0.0, -0.22) * sin(PI * takes)
 	var bend := takes * (1.0 - lifts) * near
 	out.hips_at.y -= 0.16 * bend
 	out.spine = out.spine * ClimberPose.turned(-0.45 * bend, 0.0, -0.15 * bend)
@@ -956,17 +1050,25 @@ func _stow_axe(out: ClimberPose, threaded: float, stands: Vector3) -> void:
 
 ## The same hands take it apart again: the sling, the piece, the axe
 func _strip(sense: ClimberSense, out: ClimberPose, work: Vector3, stripped: float) -> void:
-	_rig_sling(sense, out, work, _during(stripped, -0.1, 0.42, 0.06) * ramp(0.4, 1.0, _down), 1.0)
+	var slung := _reached >= IN + 0.06
+	if slung:
+		_rig_sling(sense, out, work, _during(stripped, -0.1, 0.42, 0.06) * ramp(0.4, 1.0, _down), 1.0)
 	var tug := 0.05 * sin(sense.clock * 9.0)
 	_reach(out, 0, work + Vector3(-0.02, 0.05 + tug, 0.06 + tug), Vector3(0.1, 1.0, -0.2), Vector3(0.4, -0.3, -1.0),
-			_during(stripped, 0.42, 0.60, 0.06))
+			_during(stripped, 0.42 if slung else PUTS_AXE, 0.60, 0.06))
 	var hip := out.hips_at + out.hips * Vector3(-0.21, -0.02, -0.04)
 	_reach(out, 0, hip, Vector3(0.6, 0.6, -0.4), Vector3(0.3, -0.9, -0.3), _during(stripped, 0.60, 0.78, 0.08), 0.7)
-	if sense.has_axe and stripped >= TAKES_AXE:
+	if not sense.has_axe:
+		return
+	if stripped >= TAKES_AXE:
 		_lean_on_axe(sense, out, 1.0 - ramp(0.62, 0.72, stripped))
-	elif sense.has_axe and stripped > TAKES_AXE - 0.10:
-		_reach(out, 1, out.figure.affine_inverse() * _axe_stands(sense, out.figure), Vector3(-0.2, 0.0, -1.0),
-				Vector3(-0.1, -1.0, -0.2), ramp(TAKES_AXE - 0.09, TAKES_AXE, stripped), 0.8)
+	elif stripped > TAKES_AXE - 0.10:
+		_hand_to_axe(sense, out, ramp(TAKES_AXE - 0.09, TAKES_AXE, stripped))
+	elif not _axe_is_left(_reached):
+		if stripped < PUTS_AXE:
+			_lean_on_axe(sense, out, 1.0)
+		else:
+			_hand_to_axe(sense, out, 1.0 - ramp(PUTS_AXE, PUTS_AXE + 0.07, stripped))
 
 
 # =============================================================================
@@ -975,18 +1077,19 @@ func _strip(sense: ClimberSense, out: ClimberPose, work: Vector3, stripped: floa
 
 func _draw_anchor_work(sense: ClimberSense, out: ClimberPose) -> void:
 	var far := sense.amount
-	var made := far / MADE if far >= 0.0 else 1.0
 	var threaded := (far - TESTED) / (1.0 - TESTED)
-	var stripped := 1.0 + far if far < 0.0 else 0.0
+	var stripped := 1.0 + far if _strips else 0.0
 	var to_world := sense.place * Transform3D(Basis(Vector3.UP, _want_yaw), _want_shift)
 	var here := sense.place * out.figure
 	var spot := Transform3D(Basis(Vector3.UP, _want_yaw), _want_shift) * _rope_place(sense, out)
 	spot.y = sense.ground_at(spot)
 	var up := (sense.place.basis * sense.normal_at(spot)).normalized()
 
-	_draw_piece(sense, out, to_world, made, stripped)
-	# The rope beside the climber, less of it the more has gone through
-	var laid := _down > 0.75 or _heap_coils > 0 or far > MADE
+	_draw_piece(sense, out, to_world, _reached, stripped)
+	# The rope beside the climber, less of it the more has gone through. Whoever
+	# gets up with nothing made takes it along.
+	var takes_it := _moves_on or (_strips and _nothing_set())
+	var laid := _down > 0.75 or (_heap_coils > 0 and not takes_it) or far > MADE
 	var coils := roundi(7.0 * (1.0 - 0.9 * ramp(0.18, GETS_UP - 0.02, threaded))) if laid and stripped < 0.66 else 0
 	_draw_heap(sense.place * spot, up, coils if threaded < GETS_UP + 0.04 else 0)
 	var ring := to_world * _ring(_work)
@@ -996,7 +1099,7 @@ func _draw_anchor_work(sense: ClimberSense, out: ClimberPose) -> void:
 		_draw_sling(to_world * (_work + Vector3(0.0, -0.075, 0.0)), ring, to_world.basis)
 	_top = ring
 	_has_top = true
-	if threaded <= 0.12 or far < 0.0:
+	if threaded <= 0.12 or _strips:
 		_rope.hide_rope()
 	elif threaded < GETS_UP + 0.04:
 		_draw_threading(sense, out, ring, here, up, threaded)
@@ -1040,10 +1143,14 @@ func _draw_sling(head: Vector3, ring: Vector3, basis: Basis) -> void:
 
 
 func _draw_heap(at: Vector3, normal: Vector3, coils: int) -> void:
-	if coils == _heap_coils and at.distance_squared_to(_heap_at) < 0.0004:
+	var camera := _heap.get_viewport().get_camera_3d() if _heap.is_inside_tree() else null
+	var seen_from := camera.global_position.distance_to(at) if camera != null else 0.0
+	if coils == _heap_coils and at.distance_squared_to(_heap_at) < 0.0004 \
+			and absf(seen_from - _heap_seen_from) <= 0.15 * _heap_seen_from:
 		return
 	_heap_coils = coils
 	_heap_at = at
+	_heap_seen_from = seen_from
 	if coils <= 0:
 		_heap.hide_rope()
 		return
@@ -1087,7 +1194,7 @@ func _draw_thrown(sense: ClimberSense, out: ClimberPose, ring: Vector3, threaded
 		left.y = lerpf(_ground_under(sense, left) + 0.02, left.y, up)
 		right.y = lerpf(_ground_under(sense, right) + 0.02, right.y, up)
 		points = PackedVector3Array([ring, ring.lerp(left, 0.5) + Vector3.DOWN * 0.10 * up, left, right])
-		points.append_array(_hang_down(sense, right, sense.normal_at(Vector3.ZERO), 8.0))
+		points.append_array(_hang_down(sense, right, sense.normal_at(Vector3.ZERO), 8.0, sense.place_inverse.basis * -down))
 	_rope.through(points)
 
 
@@ -1171,9 +1278,10 @@ func _out_of_face(sense: ClimberSense) -> Vector3:
 	return sense.place_inverse.basis * _face
 
 
-## Up along the face (where there is no up: ahead)
-func _up_the_face(out_of: Vector3) -> Vector3:
-	var up := Vector3.UP * ramp(0.10, 0.35, 1.0 - out_of.y * out_of.y) + Vector3.FORWARD * 0.15
+## Up along the face (where there is no up: `ahead`, which on the rope is where
+## the climber faces)
+func _up_the_face(out_of: Vector3, ahead := Vector3.FORWARD) -> Vector3:
+	var up := Vector3.UP * ramp(0.10, 0.35, 1.0 - out_of.y * out_of.y) + ahead * 0.15
 	return (up - out_of * up.dot(out_of)).normalized()
 
 
@@ -1480,11 +1588,12 @@ func _flick(sense: ClimberSense, points: PackedVector3Array) -> void:
 
 ## Down from the brake hand: free where the face falls away under it, along the
 ## face further down. It sways, but where it lies on the rock it lies still.
-func _hang_down(sense: ClimberSense, from: Vector3, out_of: Vector3, length: float) -> PackedVector3Array:
+func _hang_down(sense: ClimberSense, from: Vector3, out_of: Vector3, length: float,
+		uphill := Vector3.FORWARD) -> PackedVector3Array:
 	var points := PackedVector3Array()
 	var normal := sense.place.basis * out_of
 	var right := sense.place.basis.x
-	var along := -(sense.place.basis * _up_the_face(out_of))
+	var along := -(sense.place.basis * _up_the_face(out_of, uphill))
 	var at := from
 	var hung := 0.0
 	var touches := false
@@ -1529,8 +1638,9 @@ func _round_body(sense: ClimberSense, out: ClimberPose, points: PackedVector3Arr
 # PULLING THE ROPE DOWN
 # =============================================================================
 
-## How it is shared out over 0-1: pulled hand over hand, the end comes free and
-## falls, it is coiled
+## How it is shared out over 0-1: pulled hand over hand (as far as it comes, when
+## it sticks), the end comes free and falls, it is coiled
+const STICKS := 0.60
 const PULLED := 0.74
 const FALLEN := 0.80
 const COILS := 0.86
@@ -1545,8 +1655,13 @@ func _begin_pull(sense: ClimberSense) -> void:
 		_place_steps(_standing_homes(sense, _figure()))
 
 
+## A rope that sticks comes no further than this
+func _pulled(sense: ClimberSense) -> float:
+	return clampf(sense.amount, 0.0, STICKS if sense.is_set(ClimberSense.JAMMED) else 1.0)
+
+
 func _pull_down(sense: ClimberSense, out: ClimberPose) -> void:
-	var done := clampf(sense.amount, 0.0, 1.0)
+	var done := _pulled(sense)
 	var aside := _during(done, PULLED + 0.005, COILS, 0.025)
 	var coils := ramp(COILS - 0.015, COILS + 0.02, done)
 	var pulls := ramp(0.02, 0.06, done) * (1.0 - ramp(PULLED - 0.01, PULLED + 0.01, done))
@@ -1640,7 +1755,7 @@ func _look_up(sense: ClimberSense, out: ClimberPose, way: Vector3, pulls: float,
 
 
 func _draw_pull(sense: ClimberSense, out: ClimberPose) -> void:
-	var done := clampf(sense.amount, 0.0, 1.0)
+	var done := _pulled(sense)
 	var here := sense.place * Vector3(-0.16, sense.ground_at(Vector3(-0.16, 0.0, -0.38)), -0.38)
 	var up := (sense.place.basis * sense.normal_at(Vector3(-0.16, 0.0, -0.38))).normalized()
 	var gathered := 9.0 * ramp(0.03, PULLED, done) + 3.0 * ramp(PULLED, FALLEN, done)

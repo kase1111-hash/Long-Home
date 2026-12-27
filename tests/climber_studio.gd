@@ -4,8 +4,10 @@ extends SceneTree
 ## at from any side. Every scene becomes one strip of pictures.
 ##
 ##   xvfb-run -a -s "-screen 0 1280x720x24" godot --path . --rendering-driver opengl3 \
-##       --audio-driver Dummy --fixed-fps 30 \
+##       --audio-driver Dummy \
 ##       -s res://tests/climber_studio.gd -- --out=/tmp/studio.png --scenes=walk,uphill
+##
+## (On a machine with a screen: godot --path . -s res://tests/climber_studio.gd -- ...)
 ##
 ## Options (after --):
 ##   --scenes=a,b      rows of the sheet; all of them when left out (--list names them)
@@ -169,9 +171,10 @@ func _build_studio() -> void:
 
 	_player = (load("res://src/entities/player/player.tscn") as PackedScene).instantiate()
 	stage.add_child(_player)
+	# A puppet: nothing moves it, or its body, but the film (_tick)
 	_player.process_mode = Node.PROCESS_MODE_DISABLED
 	_animation = _player.get_node("AnimationController")
-	_animation.process_mode = Node.PROCESS_MODE_ALWAYS
+	_animation.process_mode = Node.PROCESS_MODE_DISABLED
 	_sense = _animation.get("sense")
 	_camera = Camera3D.new()
 	_camera.fov = 32.0
@@ -234,9 +237,9 @@ func _film(scene_name: String, view: float) -> Image:
 	_player.set("current_cell", cell)
 	_player.set("gear_state", _loadout(str(_options.get("loadout", scene.get("loadout", "standard")))))
 	_player.set("footwear", footwears[str(_options.get("footwear", scene.get("footwear", "CRAMPONS")))])
-	var body: Resource = (load("res://src/core/data/body_state.gd") as GDScript).new()
-	body.set("fatigue", float(_options.get("fatigue", 0.1)))
-	_player.set("body_state", body)
+	# (a puppet's condition comes from its record, like in a replay)
+	_sense.set("fatigue", float(_options.get("fatigue", 0.1)))
+	_sense.set("recorded_condition", _sense.call("condition_to_record"))
 
 	var at := Vector3.ZERO
 	var yaw := faces
@@ -246,10 +249,9 @@ func _film(scene_name: String, view: float) -> Image:
 	_player.visible = false
 	_player.global_position = at
 	# Out of sight for a moment, so that nothing carries over from the last scene
-	await process_frame
-	await process_frame
+	_tick()
 	_player.visible = true
-	# Nothing is drawn between the pictures (this counts on --fixed-fps)
+	# Nothing is drawn between the pictures
 	RenderingServer.render_loop_enabled = false
 	var next_picture := after
 	while pictures.size() < frames:
@@ -282,6 +284,7 @@ func _film(scene_name: String, view: float) -> Image:
 		_sense.set("recorded", Vector3i(activity | int(scene.get("flags", 0)) << 8, roundi(value * 1000.0), 0))
 		_sense.set("has_record", true)
 		_aim(view, slope)
+		_tick()
 		await process_frame
 		_clock += 1.0 / FPS
 		if _clock >= next_picture:
@@ -293,6 +296,12 @@ func _film(scene_name: String, view: float) -> Image:
 			RenderingServer.render_loop_enabled = false
 	RenderingServer.render_loop_enabled = true
 	return _beside(pictures)
+
+
+## The body moves on by a frame of the film, however long a frame of the engine
+## takes on this machine
+func _tick() -> void:
+	_animation.call("_process", 1.0 / FPS)
 
 
 func _aim(view: float, slope: float) -> void:

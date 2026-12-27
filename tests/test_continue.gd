@@ -252,7 +252,7 @@ func _save_phase(saves: Node) -> void:
 		"distance": float(run.distance_traveled),
 		"path": run.path_history.size(),
 		"decisions": run.decisions.size(),
-		"incidents": run.incidents.size(),
+		"incidents": run.incidents.map(func(incident: Dictionary) -> Array: return [incident["type"], incident["game_time"]]),
 		"weather": int(weather.target_weather if weather.is_transitioning else weather.current_weather),
 		"wind": int(weather.current_wind_strength),
 		"windows": windows,
@@ -348,8 +348,19 @@ func _continue_phase(saves: Node) -> void:
 		"the pack is as it was, worn crampons and all (%d items)" % run.gear_state.items.size())
 	_expect(run.path_history.size() >= expect["path"] and run.distance_traveled >= expect["distance"] and run.distance_traveled < expect["distance"] + 5.0,
 		"the path and the distance so far are kept (%d samples, %.0f m)" % [run.path_history.size(), run.distance_traveled])
-	_expect(run.decisions.size() == expect["decisions"] and run.incidents.size() == expect["incidents"],
-		"the day's decisions and incidents are the ones made (%d, %d)" % [run.decisions.size(), run.incidents.size()])
+	# (since then the climber may have stumbled, or a slope gone by itself)
+	var before: Array = expect["incidents"]
+	var kept: bool = run.incidents.size() >= before.size()
+	var since: Array = []
+	for i in run.incidents.size():
+		var incident: Dictionary = run.incidents[i]
+		if i < before.size():
+			kept = kept and incident["type"] == before[i][0] and is_equal_approx(incident["game_time"], before[i][1])
+		else:
+			since.append(incident["type"])
+	var by_chance: bool = since.all(func(type: String) -> bool: return type in ["fall", "avalanche_natural", "serac_fall"])
+	_expect(run.decisions.size() == expect["decisions"] and kept and by_chance,
+		"the day's decisions and incidents are the ones made (%d, %d; %s since)" % [run.decisions.size(), before.size(), since])
 	_expect(run.start_conditions.climb_id == expect["climb_id"] and run.start_conditions.weather_id == "front" \
 		and is_equal_approx(run.start_conditions.time_of_day, expect["start_hour"]),
 		"the day chosen at the hut is remembered (%s, %s, from %.1f h)" % [run.start_conditions.climb_id, run.start_conditions.weather_id, run.start_conditions.time_of_day])
@@ -394,7 +405,8 @@ func _continue_phase(saves: Node) -> void:
 		if cell == null or not cell.avalanche_bed:
 			beds_ok = false
 	_expect(beds_ok, "the bed the slab slid off is still a bed")
-	_expect(avalanches._settled.size() == int(left.get("settled", -1)) and avalanches._visuals.size() == avalanches._settled.size(),
+	# (but for one that is on its way down now)
+	_expect(avalanches._settled.size() == int(left.get("settled", -1)) and avalanches._visuals.size() == avalanches._settled.size() + avalanches.flows.size(),
 		"every avalanche that had run is there to be read, and none was added (%d)" % avalanches._settled.size())
 	if left.has("crevasse_id"):
 		var slot: Object = null

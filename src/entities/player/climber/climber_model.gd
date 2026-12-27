@@ -58,7 +58,11 @@ func build() -> bool:
 	if not ResourceLoader.exists(SCENE):
 		push_error("[ClimberModel] %s is missing" % SCENE)
 		return false
-	var scene: Node = (load(SCENE) as PackedScene).instantiate()
+	var packed := load(SCENE) as PackedScene
+	if packed == null:
+		push_error("[ClimberModel] %s has not been imported (open the editor once, or run with --import)" % SCENE)
+		return false
+	var scene: Node = packed.instantiate()
 	skeleton = _find_skeleton(scene)
 	if skeleton == null or not rig.setup(skeleton):
 		scene.free()

@@ -99,13 +99,13 @@ def coil(loops, reach, drop, broad, seed, layers=2):
 
 @kit.part("rope_coil_short", budget=2200, prop=True, shade=0.05, crease=95.0)
 def rope_coil_short(body):
-    """30-40 m of 9 mm rope in a butterfly coil, laid over the top of a pack"""
+    """A 9 mm rope of up to 50 m in a butterfly coil, laid over the top of a pack"""
     return kit.join(coil(9, 0.166, 0.225, 0.047, 3), "rope_coil_short")
 
 
 @kit.part("rope_coil_long", budget=2800, prop=True, shade=0.05, crease=95.0)
 def rope_coil_long(body):
-    """50-60 m of rope, the same way: thicker and hanging lower"""
+    """A rope of 60 m or more, the same way: thicker and hanging lower"""
     return kit.join(coil(12, 0.168, 0.275, 0.057, 8, layers=3), "rope_coil_long")
 
 
