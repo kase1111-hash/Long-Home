@@ -13,6 +13,8 @@ extends SceneTree
 ##      through the climber, and the view does not swing
 ##   5. looking all the way round with a boulder or a sérac in touch: the camera
 ##      is not in it nor behind it, the climber can be seen
+##   6. with the climber deep under an avalanche's debris: the camera is over the
+##      snow all the same
 ##
 ##   godot --headless --audio-driver Dummy --path . -s res://tests/test_camera.gd
 ##
@@ -34,6 +36,9 @@ const TURN_TICKS := 180
 ## Beside a block: how many of them, and ways to look
 const BLOCKS := 30
 const LOOKS := 24
+## Climbers under the snow, and how far their feet are (3 m is the deepest burial)
+const BURIED := 80
+const FEET_UNDER := 2.1
 
 var _state_manager: Node = null
 var _enums: Node = null
@@ -72,6 +77,7 @@ func _run() -> void:
 	_check_walls(player, pivot, terrain)
 	_check_turning(player, pivot, terrain)
 	_check_blocks(player, pivot, terrain)
+	_check_buried(player, pivot, terrain)
 	pivot.set_physics_process(true)
 	pivot.set_process(true)
 	player.set_physics_process(true)
@@ -200,6 +206,24 @@ func _check_blocks(player: Node3D, pivot: Node3D, terrain: Object) -> void:
 	_expect(blocks >= 10 and inside == 0, "with a block in touch the camera is not in it (in one %d of %d times, %d blocks)" % [inside, looked, blocks])
 	_expect(hidden.is_empty(), "nor behind it: the climber can be seen%s" % (
 		"" if hidden.is_empty() else " (%d times not, first at %s)" % [hidden.size(), hidden[0]]))
+
+
+func _check_buried(player: Node3D, pivot: Node3D, terrain: Object) -> void:
+	var cells: Array = terrain.find_cells(player.global_position, SEARCH_RADIUS, func(cell: Object) -> bool:
+		return cell.slope_angle > 18.0 and cell.slope_angle < 32.0 and cell.distance_to_cliff > 40.0)
+	_expect(not cells.is_empty(), "found slopes that debris comes to rest on (%d places)" % cells.size())
+	if cells.is_empty():
+		return
+	var lowest := INF
+	for i in range(BURIED):
+		var cell: Object = cells[_rng.randi() % cells.size()]
+		_seat(player, pivot, terrain, cell, TAU * i / BURIED, DISTANCES[0], [-18.0, -40.0, 0.0, 15.0][i % 4])
+		player.global_position.y -= FEET_UNDER
+		pivot.snap_behind_player()
+		for k in range(60):
+			pivot._follow(1.0 / 60.0)
+		lowest = minf(lowest, _clearance(pivot.global_position, terrain))
+	_expect(lowest > 0.1, "over a climber deep under the debris the camera is out of the snow (%.2f m at least)" % lowest)
 
 
 func _check_moving(player: Node3D, pivot: Node3D, terrain: Object) -> void:

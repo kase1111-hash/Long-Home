@@ -290,8 +290,8 @@ depth alone as well.
   they are sharp at any distance. A detail is left out only after it has faded to its mean.
 - **The sky.** What the snow reflects of it is made again only when the sky has visibly changed,
   a side at a time.
-- **Bursts.** After an avalanche or a fallen bridge the heights are right at once. Slopes,
-  surfaces, meshes and objects away from the climber follow over the next frames.
+- **Bursts.** After an avalanche the heights are right at once. Slopes, surfaces, meshes and
+  objects away from the climber follow over the next frames.
 - **Automatic picture.** A ladder of seven steps, from 4x anti-aliasing at full resolution and
   high detail to none at half resolution and low detail. The aim is 60 frames a second, or the
   screen's own pace if that is slower. It goes down one step at a time, two if it is bad, and never

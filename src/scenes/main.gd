@@ -858,9 +858,10 @@ func _start_descent() -> void:
 		await browser.rehearse(world)
 
 	# From here on frames count. In a browser the note stays up while the picture
-	# finds out, on the first descent, what this computer can keep up with
+	# finds out, on the first descent, what this computer can keep up with (unless
+	# the run is over already: then there is nothing to wait for)
 	var quality := ServiceLocator.get_service("PictureQuality") as PictureQuality
-	if quality != null:
+	if quality != null and GameStateManager.is_run_active():
 		quality.begin()
 	if browser != null:
 		if quality != null:

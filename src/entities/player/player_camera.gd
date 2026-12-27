@@ -481,9 +481,12 @@ func _room_over(side: float, orbit_basis: Basis) -> float:
 	return _orbit_position(_target_point(side), orbit_basis).distance_to(_above_feet())
 
 
-## At shoulder height over the climber's feet: open air, whatever is beside them
+## At shoulder height over the climber's feet: open air, whatever is beside them.
+## Deep in an avalanche's debris it is over the snow: a ray from under it would
+## hit the ground from below
 func _above_feet() -> Vector3:
-	return _climber.origin + Vector3(0, shoulder_offset.y, 0)
+	var above := _climber.origin + Vector3(0, shoulder_offset.y, 0)
+	return above + Vector3(0, _lift_needed(above), 0)
 
 
 func _check_collision(target: Vector3, ideal_pos: Vector3) -> Vector3:

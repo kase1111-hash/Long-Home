@@ -251,8 +251,9 @@ signs (`warning`, remote triggers), naturals by danger and warmth, serac falls; 
 1/30 s substeps. `AvalancheFlow` is pure data (parcels, Voellmy step, entrainment, deposit,
 `lost_volume` off the map, an edge apron for the unmapped valley). A finished flow becomes one
 `TerrainService.apply_height_deltas` call (vertex keys → metres: bed −depth, debris +depth),
-which re-analyses only the touched vertices and queues chunk mesh rebuilds
-(`defer_meshes`, a few per frame, the climber's chunk first; `flush_pending_meshes` for tests).
+which changes the heights at once and works out the ground under the climber. With `defer_meshes`
+the slopes, surfaces and meshes of the rest follow, one square of ground or one chunk mesh a frame,
+the climber's chunk first (`flush_pending_meshes` for tests).
 `TerrainCell.debris_depth` / `avalanche_bed` drive the surface (packed / firm snow), and an edit
 never turns snow into rock. Caught: `PlayerController.held_by = AvalancheSystem`, state CAUGHT
 (travel mode ADRIFT); `_bury` → dig strokes, air timer (game minutes), deep burial →

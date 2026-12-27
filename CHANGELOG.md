@@ -25,8 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   only what lies there. Single stones and cracks lie in other places than before.
 - What the snow reflects of the sky is made again only when the sky has visibly changed, not
   all the time.
-- After an avalanche or a fallen bridge, the ground away from the climber is worked out over
-  several frames.
+- After an avalanche, the ground away from the climber is worked out over several frames.
 
 ### Fixed (a smoother picture)
 
