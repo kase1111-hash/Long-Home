@@ -151,13 +151,13 @@ func _check_generation(terrain: Object, id: String) -> void:
 
 func _check_integration(terrain: Object) -> void:
 	var glacier: Object = terrain.glacier
-	# Nothing grows or lies on the ice
+	# Nothing grows or lies on the ice; what stands on it are its own towers
 	var on_ice := 0
 	for obj in terrain.scatter.objects:
 		var cell: Object = terrain.get_cell_at(obj.position)
-		if cell != null and cell.is_glacier:
+		if cell != null and cell.is_glacier and obj.get_kind_name() != "serac":
 			on_ice += 1
-	_expect(on_ice == 0, "no trees or boulders on the ice (%d)" % on_ice)
+	_expect(on_ice == 0, "no trees or boulders on the ice, only séracs (%d)" % on_ice)
 
 	# The map prints the glacier and the open crevasses, not the hidden ones
 	var generator: Object = (load("res://src/systems/terrain/topo_map_generator.gd") as GDScript).new()

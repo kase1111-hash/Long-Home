@@ -90,10 +90,11 @@ func _check_slopes(player: Node3D, pivot: Node3D, terrain: Object) -> void:
 		_seat(player, pivot, terrain, cell, 0.0, DISTANCES[i % DISTANCES.size()], PITCHES[(i / DISTANCES.size()) % PITCHES.size()])
 		lowest = minf(lowest, _clearance(pivot.global_position, terrain))
 		lowest_corner = minf(lowest_corner, _near_plane_clearance(pivot, terrain))
-		usual_shoulder = usual_shoulder and pivot.shoulder_side == 1.0
+		if pivot.shoulder_side != 1.0 and _is_in_the_open(terrain, cell.position):
+			usual_shoulder = false
 	_expect(lowest >= MIN_CLEARANCE, "looking down a slope, the camera is off the ground (%.2f m at least)" % lowest)
 	_expect(lowest_corner > 0.0, "its near plane is out of the snow (%.2f m at least)" % lowest_corner)
-	_expect(usual_shoulder, "and it stays over the same shoulder")
+	_expect(usual_shoulder, "and in the open it stays over the same shoulder")
 
 
 func _check_walls(player: Node3D, pivot: Node3D, terrain: Object) -> void:
@@ -205,6 +206,18 @@ func _seat(player: Node3D, pivot: Node3D, terrain: Object, cell: Object, turn: f
 	pivot.pitch = deg_to_rad(pitch)
 	pivot.snap_behind_player()
 	pivot.default_distance = usual
+
+
+## No wall and no block that would hide the climber a few steps off?
+func _is_in_the_open(terrain: Object, at: Vector3) -> bool:
+	for x in range(-3, 4):
+		for z in range(-3, 4):
+			if terrain.get_slope_at(at + Vector3(x, 0.0, z) * 2.0) >= 55.0:
+				return false
+	for obj in terrain.scatter.get_objects_near(at, 10.0):
+		if obj.hides_climber() and obj.distance_to(Vector2(at.x, at.z)) < obj.collider_radius + 3.0:
+			return false
+	return true
 
 
 func _clearance(point: Vector3, terrain: Object) -> float:

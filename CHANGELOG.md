@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (the mountain)
+
+- **The ground has a shape.** Ribs of rock run down the faces, crags and buttresses stand out of
+  the snow, gullies cut into it, and the open slopes roll. What stands in the wind is bare rock,
+  with loose stones below it. The normal routes, the glaciers and the crevasses are where they
+  were.
+- **Rock, snow, ice and scree look like themselves** (`terrain_ground.gdshader`): beds, blocks
+  and cracks in the rock with snow on its ledges, broken scree, blue ice with cracks in it, snow
+  carved by the wind, lumpy avalanche debris, and crisp borders between them. What looks like
+  rock is rock to the boots as well. Each mountain has its own rock (`MountainPalette`).
+- **More trees and more kinds of them**: slim spruces, broad firs, young pines, trees bowed with
+  snow, flagged by the storms or broken, in dense stands with clearings, logs on the forest
+  floor, krummholz, heather and withered grass.
+- **Boulders everywhere**, on the snow as well: blocks as big as a hut with their splinters round
+  them, boulder fields, trains of blocks down the fall line, talus under the cliffs. Séracs stand
+  in the icefalls.
+- `tests/test_landforms.gd`, `tests/test_ground.gd` and `tests/test_scatter_meshes.gd`.
+
+### Changed (the mountain)
+
+- Trees, boulders and stones are drawn in rings round the camera (`ScatterRings`), in full close
+  by and simply further off, for about as many draw calls as before.
+- The camera stays on the climber's side of a big block, and the drone flies round it.
+- Running into something says what it was, and sounds like it; standing on a block is no hit.
+- No sling goes round a block bigger than 4 m, a log or a sérac.
+- A run set aside before the mountains had this shape goes on from the nearest good footing, and
+  leaves out what had slid or opened on the old ground.
+
 ### Fixed (the camera)
 
 - Looking down a slope of 25 degrees and more, the bottom of the screen could show the grey void

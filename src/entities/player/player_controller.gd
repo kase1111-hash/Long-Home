@@ -76,6 +76,8 @@ const LANDING_SEVERE := 11.0
 const OBSTACLE_HARMLESS := 3.0
 const OBSTACLE_INJURY := 6.0
 const OBSTACLE_SEVERE := 11.0
+## A contact normal pointing up more than this is the top of a thing, not its side
+const OBSTACLE_TOP_NORMAL := 0.7
 
 ## Seconds incapacitated before rescuers carry the climber down
 const RESCUE_DELAY := 5.0
@@ -391,31 +393,34 @@ func _update_tracking(delta: float) -> void:
 		EventBus.player_position_updated.emit(global_position, smooth_velocity)
 
 
-## Trees and boulders (TerrainScatter) are walked round at walking pace, but
-## meeting one at speed (sliding, skiing, falling) is a collision with
-## something that does not give
+## Trees, boulders, logs and séracs (TerrainScatter) are walked round at walking
+## pace, but meeting one at speed (sliding, skiing, falling) is a collision with
+## something that does not give. The owner of a struck shape is the object itself
 func _check_obstacle_impacts(pre_velocity: Vector3) -> void:
 	if _obstacle_cooldown > 0.0:
 		return
 	for i in range(get_slide_collision_count()):
 		var collision := get_slide_collision(i)
-		var shape := collision.get_collider_shape() as Node
-		if shape == null or not shape.has_meta("scatter_kind"):
+		var struck := collision.get_collider_shape() as TerrainScatter.ScatterObject
+		if struck == null:
 			continue
 		var normal := collision.get_normal()
+		# Standing on it, or passing over a log, is not running into it
+		if normal.y > OBSTACLE_TOP_NORMAL:
+			continue
 		normal.y = 0.0
 		if normal.length_squared() < 0.0001:
 			continue
 		var impact := maxf(0.0, -pre_velocity.dot(normal.normalized()))
 		if impact >= OBSTACLE_HARMLESS:
-			hit_obstacle(str(shape.get_meta("scatter_kind")), impact)
+			hit_obstacle(struck.get_kind_name(), impact)
 		return
 
 
-## The climber hits a tree or a boulder at impact m/s
+## The climber hits something standing or lying on the mountain (a kind name of
+## TerrainScatter) at impact m/s
 func hit_obstacle(kind: String, impact: float) -> void:
 	_obstacle_cooldown = 1.0
-	var is_rock := kind == "boulder" or kind == "rock"
 	EventBus.record_incident("obstacle_impact", {
 		"object": kind,
 		"speed": impact,
@@ -447,11 +452,12 @@ func hit_obstacle(kind: String, impact: float) -> void:
 				slides._upset("obstacle")
 	if disabling and body_state != null:
 		change_state(GameEnums.PlayerMovementState.INCAPACITATED)
-	say("You slam into a boulder." if is_rock else "You hit a tree.", 2.5)
+	var gives_nothing := kind == "boulder" or kind == "rock" or kind == "serac"
+	say("You %s a %s." % ["slam into" if gives_nothing else "hit", TerrainScatter.noun_for(kind)], 2.5)
 
 
 ## Blunt injury from a collision: arms and legs at moderate speed, the body
-## (and an unhelmeted head) at high speed
+## (and an unhelmeted head) at high speed. A log is knee-high: it takes the legs
 func _apply_impact_injury(severity: float, impact: float, kind: String, serious: bool) -> void:
 	if body_state == null:
 		return
@@ -463,6 +469,8 @@ func _apply_impact_injury(severity: float, impact: float, kind: String, serious:
 		locations = [GameEnums.BodyPart.TORSO, GameEnums.BodyPart.LEFT_LEG, GameEnums.BodyPart.RIGHT_LEG]
 		if gear_state == null or not gear_state.has_item(GameEnums.GearType.HELMET):
 			locations.append(GameEnums.BodyPart.HEAD)
+	if kind == "log":
+		locations = [GameEnums.BodyPart.LEFT_LEG, GameEnums.BodyPart.RIGHT_LEG]
 	var location: GameEnums.BodyPart = locations[randi() % locations.size()]
 	var injury_type := GameEnums.InjuryType.FRACTURE if severity > 0.45 else GameEnums.InjuryType.SPRAIN
 	if location == GameEnums.BodyPart.HEAD or location == GameEnums.BodyPart.TORSO:

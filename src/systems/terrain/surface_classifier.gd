@@ -2,6 +2,10 @@ class_name SurfaceClassifier
 extends RefCounted
 ## Classifies terrain surface types based on environmental conditions
 ## Determines snow, ice, rock, and mixed surfaces
+##
+## Rock shows where the ground is too steep for snow, below the snow line, and
+## where the wind keeps it clear however gentle it is (TerrainCell.bareness);
+## loose stones lie below it (TerrainCell.rubble) on ground they can rest on.
 
 # =============================================================================
 # CONFIGURATION
@@ -21,6 +25,17 @@ var soft_snow_threshold: float = -5.0
 
 ## Minimum slope for scree formation (degrees)
 var scree_min_slope: float = 30.0
+
+## Loose stones do not lie on anything steeper than this (degrees): it is rock
+var scree_max_slope: float = 42.0
+
+## Ground barer than this shows its rock, and barer than the second is rock
+## all over: between them snow lies in its cracks (TerrainCell.bareness)
+var bare_threshold: float = 0.5
+var clear_threshold: float = 0.6
+
+## Ground with more loose stones on it than this is scree (TerrainCell.rubble)
+var rubble_threshold: float = 0.5
 
 ## Maximum slope for snow accumulation (degrees)
 var snow_max_slope: float = 55.0
@@ -70,6 +85,14 @@ func classify_surface(cell: TerrainCell, time_of_day: float = 12.0) -> GameEnums
 	var sun_exposure := _calculate_sun_exposure(cell, time_of_day)
 	cell.sun_exposure = sun_exposure
 
+	# Rock and stones that the wind keeps clear, on ground of any steepness
+	if cell.bareness >= bare_threshold:
+		if cell.bareness < clear_threshold and cell.elevation >= snow_line:
+			return GameEnums.SurfaceType.MIXED
+		return GameEnums.SurfaceType.ROCK_DRY
+	if cell.rubble >= rubble_threshold and cell.slope_angle <= scree_max_slope:
+		return GameEnums.SurfaceType.SCREE
+
 	# Below the snow line: rock, scree and wet rock
 	if cell.elevation < snow_line:
 		return _classify_rock_surface(cell, temp)
@@ -80,19 +103,30 @@ func classify_surface(cell: TerrainCell, time_of_day: float = 12.0) -> GameEnums
 
 	# Steep faces shed snow: bare rock, iced where water collects
 	if cell.slope_angle > rock_slope_threshold:
-		if temp < freeze_threshold and cell.drainage > 0.5:
+		if temp < freeze_threshold and _water_on(cell) > 0.5:
 			return GameEnums.SurfaceType.ICE
 		return GameEnums.SurfaceType.ROCK_DRY
 
 	# Gullies just above the snow line fill with loose scree
 	if (
-		cell.drainage > gully_drainage_threshold and
+		_water_on(cell) > gully_drainage_threshold and
 		cell.slope_angle >= scree_min_slope and
 		cell.elevation < snow_line + scree_band_height
 	):
 		return GameEnums.SurfaceType.SCREE
 
 	return _classify_snow_surface(cell, temp, sun_exposure)
+
+
+## Does the wind keep this ground clear of snow (rock, or loose stones)?
+func is_blown_clear(cell: TerrainCell) -> bool:
+	return cell.bareness >= bare_threshold or (cell.rubble >= rubble_threshold and cell.slope_angle <= scree_max_slope)
+
+
+## How much water gathers on a cell (0-1): none on ribs, crags and knolls,
+## which stand out in the wind and are blown dry
+func _water_on(cell: TerrainCell) -> float:
+	return 0.0 if cell.bareness > 0.0 else cell.drainage
 
 
 ## Set the snow line from the loaded terrain's elevation range: the lowest
@@ -112,15 +146,15 @@ func get_sun_exposure(cell: TerrainCell, time_of_day: float = 12.0) -> float:
 ## Classify rock/below snow line surfaces
 func _classify_rock_surface(cell: TerrainCell, temp: float) -> GameEnums.SurfaceType:
 	# Wet rock near drainage/water
-	if cell.drainage > 0.6 or cell.is_wet:
+	if _water_on(cell) > 0.6 or cell.is_wet:
 		return GameEnums.SurfaceType.ROCK_WET
 
-	# Scree on steep rocky slopes
-	if cell.slope_angle >= scree_min_slope:
+	# Scree on steep rocky slopes, as steep as it holds
+	if cell.slope_angle >= scree_min_slope and cell.slope_angle <= scree_max_slope:
 		return GameEnums.SurfaceType.SCREE
 
 	# Ice on cold rock with moisture
-	if temp < freeze_threshold and cell.drainage > 0.3:
+	if temp < freeze_threshold and _water_on(cell) > 0.3:
 		return GameEnums.SurfaceType.ICE
 
 	return GameEnums.SurfaceType.ROCK_DRY
@@ -131,7 +165,7 @@ func _classify_steep_surface(cell: TerrainCell, temp: float) -> GameEnums.Surfac
 	# Too steep for snow to accumulate - mostly rock
 	if temp < freeze_threshold:
 		# Cold enough for ice
-		if cell.drainage > 0.2:
+		if _water_on(cell) > 0.2:
 			return GameEnums.SurfaceType.ICE
 		return GameEnums.SurfaceType.MIXED
 
@@ -177,8 +211,9 @@ func _should_form_ice(cell: TerrainCell, temp: float, sun_exposure: float) -> bo
 	# Shaded aspects hold ice longer
 	var shade_factor := 1.0 - sun_exposure
 
-	# Concave areas collect water and ice
-	var drainage_factor := cell.drainage
+	# Concave areas collect water and ice (see _water_on; asked for nearly every
+	# cell of the mountain, so without a call)
+	var drainage_factor := 0.0 if cell.bareness > 0.0 else cell.drainage
 
 	# Ice probability
 	var ice_prob := 0.0

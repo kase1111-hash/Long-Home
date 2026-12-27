@@ -66,7 +66,8 @@ func _run() -> void:
 		_finish("no player or terrain")
 		return
 
-	# A long snow slope, steep enough to run, not steep enough to frighten
+	# A long snow slope, steep enough to run, not steep enough to frighten, with
+	# nothing to run into down its fall line
 	var snow := [int(_enums.SurfaceType["SNOW_FIRM"]), int(_enums.SurfaceType["SNOW_SOFT"]), int(_enums.SurfaceType["SNOW_PACKED"])]
 	var cells: Array = terrain.find_cells(player.global_position, SEARCH_RADIUS,
 		func(cell: Object) -> bool:
@@ -75,10 +76,13 @@ func _run() -> void:
 	var best: Object = null
 	for cell in cells:
 		var clear := true
-		for step in range(1, 9):
-			var at: Vector3 = cell.position + cell.slope_direction * (step * 6.0)
-			var slope: float = terrain.get_slope_at(at)
-			if slope < 12.0 or slope > 38.0 or not int(terrain.get_surface_at(at)) in snow:
+		var at: Vector3 = cell.position
+		var below: Object = cell
+		for _step in range(8):
+			at += below.slope_direction * 6.0
+			below = terrain.get_cell_at(at)
+			if below == null or below.slope_angle < 12.0 or below.slope_angle > 33.0 or not int(below.surface_type) in snow \
+					or _is_something_in_the_way(terrain, at):
 				clear = false
 				break
 		if clear:
@@ -143,7 +147,7 @@ func _run() -> void:
 		Input.action_press("move_back")
 		await _seconds(0.5)
 		Input.action_release("move_back")
-		if player.velocity.length() < 0.6:
+		if player.velocity.length() < 0.3:
 			stopped = true
 			break
 	_expect(stopped, "turned across the slope, the skier stops on the edges (%.2f m/s)" % player.velocity.length())
@@ -162,6 +166,15 @@ func _run() -> void:
 	Engine.physics_ticks_per_second = 60
 	print("[%s] movement states: %s" % [_label, str(_states_seen)])
 	_finish("")
+
+
+## Does a tree or a boulder stand within reach of a place on the run? The run
+## is looked at every 6 m
+func _is_something_in_the_way(terrain: Object, at: Vector3) -> bool:
+	for obj in terrain.scatter.get_objects_near(at, 10.0):
+		if obj.collider_radius > 0.0 and obj.distance_to(Vector2(at.x, at.z)) < obj.collider_radius + 4.0:
+			return true
+	return false
 
 
 ## Steer with A/D until the skis point within tolerance of the fall line

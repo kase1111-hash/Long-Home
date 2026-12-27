@@ -94,20 +94,22 @@ func _run() -> void:
 	var firm: int = _enums.SurfaceType["SNOW_FIRM"]
 	var cells: Array = terrain.find_cells(player.global_position, SEARCH_RADIUS,
 		func(cell: Object) -> bool:
-			return cell.slope_angle >= 31.0 and cell.slope_angle <= 35.0 \
+			return cell.slope_angle >= 31.0 and cell.slope_angle <= 33.0 \
 				and int(cell.surface_type) == firm and cell.distance_to_cliff > 80.0)
 	var best: Object = null
 	for cell in cells:
 		var clear := true
-		for step in range(1, 6):
-			var below: Vector3 = cell.position + cell.slope_direction * (step * 5.0)
-			if terrain.get_slope_at(below) < 26.0:
+		# (down the fall line, which bends round ribs and knolls)
+		var below: Vector3 = cell.position
+		for _step in range(6):
+			below += terrain.get_slope_direction_at(below) * 5.0
+			if terrain.get_slope_at(below) < 29.0:
 				clear = false
 				break
 		if clear:
 			best = cell
 			break
-	_expect(best != null, "found a 31-35 deg firm snow slope with a clear run (%d candidates)" % cells.size())
+	_expect(best != null, "found a 31-33 deg firm snow slope with a clear run (%d candidates)" % cells.size())
 	if best == null:
 		_finish("")
 		return

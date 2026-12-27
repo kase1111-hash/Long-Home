@@ -78,6 +78,10 @@ var scatter: TerrainScatter
 ## The glacier and its crevasses (procedural terrain only; null when none)
 var glacier: GlacierField = null
 
+## Ribs, crags, gullies and knolls on the mountain (procedural terrain only;
+## ProceduralMountainGenerator.Landform)
+var landforms: Array = []
+
 ## The heights were changed after loading (a crevasse opened, an avalanche
 ## ran): the next run reloads the mountain fresh
 var modified: bool = false
@@ -95,6 +99,17 @@ var _changed_beds: Dictionary = {}
 ## nearest the climber first)
 var _pending_meshes: Dictionary = {}
 const MESH_REBUILDS_PER_FRAME := 2
+
+## The number of the shape the generator gives the mountains. It goes up
+## whenever the same mountain comes out with its ground in another place, so
+## that a run set aside on the old shape is not put back on the new one as it
+## stood: its changes of height belong to ground that is not there any more
+## (restore_changes), and the climber has to be stood on what is
+## (is_same_ground). 1: the bare face. 2: ribs, crags, gullies and knolls.
+const GROUND_SHAPE := 2
+## A climber whose feet are this close to the ground stands on it: on a slope
+## the round foot of the body rests a little above the surface (metres)
+const FEET_ON_GROUND := 0.6
 
 ## A saved change of height larger than this is not believed (metres)
 const MAX_RESTORED_DELTA := 200.0
@@ -175,6 +190,7 @@ func load_terrain(mountain_id: String) -> bool:
 	current_manifest.clear()
 	corridor.clear()
 	procedural_result = null
+	landforms = []
 	glacier = null
 	modified = false
 	_changed_heights.clear()
@@ -520,6 +536,9 @@ func _generate_procedural_terrain(mountain_id: String) -> void:
 	var res := chunk_resolution
 	var grid := procedural_result.grid_size
 	var heights := procedural_result.heights
+	var bareness := procedural_result.bareness
+	var rubble := procedural_result.rubble
+	var has_landforms := bareness.size() == heights.size() and rubble.size() == heights.size()
 	started = Time.get_ticks_msec()
 
 	for cz in range(-half, world_chunks - half):
@@ -539,6 +558,16 @@ func _generate_procedural_terrain(mountain_id: String) -> void:
 					chunk_heights[dst_row + x] = heights[src_row + x]
 
 			chunk.load_heightmap(chunk_heights, res)
+			if has_landforms:
+				for x in range(res):
+					var column: Array = chunk.cells[x]
+					var src := gz0 * grid + gx0 + x
+					for z in range(res):
+						if bareness[src] > 0.0:
+							(column[z] as TerrainCell).bareness = bareness[src]
+						if rubble[src] > 0.0:
+							(column[z] as TerrainCell).rubble = rubble[src]
+						src += grid
 			chunks[coords] = chunk
 			chunk_loaded.emit(coords)
 	print("[TerrainService] %d chunks (%d cells) created in %d ms" % [
@@ -554,6 +583,7 @@ func _generate_procedural_terrain(mountain_id: String) -> void:
 	goal_position = Vector3(procedural_result.goal_xz.x, 0.0, procedural_result.goal_xz.y)
 	goal_radius = 15.0
 	glacier = procedural_result.glacier
+	landforms = procedural_result.landforms
 
 
 # =============================================================================
@@ -617,10 +647,15 @@ func _classify_cell(cell: TerrainCell) -> void:
 	cell.surface_type = classifier.classify_surface(cell)
 	if glacier != null:
 		_apply_glacier_surface(cell)
-	# Avalanche debris sets hard and lumpy; a slab's bed is the old, firm surface
+	# Avalanche debris sets hard and lumpy, on rock as on snow; a slab's bed is
+	# the old, firm surface (rock that was blown clear had no slab on it); and
+	# what was cut out of snow is snow, whatever its steepness: a crown step or
+	# a debris edge is not rock
 	if cell.debris_depth >= 0.05:
 		cell.surface_type = GameEnums.SurfaceType.SNOW_PACKED
-	elif cell.avalanche_bed:
+	elif cell.avalanche_bed and not classifier.is_blown_clear(cell):
+		cell.surface_type = GameEnums.SurfaceType.SNOW_FIRM
+	elif cell.is_cut_snow and not TractionModel.is_snow(cell.surface_type) and cell.surface_type != GameEnums.SurfaceType.ICE:
 		cell.surface_type = GameEnums.SurfaceType.SNOW_FIRM
 	cell.surface_firmness = classifier.get_firmness(cell.surface_type)
 	cell.friction = classifier.get_friction(cell.surface_type)
@@ -702,6 +737,7 @@ func get_changes() -> Dictionary:
 				crevasses[crevasse.id] = {"collapsed": crevasse.collapsed, "probed": crevasse.probed}
 	return {
 		"mountain": current_mountain,
+		"shape": GROUND_SHAPE,
 		"heights": _changed_heights.duplicate(),
 		"debris": _changed_debris.duplicate(),
 		"beds": _changed_beds.keys(),
@@ -709,11 +745,22 @@ func get_changes() -> Dictionary:
 	}
 
 
+## Was get_changes() data taken on the ground that is loaded now? (Data from
+## before the ground had a number is of the first shape.) DEM terrain is what
+## its files say, whatever the generator does.
+func is_same_ground(data: Dictionary) -> bool:
+	if str(data.get("mountain", "")) != current_mountain:
+		return false
+	return procedural_result == null or int(data.get("shape", 1)) == GROUND_SHAPE
+
+
 ## Put get_changes() data back on a freshly loaded mountain. Returns the
 ## vertices changed (0 when there was nothing to put back, or the data is for
-## another mountain).
+## another mountain, or for ground of another shape).
 func restore_changes(data: Dictionary) -> int:
-	if str(data.get("mountain", "")) != current_mountain:
+	if not is_same_ground(data):
+		if str(data.get("mountain", "")) == current_mountain:
+			print("[TerrainService] The changes saved were made on ground of another shape: left out")
 		return 0
 	# Bridges first: the surface of a crevasse depends on whether it is open
 	var crevasses: Variant = data.get("crevasses")
@@ -844,13 +891,10 @@ func apply_height_deltas(deltas: Dictionary, mark: Callable = Callable(), label:
 			continue
 		var cell: TerrainCell = chunk.cells[key.x - coords.x * res][key.y - coords.y * res]
 		var was_cliff := cell.is_cliff
-		var was_snow := TractionModel.is_snow(cell.surface_type)
+		# (debris on rock that was blown clear is no snow of its own to cut)
+		if TractionModel.is_snow(cell.surface_type) and not surface_classifier.is_blown_clear(cell):
+			cell.is_cut_snow = true
 		_classify_cell(cell)
-		# A crown step or a debris edge is still snow, not rock
-		if was_snow and not TractionModel.is_snow(cell.surface_type) and cell.surface_type != GameEnums.SurfaceType.ICE:
-			cell.surface_type = GameEnums.SurfaceType.SNOW_FIRM
-			cell.surface_firmness = surface_classifier.get_firmness(cell.surface_type)
-			cell.friction = surface_classifier.get_friction(cell.surface_type)
 		if cell.is_cliff and not was_cliff:
 			new_cliffs.append(cell.position)
 	var classified_ms := Time.get_ticks_msec() - started
@@ -1362,6 +1406,38 @@ func find_nearest_exit_zone(world_pos: Vector3, max_distance: float = 100.0) -> 
 				nearest = cell
 
 	return nearest
+
+
+## Somewhere to stand at a point, on the ground: there if it is gentle enough
+## or the ground is where the climber's feet are, otherwise the nearest gentle
+## place within radius metres that is no crevasse, and that point itself when
+## there is none. For a climber whose position was taken on ground of another
+## shape (is_same_ground).
+func find_footing(world_pos: Vector3, radius: float = 40.0) -> Vector3:
+	var spot := world_pos
+	spot.y = get_height_at(world_pos)
+	var here := get_cell_at(spot)
+	if here == null or here.slope_angle < GameEnums.SLOPE_THRESHOLDS.slide_min or absf(world_pos.y - spot.y) < FEET_ON_GROUND:
+		return spot
+	# Ring by ring outwards over the grid, until no nearer one can follow (a
+	# cell's own point lies up to a step from the point it is looked up by)
+	var step := chunk_size / float(chunk_resolution)
+	var nearest := INF
+	for ring in range(1, int(radius / step) + 1):
+		if float(ring - 1) * step > nearest:
+			break
+		for dz in range(-ring, ring + 1):
+			for dx in range(-ring, ring + 1, 1 if absi(dz) == ring else 2 * ring):
+				var cell := get_cell_at(world_pos + Vector3(float(dx), 0.0, float(dz)) * step)
+				if cell == null or cell.slope_angle >= GameEnums.SLOPE_THRESHOLDS.slide_min:
+					continue
+				var away := Vector2(cell.position.x - world_pos.x, cell.position.z - world_pos.z).length()
+				if away < nearest and away <= radius:
+					if glacier != null and glacier.crevasse_at(Vector2(cell.position.x, cell.position.z), 1.2) != null:
+						continue
+					nearest = away
+					spot = Vector3(cell.position.x, get_height_at(cell.position), cell.position.z)
+	return spot
 
 
 ## Find cells matching a condition

@@ -81,6 +81,11 @@ const DIG_STROKES_PER_METRE := 40.0
 const DEEP_WAIT := 8.0
 ## Snow pit: real seconds to dig and test
 const PIT_TIME := 25.0
+## The snow slams the climber into what has its edge this close (metres), looked
+## for among the objects this near, and carries them over what is lower than this
+const TRAUMA_REACH := 0.6
+const TRAUMA_SEARCH := 4.0
+const TRAUMA_HEIGHT := 1.0
 
 # =============================================================================
 # SIGNALS
@@ -912,14 +917,15 @@ func _update_caught(delta: float) -> void:
 func _check_trauma(pos: Vector3, speed: float) -> void:
 	var scatter := terrain_service.scatter
 	if scatter != null:
-		for obj in scatter.get_objects_near(pos, 1.6):
-			if obj.collider_radius <= 0.0:
+		var flat := Vector2(pos.x, pos.z)
+		for obj in scatter.get_objects_near(pos, TRAUMA_SEARCH):
+			if obj.collider_radius <= 0.0 or obj.collider_height < TRAUMA_HEIGHT or obj.distance_to(flat) > obj.collider_radius + TRAUMA_REACH:
 				continue
 			_trauma_cooldown = 1.0
 			var kind := obj.get_kind_name()
 			var serious := speed > 11.0
 			player._apply_impact_injury(clampf(0.25 + (speed - 6.0) / 15.0, 0.2, 0.9), speed, kind, serious)
-			player.say("The snow slams you into a %s." % ("rock" if kind == "boulder" or kind == "rock" else "tree"), 2.5)
+			player.say("The snow slams you into a %s." % TerrainScatter.noun_for(kind), 2.5)
 			_shake(0.3)
 			return
 	var cell := terrain_service.get_cell_at(pos)

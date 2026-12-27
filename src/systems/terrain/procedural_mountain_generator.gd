@@ -19,6 +19,17 @@ extends RefCounted
 ## its profile the face's with the cliff bands turned into icefalls, lateral
 ## and terminal moraines line it, and its crevasses (GlacierField) are cut
 ## into the surface: open slots carved deep, snow bridges as a faint sag.
+##
+## Landforms: rock ribs and gullies running down the fall line, crags and tors,
+## and rolls of wind-packed snow, laid out as an explicit list (Landform) with
+## random numbers of their own and stamped onto the finished heights. They keep
+## off the corridor, the ramps through the cliff bands, both plateaus and the
+## glacier with its moraines, which stay exactly as they are without them; near
+## the corridor their sides stay below cliff steepness.
+## Faces too steep to hold snow are broken into buttresses and hollows as well.
+## With them comes what the ground is made of: how bare the wind keeps it
+## (Result.bareness) and where loose stones have gathered below the rock
+## (Result.rubble).
 
 # =============================================================================
 # CONSTANTS
@@ -58,6 +69,49 @@ const ICEFALL_HALF := 22.0
 const MORAINE_HEIGHT := 3.5
 const BRIDGE_SAG := 0.45
 
+## Landforms: the metres either side of the corridor's centre line that they
+## leave alone, and the metres over which they then rise to their full height
+const LANDFORM_ROUTE_CLEAR := 10.0
+const LANDFORM_ROUTE_FADE := 7.0
+## The same beside a ramp through a cliff band, whose banks are wider, and how
+## far beyond the ramp's ends that holds (metres along the axis)
+const LANDFORM_RAMP_CLEAR := 13.0
+const LANDFORM_RAMP_FADE := 8.0
+const LANDFORM_RAMP_END := 8
+## Clear of the summit and of base camp (radius, and the blend beyond it)
+const LANDFORM_SUMMIT_CLEAR := 20.0
+const LANDFORM_CAMP_CLEAR := 26.0
+const LANDFORM_PLATEAU_FADE := 10.0
+## The straight way down from the summit to base camp stays open too, wherever
+## the corridor swings further from it than the first of these: no rock closer
+## to it than the second (metres). It is the line of the direct route.
+const LANDFORM_DIRECT_FROM := 22.0
+const LANDFORM_DIRECT_CLEAR := 7.0
+## Clear of the ice: moraines reach this far from its edge (metres)
+const LANDFORM_ICE_CLEAR := 12.0
+const LANDFORM_ICE_FADE := 5.0
+## Closer to the corridor than this, a landform's sides are held to a step of
+## LANDFORM_MAX_STEP metres from one sample to the next (60 deg along the
+## grid, 68 deg across its diagonal): steep rock, but no cliff
+const LANDFORM_GENTLE_DISTANCE := 50.0
+const LANDFORM_MAX_STEP := 3.4
+## A single sample stands no higher over all those around it than this, and lies
+## no deeper below them (metres): two metres wide, it would be a needle or a hole
+const LANDFORM_MAX_TOOTH := 0.5
+const LANDFORM_MAX_HOLE := 0.25
+## Faces steeper than this are broken up (the grade squared: 41 deg)
+const FACE_GRADE_SQUARED := 0.75
+## Share of the ground off the glacier that ribs and crags take up, on the
+## mildest mountain and on the wildest
+const LANDFORM_COVER_MILD := 0.145
+const LANDFORM_COVER_WILD := 0.165
+## Bareness of ground that stands out in the wind though snow lies on it
+const LANDFORM_WINDSWEPT := 0.05
+## Size of the squares that placed landforms are looked up by (metres)
+const LANDFORM_BUCKET := 32.0
+## Gullies are cut into slopes at least this steep (the grade: 30 deg)
+const LANDFORM_GULLY_GRADE := 0.577
+
 
 # =============================================================================
 # RESULT
@@ -95,6 +149,13 @@ class Result:
 	var cliff_band_count: int = 0
 	## The glacier and its crevasses (null when the mountain has none)
 	var glacier: GlacierField = null
+	## Ribs, crags, gullies and knolls stamped onto the heights
+	var landforms: Array[Landform] = []
+	## Per height sample (empty without landforms): how bare the wind keeps the
+	## ground (0 = snow lies, 1 = always clear rock), and how much of it is
+	## loose stones off the rock above (0-1)
+	var bareness: PackedFloat32Array = PackedFloat32Array()
+	var rubble: PackedFloat32Array = PackedFloat32Array()
 
 	func sample(x: int, z: int) -> float:
 		return heights[z * grid_size + x]
@@ -112,6 +173,27 @@ class CliffBand:
 	var coverage: float = 0.5
 	## Offset into the band noise so each band has its own shape
 	var noise_offset: float = 0.0
+
+
+enum LandformKind { RIB, CRAG, GULLY, KNOLL }
+
+
+## One thing standing on (or cut into) the face
+class Landform:
+	var kind: int = LandformKind.RIB
+	## Middle of its footprint (world xz)
+	var center: Vector2 = Vector2.ZERO
+	## Unit direction it runs in: down the fall line, or with the wind (knolls)
+	var along: Vector2 = Vector2.RIGHT
+	## Half its extent along that direction and across it (metres)
+	var half_length: float = 10.0
+	var half_width: float = 5.0
+	## Highest point above the ground it stands on (metres; a gully's depth is negative)
+	var height: float = 3.0
+	## How clear of snow the wind keeps its rock (0-1)
+	var bare: float = 0.7
+	## Seed of everything about its shape that is not listed above
+	var variation: int = 0
 
 
 # =============================================================================
@@ -153,6 +235,28 @@ var _g_width_top: float = 0.0
 var _g_width_snout: float = 0.0
 var _g_ela: float = 0.0
 var _profile_glacier: PackedFloat32Array = PackedFloat32Array()
+
+## Build ribs, crags, gullies and knolls at all (tests compare with the bare face)
+var with_landforms: bool = true
+
+## Per height sample, for the landforms: distance to the corridor's centre line
+## (metres), and how much of a landform the ground may take (0 = must stay as it is)
+var _route_distance: PackedFloat32Array = PackedFloat32Array()
+var _free_ground: PackedFloat32Array = PackedFloat32Array()
+## Outline and surface of the rock
+var _outline: FastNoiseLite
+var _facets: FastNoiseLite
+## Which parts of the face are rocky and which are open snow
+var _rocky: FastNoiseLite
+var _landforms: Array[Landform] = []
+## Discs that placed landforms stand on, by square: Vector2i -> Array[Vector3] (x, z, radius)
+var _taken: Dictionary = {}
+## What the stamps add to each sample: rock above the face, and snow heaped up or cut away
+var _rock: PackedFloat32Array = PackedFloat32Array()
+var _soft: PackedFloat32Array = PackedFloat32Array()
+## See Result.bareness and Result.rubble
+var _bareness: PackedFloat32Array = PackedFloat32Array()
+var _rubble: PackedFloat32Array = PackedFloat32Array()
 
 var _summit_elevation: float = 3400.0
 var _lateral_grade: float = 0.194
@@ -219,6 +323,11 @@ func generate(
 	result.drop = _summit_elevation - result.base_elevation
 
 	_fill_heights(result)
+	if with_landforms:
+		var temperature := -12.0
+		if mountain != null:
+			temperature = mountain.typical_temperature
+		_build_landforms(result, cliff_exposure, temperature)
 	if _glacier != null:
 		_finish_glacier(result)
 	result.glacier = _glacier
@@ -718,11 +827,17 @@ func _fill_heights(result: Result) -> void:
 	var has_glacier := _glacier != null
 	var glacier_s_min := _g_top - 8.0
 	var glacier_s_max := _g_snout + 22.0
+	var ice_s_min := _g_top - LANDFORM_ICE_CLEAR - LANDFORM_ICE_FADE - 6.0
+	var ice_s_max := _g_snout + LANDFORM_ICE_CLEAR + LANDFORM_ICE_FADE
 	if has_glacier:
 		_glacier.weights.resize(grid * grid)
 		_glacier.weights.fill(0.0)
 		_glacier.moraine.resize(grid * grid)
 		_glacier.moraine.fill(0.0)
+
+	var ramp_near := _widened_ramp_zone()
+	_route_distance.resize(grid * grid)
+	_free_ground.resize(grid * grid)
 
 	for gz in range(grid):
 		var wz := result.world_min.y + float(gz) * cell
@@ -816,4 +931,679 @@ func _fill_heights(result: Result) -> void:
 
 			heights[row + gx] = h
 
+			# --- where landforms may stand
+			_route_distance[row + gx] = d
+			var room := 1.0
+			if d < LANDFORM_RAMP_CLEAR + LANDFORM_RAMP_FADE:
+				if ramp_near[int(st)] > 0.0:
+					room = smoothstep(LANDFORM_RAMP_CLEAR, LANDFORM_RAMP_CLEAR + LANDFORM_RAMP_FADE, d)
+				else:
+					room = smoothstep(LANDFORM_ROUTE_CLEAR, LANDFORM_ROUTE_CLEAR + LANDFORM_ROUTE_FADE, d)
+			if dist_summit < LANDFORM_SUMMIT_CLEAR + LANDFORM_PLATEAU_FADE:
+				room *= smoothstep(LANDFORM_SUMMIT_CLEAR, LANDFORM_SUMMIT_CLEAR + LANDFORM_PLATEAU_FADE, dist_summit)
+			if dist_base < LANDFORM_CAMP_CLEAR + LANDFORM_PLATEAU_FADE:
+				room *= smoothstep(LANDFORM_CAMP_CLEAR, LANDFORM_CAMP_CLEAR + LANDFORM_PLATEAU_FADE, dist_base)
+			if has_glacier and room > 0.0 and s > ice_s_min and s < ice_s_max:
+				room *= smoothstep(LANDFORM_ICE_CLEAR, LANDFORM_ICE_CLEAR + LANDFORM_ICE_FADE, _distance_to_ice(s, v))
+			_free_ground[row + gx] = room
+
+	result.heights = heights
+
+
+## The ramp windows with LANDFORM_RAMP_END more at either end (1 inside, per metre of the axis)
+func _widened_ramp_zone() -> PackedFloat32Array:
+	var n := _ramp_zone.size()
+	var wide := PackedFloat32Array()
+	wide.resize(n)
+	wide.fill(0.0)
+	for i in range(n):
+		if _ramp_zone[i] > 0.0:
+			for k in range(maxi(0, i - LANDFORM_RAMP_END), mini(n, i + LANDFORM_RAMP_END + 1)):
+				wide[k] = 1.0
+	return wide
+
+
+## Metres from a point in axis coordinates to the edge of the ice (0 on it).
+## Near its rounded ends the tongue counts as wide as it is further in.
+func _distance_to_ice(s: float, v: float) -> float:
+	var beyond := maxf(maxf(_g_top - 6.0 - s, s - _g_snout), 0.0)
+	var inside := clampf(s, _g_top + 16.0, _g_snout - 28.0)
+	var beside := maxf(absf(v - _glacier_centre_v(clampf(s, _g_top, _g_snout))) - _glacier_half_width(inside), 0.0)
+	return sqrt(beyond * beyond + beside * beside)
+
+
+# =============================================================================
+# LANDFORMS: WHERE THEY STAND
+# =============================================================================
+
+## Lay the landforms out and stamp them onto the heights
+func _build_landforms(result: Result, cliff_exposure: float, temperature: float) -> void:
+	_landforms = []
+	_taken.clear()
+	var count := result.grid_size * result.grid_size
+	_rock = _zeros(count)
+	_soft = _zeros(count)
+	_bareness = _zeros(count)
+	_rubble = _zeros(count)
+
+	_outline = FastNoiseLite.new()
+	_outline.seed = result.seed + 505
+	_outline.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_outline.fractal_type = FastNoiseLite.FRACTAL_FBM
+	_outline.fractal_octaves = 2
+	_outline.frequency = 1.0 / 17.0
+	_facets = FastNoiseLite.new()
+	_facets.seed = result.seed + 606
+	_facets.noise_type = FastNoiseLite.TYPE_SIMPLEX
+	_facets.fractal_type = FastNoiseLite.FRACTAL_NONE
+	_facets.frequency = 1.0 / 6.5
+	_rocky = FastNoiseLite.new()
+	_rocky.seed = result.seed + 707
+	_rocky.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_rocky.fractal_type = FastNoiseLite.FRACTAL_NONE
+	_rocky.frequency = 1.0 / 150.0
+
+	var rng := RandomNumberGenerator.new()
+	rng.seed = result.seed + 90173
+	var wild := clampf((cliff_exposure - 0.2) / 0.7, 0.0, 1.0)
+	# On a cold mountain the wind packs snow onto every ledge
+	var cold := clampf((-5.0 - temperature) / 20.0, 0.0, 1.0)
+	_plan_beside_the_route(result, rng, wild, cold)
+	_plan_on_the_face(result, rng, wild, cold)
+	_plan_knolls(result, rng)
+
+	_break_up_faces(result)
+	for form in _landforms:
+		match form.kind:
+			LandformKind.RIB:
+				_stamp_rib(result, form)
+			LandformKind.CRAG:
+				_stamp_crag(result, form)
+			LandformKind.GULLY:
+				_stamp_gully(result, form)
+			LandformKind.KNOLL:
+				_stamp_knoll(result, form)
+	_raise_landforms(result)
+	result.landforms = _landforms
+	result.bareness = _bareness
+	result.rubble = _rubble
+
+
+func _zeros(count: int) -> PackedFloat32Array:
+	var grid := PackedFloat32Array()
+	grid.resize(count)
+	grid.fill(0.0)
+	return grid
+
+
+## Ribs and crags down both sides of the corridor, close enough to be seen well from it
+func _plan_beside_the_route(result: Result, rng: RandomNumberGenerator, wild: float, cold: float) -> void:
+	for side: float in [-1.0, 1.0]:
+		var quarters := {}
+		var s := rng.randf_range(34.0, 52.0)
+		while s < _axis_length - 36.0:
+			for attempt in range(7):
+				# Where there is little room, something smaller
+				var scale := 1.0 - 0.1 * float(attempt)
+				var at := clampf(s + rng.randf_range(-9.0, 9.0), 26.0, _axis_length - 30.0)
+				var form: Landform = null
+				if rng.randf() < lerpf(0.5, 0.42, wild):
+					form = _new_crag(rng, wild, cold, scale)
+				else:
+					form = _new_rib(rng, wild, cold, scale)
+					form.half_length = minf(form.half_length, rng.randf_range(20.0, 38.0))
+				var reach := form.half_width if form.kind == LandformKind.RIB else maxf(form.half_width, form.half_length)
+				var off := LANDFORM_ROUTE_CLEAR + 1.0 + reach + rng.randf_range(0.0, 13.0) * scale
+				var tangent := (_dir + _perp * _offset_d1(at)).normalized()
+				form.center = _corridor_point(at) + Vector2(-tangent.y, tangent.x) * side * off
+				# Down the fall line, turned towards the route's own direction beside it
+				form.along = (_fall_line(result, form.center) + tangent * 1.2).normalized()
+				if _place(result, form, lerpf(12.0, 8.0, wild)):
+					quarters[int(4.0 * at / _axis_length)] = true
+					break
+			s += rng.randf_range(lerpf(38.0, 26.0, wild), lerpf(56.0, 42.0, wild))
+		for quarter in range(4):
+			if not quarters.has(quarter):
+				_place_in_quarter(result, rng, quarter, side, wild, cold)
+
+
+## A quarter of the way down with nothing on one side of the corridor, because
+## the glacier leaves little room there: a small crag where there is most of it
+func _place_in_quarter(result: Result, rng: RandomNumberGenerator, quarter: int, side: float, wild: float, cold: float) -> void:
+	var spots: Array[Vector3] = []
+	var form := _new_crag(rng, wild, cold, 0.1)
+	form.height = rng.randf_range(3.0, 4.0)
+	var at := maxf(26.0, _axis_length * float(quarter) * 0.25 + 4.0)
+	while at < minf(_axis_length - 30.0, _axis_length * float(quarter + 1) * 0.25 - 4.0):
+		var tangent := (_dir + _perp * _offset_d1(at)).normalized()
+		var across := Vector2(-tangent.y, tangent.x) * side
+		for off: float in [13.5, 15.5, 18.0, 21.0, 25.0, 30.0, 36.0]:
+			var p := _corridor_point(at) + across * off
+			var room := _sample_grid(result, _free_ground, p) * 2.0
+			for corner: Vector2 in [Vector2(3.0, 0.0), Vector2(-3.0, 0.0), Vector2(0.0, 3.0), Vector2(0.0, -3.0)]:
+				room += _sample_grid(result, _free_ground, p + corner)
+			spots.append(Vector3(p.x, p.y, room - off * 0.01))
+		at += 6.0
+	spots.sort_custom(func(a: Vector3, b: Vector3) -> bool: return a.z > b.z)
+	for spot in spots:
+		form.center = Vector2(spot.x, spot.y)
+		form.along = _fall_line(result, form.center)
+		if _place(result, form, 3.0):
+			return
+
+
+## Ribs with gullies beside them, and crags, over the rest of the face
+func _plan_on_the_face(result: Result, rng: RandomNumberGenerator, wild: float, cold: float) -> void:
+	var span := float(result.grid_size - 1) * result.cell_size
+	var ice := 0.0
+	if _glacier != null:
+		for weight in _glacier.weights:
+			if weight >= 0.5:
+				ice += result.cell_size * result.cell_size
+	var wanted := (span * span - ice) * lerpf(LANDFORM_COVER_MILD, LANDFORM_COVER_WILD, wild)
+	var taken := 0.0
+	for form in _landforms:
+		taken += _footprint(form)
+	for _try in range(1600):
+		if taken >= wanted:
+			break
+		var p := result.world_min + Vector2(rng.randf_range(12.0, span - 12.0), rng.randf_range(12.0, span - 12.0))
+		var away := _sample_grid(result, _route_distance, p)
+		if away < 34.0:
+			continue
+		# Rock comes in fields, with open slopes between them; thinner where
+		# nobody looks: far out on the flanks, behind the summit
+		var rocky := smoothstep(-0.25, 0.45, _rocky.get_noise_2d(p.x, p.y))
+		var behind := (p - _summit_xz).dot(_dir) < -24.0
+		if rng.randf() > (0.06 + 0.94 * rocky) * (0.35 if behind else 1.0 - 0.5 * smoothstep(150.0, 330.0, away)):
+			continue
+		var rib := rng.randf() < 0.62
+		var form := _new_rib(rng, wild, cold, 1.0) if rib else _new_crag(rng, wild, cold, 1.0)
+		form.center = p
+		form.along = _fall_line(result, p)
+		if not _place(result, form, lerpf(30.0, 9.0, rocky) + rng.randf_range(0.0, 6.0)):
+			continue
+		taken += _footprint(form)
+		if not rib:
+			continue
+		# A gully down one side of it, and often another rib beyond. Only where
+		# it is steep enough for snow to run down it and not lie where it falls in
+		var fall := _height_at(result, p - form.along * 18.0) - _height_at(result, p + form.along * 18.0)
+		if fall < 36.0 * LANDFORM_GULLY_GRADE:
+			continue
+		var across := Vector2(-form.along.y, form.along.x) * (1.0 if rng.randf() < 0.5 else -1.0)
+		var gully := Landform.new()
+		gully.kind = LandformKind.GULLY
+		gully.half_width = rng.randf_range(4.5, 7.0)
+		gully.half_length = form.half_length * rng.randf_range(0.8, 1.15)
+		gully.height = -rng.randf_range(2.0, 4.0)
+		gully.along = form.along
+		gully.center = form.center + across * (form.half_width + gully.half_width) + form.along * rng.randf_range(-8.0, 8.0)
+		gully.variation = rng.randi()
+		if not _place(result, gully, -3.0):
+			continue
+		if rng.randf() < 0.6:
+			var twin := _new_rib(rng, wild, cold, 0.85)
+			twin.half_length = maxf(minf(twin.half_length, form.half_length * rng.randf_range(0.6, 1.1)), 18.0)
+			twin.along = form.along.rotated(rng.randf_range(-0.12, 0.12))
+			twin.center = gully.center + across * (gully.half_width + twin.half_width) + form.along * rng.randf_range(-14.0, 14.0)
+			if _place(result, twin, -3.0):
+				taken += _footprint(twin)
+
+
+## Rolls and drifts of snow, most of them where the route passes
+func _plan_knolls(result: Result, rng: RandomNumberGenerator) -> void:
+	var span := float(result.grid_size - 1) * result.cell_size
+	var wind := Vector2.from_angle(rng.randf_range(0.0, TAU))
+	for k in range(320):
+		var form := Landform.new()
+		form.kind = LandformKind.KNOLL
+		form.half_width = rng.randf_range(4.0, 9.0)
+		form.half_length = form.half_width * rng.randf_range(1.2, 2.6)
+		form.height = clampf(form.half_width * rng.randf_range(0.17, 0.34), 0.7, 2.5)
+		form.along = wind.rotated(rng.randf_range(-0.4, 0.4))
+		form.bare = rng.randf_range(0.5, 1.0) if rng.randf() < 0.22 else 0.0
+		form.variation = rng.randi()
+		if k % 5 < 3:
+			var at := rng.randf_range(24.0, _axis_length - 28.0)
+			var tangent := (_dir + _perp * _offset_d1(at)).normalized()
+			var side := 1.0 if rng.randf() < 0.5 else -1.0
+			form.center = _corridor_point(at) + Vector2(-tangent.y, tangent.x) * side * rng.randf_range(14.0, 60.0)
+		else:
+			form.center = result.world_min + Vector2(rng.randf_range(8.0, span - 8.0), rng.randf_range(8.0, span - 8.0))
+		_place(result, form, 1.0)
+
+
+func _new_rib(rng: RandomNumberGenerator, wild: float, cold: float, scale: float) -> Landform:
+	var form := Landform.new()
+	form.kind = LandformKind.RIB
+	form.half_width = maxf(rng.randf_range(4.2, 8.8) * scale, 4.0)
+	form.half_length = maxf(lerpf(20.0, 68.0, pow(rng.randf(), 1.4)) * scale, 18.0)
+	form.height = clampf(form.half_width * rng.randf_range(0.85, 1.35) * lerpf(0.85, 1.1, wild), 3.0, 10.0)
+	form.bare = rng.randf_range(0.55, 1.0) - 0.3 * cold
+	form.variation = rng.randi()
+	return form
+
+
+func _new_crag(rng: RandomNumberGenerator, wild: float, cold: float, scale: float) -> Landform:
+	var form := Landform.new()
+	form.kind = LandformKind.CRAG
+	var across := lerpf(5.2, 11.5, rng.randf()) * scale
+	# From a buttress to a wall across the slope
+	var stretch := rng.randf_range(0.75, 1.6)
+	form.half_width = clampf(across * stretch, 4.0, 12.5)
+	form.half_length = clampf(across / stretch, 4.0, 12.5)
+	form.height = clampf(across * rng.randf_range(0.7, 1.15) * lerpf(0.85, 1.1, wild), 3.0, 10.0)
+	form.bare = rng.randf_range(0.5, 1.0) - 0.3 * cold
+	form.variation = rng.randi()
+	return form
+
+
+## Ground a rib or a crag stands on (square metres)
+func _footprint(form: Landform) -> float:
+	match form.kind:
+		LandformKind.RIB:
+			return 3.4 * form.half_length * form.half_width
+		LandformKind.CRAG:
+			return 2.8 * form.half_length * form.half_width
+	return 0.0
+
+
+## Straight down the mountain at a point, taken over a wide enough stretch
+## that a hollow in the snow does not turn it
+func _fall_line(result: Result, p: Vector2) -> Vector2:
+	var reach := 18.0
+	var down := Vector2(
+		_height_at(result, p - Vector2(reach, 0.0)) - _height_at(result, p + Vector2(reach, 0.0)),
+		_height_at(result, p - Vector2(0.0, reach)) - _height_at(result, p + Vector2(0.0, reach)))
+	if down.length() < 1.0:
+		return _dir
+	return down.normalized()
+
+
+## Nearest sample of one of the grids to a world point (0 beyond the edge)
+func _sample_grid(result: Result, grid: PackedFloat32Array, p: Vector2) -> float:
+	var x := roundi((p.x - result.world_min.x) / result.cell_size)
+	var z := roundi((p.y - result.world_min.y) / result.cell_size)
+	if x < 0 or z < 0 or x >= result.grid_size or z >= result.grid_size:
+		return 0.0
+	return grid[z * result.grid_size + x]
+
+
+## Take a landform into the list if the ground under it is free and nothing
+## else stands within gap metres (negative: they may touch). Returns whether it was.
+func _place(result: Result, form: Landform, gap: float) -> bool:
+	var radius := form.half_width
+	var ends := form.half_length - form.half_width
+	if ends < 0.0:
+		radius = form.half_length
+		ends = 0.0
+	var steps := int(ceil(ends / 7.0))
+	var spots: Array[Vector3] = []
+	for i in range(-steps, steps + 1):
+		var p := form.center + form.along * (ends * float(i) / float(maxi(steps, 1)))
+		if _sample_grid(result, _free_ground, p) < 0.8:
+			return false
+		# Its flanks may run out where the ground has to stay, its body may not
+		if form.kind != LandformKind.KNOLL and _sample_grid(result, _route_distance, p) < LANDFORM_ROUTE_CLEAR + radius * 0.8:
+			return false
+		if form.kind == LandformKind.RIB or form.kind == LandformKind.CRAG:
+			var s := (p - _summit_xz).dot(_dir)
+			if s > 0.0 and s < _axis_length and absf(_offset(s)) > LANDFORM_DIRECT_FROM \
+					and absf((p - _summit_xz).dot(_perp)) < LANDFORM_DIRECT_CLEAR + radius:
+				return false
+		var key := Vector2i((p / LANDFORM_BUCKET).floor())
+		for dz in range(-1, 2):
+			for dx in range(-1, 2):
+				for other: Vector3 in _taken.get(key + Vector2i(dx, dz), []):
+					if Vector2(other.x, other.y).distance_to(p) < other.z + radius + gap:
+						return false
+		spots.append(Vector3(p.x, p.y, radius))
+	for spot in spots:
+		var key := Vector2i((Vector2(spot.x, spot.y) / LANDFORM_BUCKET).floor())
+		if not _taken.has(key):
+			_taken[key] = []
+		(_taken[key] as Array).append(spot)
+	_landforms.append(form)
+	return true
+
+
+# =============================================================================
+# LANDFORMS: THEIR SHAPE
+# =============================================================================
+
+## The samples of row z (metres from the landform's middle) that lie within
+## reach along and beside of it: first and last column, relative to nothing
+## but the grid (x > y when there are none)
+func _row_span(result: Result, form: Landform, z: float, reach: float, beside: float) -> Vector2i:
+	var lo := -INF
+	var hi := INF
+	var a := form.along
+	for strip: Vector3 in [Vector3(a.x, z * a.y, reach), Vector3(-a.y, z * a.x, beside)]:
+		if absf(strip.x) < 0.0001:
+			if absf(strip.y) > strip.z:
+				return Vector2i(1, 0)
+			continue
+		var e0 := (-strip.z - strip.y) / strip.x
+		var e1 := (strip.z - strip.y) / strip.x
+		lo = maxf(lo, minf(e0, e1))
+		hi = minf(hi, maxf(e0, e1))
+	if lo > hi:
+		return Vector2i(1, 0)
+	var x0 := form.center.x - result.world_min.x
+	return Vector2i(
+		maxi(0, int(ceil((x0 + lo) / result.cell_size))),
+		mini(result.grid_size - 1, int(floor((x0 + hi) / result.cell_size))))
+
+
+## First and last row of the grid within reach metres of a landform's middle
+func _rows(result: Result, form: Landform, reach: float) -> Vector2i:
+	var z0 := form.center.y - result.world_min.y
+	return Vector2i(
+		maxi(0, int(ceil((z0 - reach) / result.cell_size))),
+		mini(result.grid_size - 1, int(floor((z0 + reach) / result.cell_size))))
+
+
+## A rib: a broken crest running down the fall line. It rises in steps, each
+## one levelling off towards its lower end and breaking away there, with gaps
+## between some of them; one flank is steeper than the other.
+func _stamp_rib(result: Result, form: Landform) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = form.variation
+	var n := int(ceil(2.0 * form.half_length)) + 1
+	var crest := _zeros(n)
+	var ledge := _zeros(n)
+	var bend := _zeros(n)
+	var width := _zeros(n)
+	var i := 0
+	while i < n:
+		var length := rng.randi_range(8, 22)
+		var top := rng.randf_range(0.7, 1.0)
+		if i > 10 and rng.randf() < 0.24:
+			top = rng.randf_range(0.02, 0.25)
+			length = rng.randi_range(5, 10)
+		var foot := top * rng.randf_range(0.4, 0.8)
+		for k in range(mini(length, n - i)):
+			var f := float(k) / float(length)
+			crest[i + k] = lerpf(foot, top, f)
+			ledge[i + k] = 1.0 - f
+		i += length
+	crest = _box_blur(crest, 1)
+	var wander := rng.randf_range(-5000.0, 5000.0)
+	for k in range(n):
+		var ends := smoothstep(0.0, 13.0, float(k)) * smoothstep(0.0, 7.0, float(n - 1 - k))
+		crest[k] *= ends
+		bend[k] = _outline.get_noise_2d(wander + float(k) * 0.4, 0.0) * form.half_width * 1.1
+		width[k] = form.half_width * (0.9 + 0.45 * _outline.get_noise_2d(wander + float(k) * 0.9, 400.0)) * lerpf(0.55, 1.0, ends)
+	# Flat top as a share of the width: the flanks stay two samples wide, or the
+	# grid would cut them into a row of even teeth
+	var broadest := clampf(1.0 - 4.4 / form.half_width, 0.0, 0.5)
+	var core_left := rng.randf_range(0.0, broadest)
+	var core_right := rng.randf_range(0.0, broadest)
+	var rubble_side := -1.0 if core_left < core_right else 1.0
+	var snow_kept := 0.75 - 0.55 * form.bare
+
+	var cell := result.cell_size
+	var ax := form.along.x
+	var az := form.along.y
+	var beside := form.half_width * 2.1 + 3.0
+	var below := form.half_width * 1.4 + 3.0
+	var rows := _rows(result, form, form.half_length + below + beside)
+	for gz in range(rows.x, rows.y + 1):
+		var wz := result.world_min.y + float(gz) * cell
+		var rz := wz - form.center.y
+		var span := _row_span(result, form, rz, form.half_length + below, beside)
+		for gx in range(span.x, span.y + 1):
+			var index := gz * result.grid_size + gx
+			var room := _free_ground[index]
+			if room <= 0.0:
+				continue
+			var wx := result.world_min.x + float(gx) * cell
+			var rx := wx - form.center.x
+			var t := rx * ax + rz * az + form.half_length
+			if t < 0.0:
+				continue
+			var k := mini(int(t), n - 1)
+			var u := rz * ax - rx * az - bend[k]
+			var edge := _outline.get_noise_2d(wx, wz)
+			var facet := _facets.get_noise_2d(wx, wz)
+			var r := absf(u) / width[k] + 0.4 * edge + 0.14 * facet
+			var core := core_left if u < 0.0 else core_right
+			var body := clampf((1.0 - r) / (1.0 - core), 0.0, 1.0)
+			var h := 0.0
+			if body > 0.0 and t < float(n):
+				h = form.height * crest[k] * (body + 0.2 * facet * minf(body * 2.0, 1.0))
+				if h > 0.0:
+					h *= room
+					if h > _rock[index]:
+						_rock[index] = h
+					# Bare along the shoulders, snow where the crest lies back
+					var stands := clampf(h / 1.8, 0.0, 1.0)
+					var bare := stands * (0.66 + 0.3 * body) + 0.3 * facet + 0.5 * edge
+					bare -= snow_kept * ledge[k] * smoothstep(0.55, 0.95, body)
+					bare = clampf(bare * (0.75 + 0.25 * form.bare), LANDFORM_WINDSWEPT, 1.0) * room
+					if bare > _bareness[index]:
+						_bareness[index] = bare
+			# Stones along the foot of the gentler flank and below the end
+			if h < 1.0:
+				var fan := 0.0
+				if t >= float(n) - 7.0:
+					fan = 1.05 - (t - float(n) + 7.0) / (below + 7.0) - 0.6 * maxf(absf(u) / form.half_width - 0.7, 0.0)
+				elif u * rubble_side > 0.0:
+					fan = 0.95 - 1.1 * maxf(r - 1.0, 0.0) - 0.5 * (1.0 - crest[k])
+				var stones := clampf((fan + 0.2 * facet + 0.8 * edge) * room, 0.0, 1.0)
+				if stones > _rubble[index]:
+					_rubble[index] = stones
+
+
+## A crag: one to three blocks standing out of the slope, their tops lying
+## nearer level than the ground, so that they are highest and steepest on the
+## downhill side, and a fan of stones below
+func _stamp_crag(result: Result, form: Landform) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = form.variation
+	# Blocks: middle (along, across), radius as a share of the crag's, height share
+	var blocks: Array[Vector4] = [Vector4(rng.randf_range(-0.1, 0.15), rng.randf_range(-0.15, 0.15), rng.randf_range(0.68, 0.9), 1.0)]
+	for _k in range(rng.randi_range(0, 2)):
+		var angle := rng.randf_range(0.0, TAU)
+		blocks.append(Vector4(0.55 * cos(angle), 0.6 * sin(angle), rng.randf_range(0.35, 0.55), rng.randf_range(0.45, 0.85)))
+	var snow_kept := 0.95 - 0.6 * form.bare
+
+	var cell := result.cell_size
+	var ax := form.along.x
+	var az := form.along.y
+	var fan_length := form.half_length * 1.5 + 4.0
+	var reach := form.half_length + fan_length
+	var beside := form.half_width * 1.5 + 2.0
+	var rows := _rows(result, form, reach + beside)
+	for gz in range(rows.x, rows.y + 1):
+		var wz := result.world_min.y + float(gz) * cell
+		var rz := wz - form.center.y
+		var span := _row_span(result, form, rz, reach, beside)
+		for gx in range(span.x, span.y + 1):
+			var index := gz * result.grid_size + gx
+			var room := _free_ground[index]
+			if room <= 0.0:
+				continue
+			var wx := result.world_min.x + float(gx) * cell
+			var rx := wx - form.center.x
+			var t := (rx * ax + rz * az) / form.half_length
+			if t < -1.4:
+				continue
+			var u := (rz * ax - rx * az) / form.half_width
+			var edge := _outline.get_noise_2d(wx, wz)
+			var facet := _facets.get_noise_2d(wx, wz)
+			var h := 0.0
+			var body := 0.0
+			for block in blocks:
+				var dt := (t - block.x) / block.z
+				var du := (u - block.y) / block.z
+				var r := sqrt(dt * dt + du * du) + 0.38 * edge
+				if r >= 1.0:
+					continue
+				# Steep below, running back into the slope above
+				var core := lerpf(0.15, 0.62, clampf(dt * 0.7 + 0.5, 0.0, 1.0))
+				var b := minf((1.0 - r) / (1.0 - core), 1.0)
+				var top := form.height * block.w * lerpf(0.4, 1.0, clampf(dt * 0.6 + 0.6, 0.0, 1.0))
+				if top * b > h:
+					h = top * b
+					body = b
+			if h > 0.0:
+				h *= (1.0 + 0.22 * facet) * room
+				if h > _rock[index]:
+					_rock[index] = h
+				var stands := clampf(h / 1.8, 0.0, 1.0)
+				# The top keeps snow on its uphill part, the lip and the faces are blown clear
+				var bare := stands * (0.95 - 0.15 * body) + 0.3 * facet + 0.5 * edge
+				bare -= snow_kept * smoothstep(0.7, 1.0, body) * clampf(0.75 - 0.9 * t, 0.0, 1.0)
+				bare = clampf(bare * (0.75 + 0.25 * form.bare), LANDFORM_WINDSWEPT, 1.0) * room
+				if bare > _bareness[index]:
+					_bareness[index] = bare
+			if h < 1.0 and t > 0.1:
+				var out := (t * form.half_length - 0.55 * form.half_length) / fan_length
+				var fan := 1.15 - out - 0.75 * maxf(absf(u) - 0.55 - 0.35 * out, 0.0)
+				var stones := clampf((fan + 0.2 * facet + 0.8 * edge) * room, 0.0, 1.0)
+				if stones > _rubble[index]:
+					_rubble[index] = stones
+				# The stones lie a little proud of the slope
+				_soft[index] += 0.09 * form.height * clampf(fan, 0.0, 1.0) * room
+
+
+## A gully: a trough down the fall line, deepest part-way down
+func _stamp_gully(result: Result, form: Landform) -> void:
+	var cell := result.cell_size
+	var ax := form.along.x
+	var az := form.along.y
+	var wander := float(form.variation % 9973)
+	var beside := form.half_width * 1.7
+	var rows := _rows(result, form, form.half_length + beside)
+	for gz in range(rows.x, rows.y + 1):
+		var wz := result.world_min.y + float(gz) * cell
+		var rz := wz - form.center.y
+		var span := _row_span(result, form, rz, form.half_length, beside)
+		for gx in range(span.x, span.y + 1):
+			var index := gz * result.grid_size + gx
+			var room := _free_ground[index]
+			if room <= 0.0:
+				continue
+			var wx := result.world_min.x + float(gx) * cell
+			var rx := wx - form.center.x
+			var t := (rx * ax + rz * az) / form.half_length
+			var u := rz * ax - rx * az
+			u -= _outline.get_noise_2d(wander + t * form.half_length * 0.5, 900.0) * form.half_width * 0.9
+			var r := absf(u) / form.half_width + 0.3 * _outline.get_noise_2d(wx, wz)
+			if r >= 1.0:
+				continue
+			var depth := (1.0 - smoothstep(0.05, 1.0, r)) * smoothstep(0.0, 0.35, 1.0 - absf(t))
+			_soft[index] += form.height * depth * room
+
+
+## A knoll: a roll of old snow, long with the wind, its lee side the steeper
+func _stamp_knoll(result: Result, form: Landform) -> void:
+	var cell := result.cell_size
+	var ax := form.along.x
+	var az := form.along.y
+	var rows := _rows(result, form, (form.half_length + form.half_width) * 1.2)
+	for gz in range(rows.x, rows.y + 1):
+		var wz := result.world_min.y + float(gz) * cell
+		var rz := wz - form.center.y
+		var span := _row_span(result, form, rz, form.half_length * 1.2, form.half_width * 1.2)
+		for gx in range(span.x, span.y + 1):
+			var index := gz * result.grid_size + gx
+			var room := _free_ground[index]
+			if room <= 0.0:
+				continue
+			var wx := result.world_min.x + float(gx) * cell
+			var rx := wx - form.center.x
+			var t := (rx * ax + rz * az) / form.half_length
+			var u := (rz * ax - rx * az) / form.half_width
+			# The highest point lies towards the lee
+			t = (t - 0.3) / (0.7 if t > 0.3 else 1.3)
+			var edge := _outline.get_noise_2d(wx, wz)
+			var r2 := t * t + u * u + 0.55 * edge
+			if r2 >= 1.0:
+				continue
+			var body := 1.0 - maxf(r2, 0.0)
+			body *= body
+			_soft[index] += form.height * body * room
+			var bare := LANDFORM_WINDSWEPT * room
+			if form.bare > 0.0:
+				# Scoured on the side the wind comes from
+				bare = clampf((form.bare * (body - 0.25 * t) + 0.6 * _facets.get_noise_2d(wx, wz)) * room, bare, 0.7)
+			if bare > _bareness[index]:
+				_bareness[index] = bare
+
+
+## Steep ground is rock, and rock is not smooth: buttresses and hollows on the
+## cliff bands and on every other face too steep to hold snow
+func _break_up_faces(result: Result) -> void:
+	var grid := result.grid_size
+	var heights := result.heights
+	var over := 1.0 / (2.0 * result.cell_size)
+	for z in range(1, grid - 1):
+		var row := z * grid
+		var wz := result.world_min.y + float(z) * result.cell_size
+		for index in range(row + 1, row + grid - 1):
+			var gx := heights[index + 1] - heights[index - 1]
+			var gz := heights[index + grid] - heights[index - grid]
+			var steep := (gx * gx + gz * gz) * over * over
+			if steep < FACE_GRADE_SQUARED:
+				continue
+			var room := _free_ground[index]
+			if room <= 0.0:
+				continue
+			var wx := result.world_min.x + float(index - row) * result.cell_size
+			var rough := 3.4 * _outline.get_noise_2d(wx * 1.3, wz * 1.3) + 1.5 * _facets.get_noise_2d(wx, wz)
+			_soft[index] += rough * room * smoothstep(FACE_GRADE_SQUARED, 1.9, steep)
+
+
+## Put what was stamped onto the heights. Near the corridor the rock is then
+## brought down wherever it stands more than a step above the sample beside
+## it, never below the face it stands on; and single samples that stick out of
+## the ground everywhere are brought in line with those around them.
+func _raise_landforms(result: Result) -> void:
+	var heights := result.heights
+	var shaped := PackedInt32Array()
+	var near := PackedInt32Array()
+	var bed := PackedFloat32Array()
+	var grid := result.grid_size
+	# The summit stays the highest point and the foot of the mountain the
+	# lowest: the snow line and the treeline are measured between them
+	var top := _summit_elevation - 1.0
+	var bottom := INF
+	for height in heights:
+		bottom = minf(bottom, height)
+	for index in range(_rock.size()):
+		var rock := _rock[index]
+		var soft := _soft[index]
+		if rock == 0.0 and soft == 0.0:
+			continue
+		var before := heights[index]
+		heights[index] = clampf(before + rock + soft, minf(before, bottom), maxf(before, top))
+		var x := index % grid
+		if x == 0 or x == grid - 1 or index < grid or index >= grid * (grid - 1):
+			continue
+		shaped.append(index)
+		if rock > 0.0 and _route_distance[index] < LANDFORM_GENTLE_DISTANCE:
+			near.append(index)
+			bed.append(before)
+	for sweep in range(4):
+		for k in range(near.size()):
+			var from := k if sweep % 2 == 0 else near.size() - 1 - k
+			var i := near[from]
+			var most := minf(minf(heights[i - 1], heights[i + 1]), minf(heights[i - grid], heights[i + grid])) + LANDFORM_MAX_STEP
+			if heights[i] > most:
+				heights[i] = minf(heights[i], maxf(most, bed[from]))
+	for i in shaped:
+		var height := heights[i]
+		var west := heights[i - 1]
+		var east := heights[i + 1]
+		if height > west + LANDFORM_MAX_TOOTH and height > east + LANDFORM_MAX_TOOTH:
+			var most := maxf(maxf(west, east), maxf(heights[i - grid], heights[i + grid]))
+			most = maxf(most, maxf(maxf(heights[i - grid - 1], heights[i - grid + 1]), maxf(heights[i + grid - 1], heights[i + grid + 1])))
+			heights[i] = minf(height, most + LANDFORM_MAX_TOOTH)
+		elif height < west - LANDFORM_MAX_HOLE and height < east - LANDFORM_MAX_HOLE:
+			var least := minf(minf(west, east), minf(heights[i - grid], heights[i + grid]))
+			least = minf(least, minf(minf(heights[i - grid - 1], heights[i - grid + 1]), minf(heights[i + grid - 1], heights[i + grid + 1])))
+			heights[i] = maxf(height, least - LANDFORM_MAX_HOLE)
 	result.heights = heights

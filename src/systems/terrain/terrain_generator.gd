@@ -7,6 +7,13 @@ extends Node3D
 ## height samples: interior samples from the chunk itself, the last row/column
 ## from the neighbouring chunk (via TerrainService.get_grid_height), so chunk
 ## seams are watertight and normals match across them.
+##
+## Each vertex carries what the ground is made of, taken from the terrain cell
+## it stands for: COLOR has the shares of rock, ice, scree and earth (the rest
+## is snow), UV two traits (the snow caught on the rock; the kind of snow, or
+## below zero how wet the ground is). terrain_ground.gdshader draws the ground
+## from them, in the colours of the mountain's MountainPalette; all chunks share
+## one material.
 
 # =============================================================================
 # SIGNALS
@@ -19,7 +26,7 @@ signal all_meshes_generated()
 # CONFIGURATION
 # =============================================================================
 
-## Material for terrain rendering (a procedural default is built when null)
+## Material for terrain rendering (the ground shader's is built when null)
 @export var terrain_material: Material
 
 ## Generate collision shapes
@@ -34,8 +41,25 @@ signal all_meshes_generated()
 ## LOD resolution multipliers (1.0 = full res, 0.5 = half, etc.)
 @export var lod_resolutions: Array[float] = [1.0, 0.5, 0.25]
 
-## World-space repeat size of the procedural detail texture (metres)
-@export var detail_texture_scale: float = 3.0
+## Draws the ground from what the vertices carry
+const GROUND_SHADER: Shader = preload("res://src/systems/terrain/terrain_ground.gdshader")
+
+## Pixels along the side of the ground shader's noise textures
+const NOISE_SIZE := 256
+
+## The state of the ground as the shader reads it: above zero the kind of snow,
+## from powder over firm to the lumps an avalanche leaves; below zero, wet
+const SNOW_POWDER := 0.05
+const SNOW_SOFT := 0.25
+const SNOW_FIRM := 0.5
+const SNOW_LUMPS := 1.0
+const WET := -1.0
+
+## How much snow the rock holds: little where snow lies all round, much on a
+## face the rules call mixed, none below the snow line
+const CAUGHT_BARE := 0.25
+const CAUGHT_MIXED := 0.9
+const CAUGHT_BY_SNOW := 0.6
 
 # =============================================================================
 # STATE
@@ -71,8 +95,18 @@ var lod_update_interval: float = 0.25
 ## Time since last LOD update
 var lod_update_timer: float = 0.0
 
-## Per-vertex colour variation noise
-var _color_noise: FastNoiseLite
+## The two noise textures of the ground shader, made once for the whole session
+static var _noise_map: ImageTexture = null
+static var _wind_map: ImageTexture = null
+
+## Shares and traits by GameEnums.SurfaceType, and the cells of the chunk being
+## built: (resolution + 1)^2, the seam row and column from the neighbours.
+## (Traits go in UV: the Compatibility renderer of Godot 4.2 passes on only the
+## first of the four bytes of a CUSTOM channel)
+var _type_shares: PackedColorArray = PackedColorArray()
+var _type_traits: PackedVector2Array = PackedVector2Array()
+var _cell_shares: PackedColorArray = PackedColorArray()
+var _cell_traits: PackedVector2Array = PackedVector2Array()
 
 ## Padded height samples for the chunk being built: (resolution + 3)^2,
 ## covering grid indices -1 .. resolution + 1
@@ -96,15 +130,9 @@ func _ready() -> void:
 	collider_parent.name = "TerrainColliders"
 	add_child(collider_parent)
 
-	_color_noise = FastNoiseLite.new()
-	_color_noise.seed = 7919
-	_color_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
-	_color_noise.fractal_type = FastNoiseLite.FRACTAL_FBM
-	_color_noise.fractal_octaves = 2
-	_color_noise.frequency = 1.0 / 9.0
-
+	_build_type_tables()
 	if terrain_material == null:
-		terrain_material = _create_default_material()
+		terrain_material = _create_ground_material()
 
 	# Get terrain service
 	ServiceLocator.get_service_async("TerrainService", _on_terrain_service_ready)
@@ -147,69 +175,131 @@ func _update_lod_from_camera() -> void:
 
 
 # =============================================================================
-# DEFAULT MATERIAL
+# GROUND MATERIAL
 # =============================================================================
 
-## Procedural default: vertex colours for the surface palette plus a subtle
-## seamless noise grain projected triplanar in world space
-func _create_default_material() -> StandardMaterial3D:
-	var material := StandardMaterial3D.new()
-	material.vertex_color_use_as_albedo = true
-	# Slightly under fully matte: firm snow and rock have a faint sheen that
-	# the normal map below turns into sparkle at grazing sun angles
-	material.roughness = 0.9
-	material.metallic = 0.0
-	material.specular_mode = BaseMaterial3D.SPECULAR_SCHLICK_GGX
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
-
-	var noise := FastNoiseLite.new()
-	noise.seed = 1301
-	noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
-	noise.fractal_type = FastNoiseLite.FRACTAL_FBM
-	noise.fractal_octaves = 3
-	noise.frequency = 0.02
-
-	var ramp := Gradient.new()
-	ramp.set_color(0, Color(0.85, 0.85, 0.85))
-	ramp.set_color(1, Color(1.0, 1.0, 1.0))
-
-	var texture := NoiseTexture2D.new()
-	texture.width = 256
-	texture.height = 256
-	texture.seamless = true
-	texture.noise = noise
-	texture.color_ramp = ramp
-
-	material.albedo_texture = texture
-	material.uv1_triplanar = true
-	material.uv1_world_triplanar = true
-	var repeat := 1.0 / maxf(detail_texture_scale, 0.1)
-	material.uv1_scale = Vector3(repeat, repeat, repeat)
-	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-
-	# Micro relief: a seamless noise normal map on the same triplanar
-	# projection, so wind-packed snow and broken rock catch a low sun
-	# instead of reading as a smooth sheet
-	var relief_noise := FastNoiseLite.new()
-	relief_noise.seed = 2203
-	relief_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
-	relief_noise.fractal_type = FastNoiseLite.FRACTAL_FBM
-	relief_noise.fractal_octaves = 3
-	relief_noise.frequency = 0.02
-
-	var normal_texture := NoiseTexture2D.new()
-	normal_texture.width = 256
-	normal_texture.height = 256
-	normal_texture.seamless = true
-	normal_texture.as_normal_map = true
-	normal_texture.bump_strength = 6.0
-	normal_texture.noise = relief_noise
-
-	material.normal_enabled = true
-	material.normal_texture = normal_texture
-	material.normal_scale = 0.35
-
+## The ground shader with its noise; _dress_for_mountain() gives it the colours
+func _create_ground_material() -> ShaderMaterial:
+	if _noise_map == null or _wind_map == null:
+		var started := Time.get_ticks_msec()
+		_noise_map = _make_noise_map()
+		_wind_map = _make_wind_map()
+		print("[TerrainGenerator] Ground textures made in %d ms" % (Time.get_ticks_msec() - started))
+	var material := ShaderMaterial.new()
+	material.shader = GROUND_SHADER
+	material.set_shader_parameter("noise_map", _noise_map)
+	material.set_shader_parameter("wind_map", _wind_map)
 	return material
+
+
+## The colours and beds of this mountain's rock, how much grows between it and
+## the wind that shapes its snow
+func _dress_for_mountain(mountain_id: String) -> void:
+	var material := terrain_material as ShaderMaterial
+	if material == null or material.shader != GROUND_SHADER:
+		return
+	var palette := MountainPalette.for_mountain(mountain_id)
+	material.set_shader_parameter("rock_light", palette.rock_light)
+	material.set_shader_parameter("rock_dark", palette.rock_dark)
+	material.set_shader_parameter("scree_color", palette.scree)
+	material.set_shader_parameter("soil_color", palette.soil)
+	material.set_shader_parameter("lichen_color", palette.lichen)
+	material.set_shader_parameter("bed_height", maxf(palette.bed_height, 0.1))
+	material.set_shader_parameter("bed_dip", palette.bed_dip)
+	material.set_shader_parameter("growth", _growth(mountain_id))
+	# The day's wind starts out along +X (WeatherService); the wind that made
+	# the ripples came from about there, a little differently on each mountain
+	var turn := float(absi(mountain_id.hash()) % 1000) / 1000.0 - 0.5
+	material.set_shader_parameter("wind_direction", Vector2.RIGHT.rotated(turn))
+
+
+## 0 on the cold giants, 1 on a mild mountain where turf reaches up to the snow
+static func _growth(mountain_id: String) -> float:
+	var temperature := -20.0
+	var db := ServiceLocator.get_service("MountainDatabase") as MountainDatabase
+	if db != null:
+		var mountain := db.get_mountain(mountain_id)
+		if mountain != null:
+			temperature = mountain.typical_temperature
+	return smoothstep(-20.0, -6.0, temperature)
+
+
+## Four seamless noises in one texture: two broad ones, a fine grain and thin
+## ridges. Computed here and now, not by a NoiseTexture2D: that one fills in
+## later from a thread, and a browser build has none
+static func _make_noise_map() -> ImageTexture:
+	var broad := _make_noise(1301, FastNoiseLite.TYPE_SIMPLEX_SMOOTH, 4.0, 5)
+	var other := _make_noise(2203, FastNoiseLite.TYPE_PERLIN, 5.0, 5)
+	var grain := _make_noise(3517, FastNoiseLite.TYPE_PERLIN, 40.0, 2)
+	var ridges := _make_noise(4021, FastNoiseLite.TYPE_PERLIN, 5.0, 3)
+	return _pack_texture([broad, other, grain, ridges], [0, 0, 0, 0])
+
+
+## What the wind does to snow, as slopes along the wind (first channel) and
+## across it (second): ripples in rg, drifts and sastrugi in ba
+static func _make_wind_map() -> ImageTexture:
+	# Crests lie across the wind, a few times longer than they are apart
+	var ripples := _make_slopes(_make_noise(5077, FastNoiseLite.TYPE_SIMPLEX_SMOOTH, 15.0, 2, 4), 4, 5.0)
+	var drifts := _make_slopes(_make_noise(6133, FastNoiseLite.TYPE_SIMPLEX_SMOOTH, 7.0, 3, 2), 2, 7.0)
+	return _pack_texture([ripples, ripples, drifts, drifts], [0, 1, 0, 1])
+
+
+## A seamless noise image, NOISE_SIZE wide, with this many features along a
+## side. stretch leaves out rows: drawn out to a square the features are that
+## many times longer than wide
+static func _make_noise(seed_value: int, type: FastNoiseLite.NoiseType, features: float, octaves: int, stretch: int = 1) -> Image:
+	var noise := FastNoiseLite.new()
+	noise.seed = seed_value
+	noise.noise_type = type
+	noise.frequency = features / float(NOISE_SIZE)
+	noise.fractal_type = FastNoiseLite.FRACTAL_FBM
+	noise.fractal_octaves = octaves
+	return noise.get_seamless_image(NOISE_SIZE, NOISE_SIZE / stretch, false, false, 0.25)
+
+
+## The slopes of a height image drawn out to a square, as a normal map. The
+## image is first laid round itself, because neither the scaling nor the slopes
+## look past the border: without that every repeat ends in a visible line
+static func _make_slopes(heights: Image, stretch: int, strength: float) -> Image:
+	var margin := 8
+	var width := heights.get_width()
+	var depth := heights.get_height()
+	var laid := Image.create(width + 2 * margin, depth + 2 * margin, false, heights.get_format())
+	for dz in range(-1, 2):
+		for dx in range(-1, 2):
+			var from := Vector2i(
+				width - margin if dx < 0 else 0,
+				depth - margin if dz < 0 else 0
+			)
+			var size := Vector2i(
+				width if dx == 0 else margin,
+				depth if dz == 0 else margin
+			)
+			var to := Vector2i(margin + maxi(dx, 0) * width, margin + maxi(dz, 0) * depth)
+			if dx < 0:
+				to.x = 0
+			if dz < 0:
+				to.y = 0
+			laid.blit_rect(heights, Rect2i(from, size), to)
+	laid.resize(laid.get_width(), laid.get_height() * stretch, Image.INTERPOLATE_CUBIC)
+	laid.bump_map_to_normal_map(strength)
+	return laid.get_region(Rect2i(margin, margin * stretch, width, depth * stretch))
+
+
+## One RGBA texture with mipmaps from one channel of each of four images
+static func _pack_texture(images: Array[Image], channels: Array[int]) -> ImageTexture:
+	var bytes := PackedByteArray()
+	bytes.resize(NOISE_SIZE * NOISE_SIZE * 4)
+	for k in range(4):
+		var source := images[k].get_data()
+		var stride := source.size() / (NOISE_SIZE * NOISE_SIZE)
+		var from := channels[k]
+		for i in range(k, bytes.size(), 4):
+			bytes[i] = source[from]
+			from += stride
+	var image := Image.create_from_data(NOISE_SIZE, NOISE_SIZE, false, Image.FORMAT_RGBA8, bytes)
+	image.generate_mipmaps()
+	return ImageTexture.create_from_image(image)
 
 
 # =============================================================================
@@ -239,6 +329,7 @@ func rebuild_all() -> void:
 	var started := Time.get_ticks_msec()
 	_clear_all_meshes()
 	_built_serial = terrain_service.load_serial
+	_dress_for_mountain(terrain_service.current_mountain)
 
 	for coords in terrain_service.chunks:
 		_build_chunk(coords)
@@ -254,6 +345,7 @@ func _build_chunk(chunk_coords: Vector2i) -> void:
 	if chunk == null:
 		return
 	_fill_padded_samples(chunk)
+	_fill_cell_ground(chunk)
 	_generate_chunk_mesh(chunk)
 	if generate_collision:
 		_generate_chunk_collision(chunk)
@@ -318,6 +410,36 @@ func _padded_height(x: int, z: int) -> float:
 	return _padded[(z + 1) * _padded_stride + x + 1]
 
 
+## What the ground is made of at each vertex of the chunk, seams included
+func _fill_cell_ground(chunk: TerrainChunk) -> void:
+	var res := chunk.resolution
+	var side := res + 1
+	_cell_shares.resize(side * side)
+	_cell_traits.resize(side * side)
+	var cells := chunk.cells
+	var coords := chunk.chunk_coords
+	var snow_line := terrain_service.surface_classifier.snow_line
+	for x in range(side):
+		var column: Array = cells[x] if x < res else []
+		for z in range(side):
+			var cell: TerrainCell
+			if x < res and z < res:
+				cell = column[z]
+			else:
+				cell = terrain_service.get_grid_cell(coords, x, z)
+			var i := z * side + x
+			if cell == null:
+				_cell_shares[i] = Color(1.0, 0.0, 0.0, 0.0)
+				_cell_traits[i] = Vector2.ZERO
+				continue
+			var type: int = cell.surface_type
+			var traits := _type_traits[type]
+			if cell.elevation < snow_line and type >= GameEnums.SurfaceType.ROCK and type != GameEnums.SurfaceType.MIXED:
+				traits.x = 0.0  # Below the snow line the rock is bare
+			_cell_shares[i] = _type_shares[type]
+			_cell_traits[i] = traits
+
+
 ## Generate mesh for a terrain chunk (generates all LOD levels)
 func _generate_chunk_mesh(chunk: TerrainChunk) -> void:
 	# Generate meshes for all LOD levels
@@ -358,7 +480,7 @@ func _create_terrain_mesh(chunk: TerrainChunk, resolution_scale: float) -> Array
 	var grid_size := res / step
 	var cell := chunk.cell_size
 	var sample_spacing := cell * step
-	var coords := chunk.chunk_coords
+	var half := step / 2
 
 	# Calculate vertex and index counts (surface + four skirt strips)
 	var surface_vertex_count := (grid_size + 1) * (grid_size + 1)
@@ -368,24 +490,23 @@ func _create_terrain_mesh(chunk: TerrainChunk, resolution_scale: float) -> Array
 
 	var vertices := PackedVector3Array()
 	var normals := PackedVector3Array()
-	var uvs := PackedVector2Array()
-	var colors := PackedColorArray()
+	var shares := PackedColorArray()
+	var traits := PackedVector2Array()
 	var indices := PackedInt32Array()
 
 	vertices.resize(vertex_count)
 	normals.resize(vertex_count)
-	uvs.resize(vertex_count)
-	colors.resize(vertex_count)
+	shares.resize(vertex_count)
+	traits.resize(vertex_count)
 	indices.resize(index_count)
 
-	var origin_x := chunk.world_origin.x
 	var origin_y := chunk.world_origin.y
-	var origin_z := chunk.world_origin.z
 	var inv_2s := 1.0 / (2.0 * sample_spacing)
 	var padded := _padded
 	var stride := _padded_stride
-	var cells := chunk.cells
-	var inv_res := 1.0 / float(res)
+	var cell_shares := _cell_shares
+	var cell_traits := _cell_traits
+	var side := res + 1
 
 	# Generate vertices
 	var vertex_idx := 0
@@ -396,7 +517,7 @@ func _create_terrain_mesh(chunk: TerrainChunk, resolution_scale: float) -> Array
 		var row := (z + 1) * stride + 1
 		var row_prev := (z_prev + 1) * stride + 1
 		var row_next := (z_next + 1) * stride + 1
-		var world_z := origin_z + z * cell
+		var half_row := 0 if z == 0 or z == res else half * side
 		for gx in range(grid_size + 1):
 			var x := gx * step
 			var height := padded[row + x]
@@ -413,16 +534,19 @@ func _create_terrain_mesh(chunk: TerrainChunk, resolution_scale: float) -> Array
 			var dz := (south - north) * inv_2s
 			normals[vertex_idx] = Vector3(-dx, 1.0, -dz).normalized()
 
-			# UV coordinates
-			uvs[vertex_idx] = Vector2(float(x) * inv_res, float(z) * inv_res)
-
-			# Vertex color based on surface/slope (neighbour cell on the seam row/column)
-			var cell_data: TerrainCell
-			if x < res and z < res:
-				cell_data = cells[x][z]
+			# What the ground is made of here. A coarse vertex stands for the
+			# cells round it, so it takes their mean; on the chunk's edge only
+			# those along the edge, which the neighbour sees too
+			var at := z * side + x
+			traits[vertex_idx] = cell_traits[at]
+			if half == 0:
+				shares[vertex_idx] = cell_shares[at]
 			else:
-				cell_data = terrain_service.get_grid_cell(coords, x, z)
-			colors[vertex_idx] = _get_vertex_color(cell_data, origin_x + x * cell, world_z)
+				var half_x := 0 if x == 0 or x == res else half
+				shares[vertex_idx] = cell_shares[at] * 0.4 + (
+					cell_shares[at - half_x] + cell_shares[at + half_x]
+					+ cell_shares[at - half_row] + cell_shares[at + half_row]
+				) * 0.15
 
 			vertex_idx += 1
 
@@ -473,8 +597,8 @@ func _create_terrain_mesh(chunk: TerrainChunk, resolution_scale: float) -> Array
 			var src := edge[i]
 			vertices[skirt_base + i] = vertices[src] - Vector3(0.0, skirt_depth, 0.0)
 			normals[skirt_base + i] = normals[src]
-			uvs[skirt_base + i] = uvs[src]
-			colors[skirt_base + i] = colors[src]
+			shares[skirt_base + i] = shares[src]
+			traits[skirt_base + i] = traits[src]
 		for i in range(edge.size() - 1):
 			var a := edge[i]
 			var b := edge[i + 1]
@@ -497,8 +621,8 @@ func _create_terrain_mesh(chunk: TerrainChunk, resolution_scale: float) -> Array
 
 	arrays[Mesh.ARRAY_VERTEX] = vertices
 	arrays[Mesh.ARRAY_NORMAL] = normals
-	arrays[Mesh.ARRAY_TEX_UV] = uvs
-	arrays[Mesh.ARRAY_COLOR] = colors
+	arrays[Mesh.ARRAY_COLOR] = shares
+	arrays[Mesh.ARRAY_TEX_UV] = traits
 	arrays[Mesh.ARRAY_INDEX] = indices
 
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
@@ -506,54 +630,48 @@ func _create_terrain_mesh(chunk: TerrainChunk, resolution_scale: float) -> Array
 	return mesh
 
 
-## Get vertex color based on terrain cell properties
-func _get_vertex_color(cell: TerrainCell, world_x: float = 0.0, world_z: float = 0.0) -> Color:
-	if cell == null:
-		return Color(0.5, 0.5, 0.5, 1.0)
-
-	# Base color by surface type
-	var color := Color.WHITE
-
-	match cell.surface_type:
-		GameEnums.SurfaceType.SNOW_FIRM:
-			color = Color(0.93, 0.94, 0.98)
-		GameEnums.SurfaceType.SNOW_SOFT:
-			color = Color(0.9, 0.92, 0.98)
-		GameEnums.SurfaceType.SNOW_PACKED:
-			color = Color(0.9, 0.91, 0.95)
-		GameEnums.SurfaceType.SNOW_POWDER:
-			color = Color(1.0, 1.0, 1.0)
-		GameEnums.SurfaceType.ICE:
-			color = Color(0.78, 0.88, 1.0)
-		GameEnums.SurfaceType.ROCK:
-			color = Color(0.45, 0.4, 0.35)
-		GameEnums.SurfaceType.ROCK_DRY:
-			color = Color(0.5, 0.45, 0.4)
-		GameEnums.SurfaceType.ROCK_WET:
-			color = Color(0.35, 0.32, 0.28)
-		GameEnums.SurfaceType.SCREE:
-			color = Color(0.55, 0.52, 0.48)
-		GameEnums.SurfaceType.GRASS:
-			color = Color(0.45, 0.5, 0.3)
-		GameEnums.SurfaceType.MUD:
-			color = Color(0.35, 0.3, 0.25)
-		GameEnums.SurfaceType.MIXED:
-			color = Color(0.7, 0.7, 0.75)
-
-	# Darken steep slopes
-	var slope_factor := 1.0 - (cell.slope_angle / 90.0) * 0.4
-	color = color * slope_factor
-
-	# Per-vertex grain so large slopes are not flat colour
-	var variation := 1.0 + _color_noise.get_noise_2d(world_x, world_z) * 0.09
-	color = Color(color.r * variation, color.g * variation, color.b * variation, 1.0)
-
-	# Slight blue tint in shaded areas
-	if cell.sun_exposure < 0.3:
-		color = color.lerp(Color(0.8, 0.85, 0.95), 0.2)
-
-	color.a = 1.0
-	return color
+## The shares and traits of each surface type
+func _build_type_tables() -> void:
+	var count := GameEnums.SurfaceType.size()
+	_type_shares.resize(count)
+	_type_traits.resize(count)
+	for type in range(count):
+		# Shares of rock, ice, scree and earth; what is left is snow
+		var share := Color(0.0, 0.0, 0.0, 0.0)
+		var caught := CAUGHT_BARE
+		var ground_state := 0.0
+		match type:
+			GameEnums.SurfaceType.SNOW_FIRM:
+				caught = CAUGHT_BY_SNOW
+				ground_state = SNOW_FIRM
+			GameEnums.SurfaceType.SNOW_SOFT:
+				caught = CAUGHT_BY_SNOW
+				ground_state = SNOW_SOFT
+			GameEnums.SurfaceType.SNOW_PACKED:
+				caught = CAUGHT_BY_SNOW
+				ground_state = SNOW_LUMPS
+			GameEnums.SurfaceType.SNOW_POWDER:
+				caught = CAUGHT_BY_SNOW
+				ground_state = SNOW_POWDER
+			GameEnums.SurfaceType.ICE:
+				share.g = 1.0
+			GameEnums.SurfaceType.ROCK, GameEnums.SurfaceType.ROCK_DRY:
+				share.r = 1.0
+			GameEnums.SurfaceType.ROCK_WET:
+				share.r = 1.0
+				ground_state = WET
+			GameEnums.SurfaceType.MIXED:
+				share.r = 1.0
+				caught = CAUGHT_MIXED
+			GameEnums.SurfaceType.SCREE:
+				share.b = 1.0
+			GameEnums.SurfaceType.GRASS:
+				share.a = 1.0
+			GameEnums.SurfaceType.MUD:
+				share.a = 1.0
+				ground_state = WET
+		_type_shares[type] = share
+		_type_traits[type] = Vector2(caught, ground_state)
 
 
 # =============================================================================
@@ -685,14 +803,15 @@ func update_area(center: Vector3, radius: float) -> void:
 	if terrain_service == null:
 		return
 
-	# Find affected chunks
+	# Find affected chunks, seen from above: chunk origins lie at height zero
 	var affected_chunks: Array[Vector2i] = []
+	var flat_center := Vector2(center.x, center.z)
 
 	for coords in terrain_service.chunks:
 		var chunk: TerrainChunk = terrain_service.chunks[coords]
-		var chunk_center := chunk.world_origin + Vector3(chunk.chunk_size * 0.5, 0, chunk.chunk_size * 0.5)
+		var chunk_center := Vector2(chunk.world_origin.x, chunk.world_origin.z) + Vector2.ONE * chunk.chunk_size * 0.5
 
-		if chunk_center.distance_to(center) < radius + chunk.chunk_size:
+		if chunk_center.distance_to(flat_center) < radius + chunk.chunk_size:
 			affected_chunks.append(coords)
 
 	# Regenerate affected chunk meshes
@@ -711,6 +830,7 @@ func update_area(center: Vector3, radius: float) -> void:
 		# Regenerate the chunk with new LOD meshes
 		var chunk: TerrainChunk = terrain_service.chunks[coords]
 		_fill_padded_samples(chunk)
+		_fill_cell_ground(chunk)
 		_generate_chunk_mesh(chunk)
 
 

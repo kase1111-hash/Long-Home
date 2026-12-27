@@ -870,7 +870,18 @@ func _initialize_descent_systems() -> void:
 	var world_saved: Dictionary = run.get_meta(RESUME_META, {})
 	var mountain_saved: Dictionary = world_saved["mountain"] if world_saved.get("mountain") is Dictionary else {}
 	if mountain_saved.get("terrain") is Dictionary and terrain_service != null:
-		terrain_service.restore_changes(mountain_saved["terrain"])
+		if terrain_service.is_same_ground(mountain_saved["terrain"]):
+			terrain_service.restore_changes(mountain_saved["terrain"])
+		else:
+			# Set aside on ground of another shape: what slid or opened there
+			# belongs to that ground, and the climber needs a footing on this.
+			# The day's avalanche clocks and dice go on; without them the last
+			# day's avalanches would run once more, over whoever stands there
+			if mountain_saved.get("avalanches") is Dictionary:
+				mountain_saved["avalanches"]["settled"] = []
+			var stood: Variant = world_saved.get("player")
+			if stood is Dictionary and stood.get("position") is Vector3:
+				stood["position"] = terrain_service.find_footing(stood["position"]) + Vector3.UP * 0.3
 
 	# 2. Initialize environment services
 	_setup_environment(run)

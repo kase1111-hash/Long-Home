@@ -74,6 +74,18 @@ var avalanche_bed: bool = false
 ## Exit zone quality (0-1, how good of a stopping point)
 var exit_zone_quality: float = 0.0
 
+## How bare the wind keeps this ground: 1 = always clear rock (the crests and
+## shoulders of ribs and crags; see ProceduralMountainGenerator), a little = it
+## stands in the wind but snow lies on it, 0 = it does not stand out at all
+var bareness: float = 0.0
+
+## Loose stones off the rock above lying here (0-1)
+var rubble: float = 0.0
+
+## The ground was changed here (an avalanche, an opened crevasse) while snow lay
+## on it: the crown step or the edge that is left is snow, however steep
+var is_cut_snow: bool = false
+
 ## Drainage value (0 = ridge, 1 = deep gully)
 var drainage: float = 0.0
 
