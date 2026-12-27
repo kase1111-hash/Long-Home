@@ -105,9 +105,9 @@ const MESH_REBUILDS_PER_FRAME := 2
 ## that a run set aside on the old shape is not put back on the new one as it
 ## stood: its changes of height belong to ground that is not there any more
 ## (restore_changes), and the climber has to be stood on what is
-## (is_same_ground). 1: the bare face. 2: ribs, crags, gullies and knolls,
-## outcrops and drifts.
-const GROUND_SHAPE := 2
+## (is_same_ground). 1: the bare face. 2: ribs, crags, gullies and knolls.
+## 3: outcrops and drifts beside the route as well.
+const GROUND_SHAPE := 3
 ## A climber whose feet are this close to the ground stands on it: on a slope
 ## the round foot of the body rests a little above the surface (metres)
 const FEET_ON_GROUND := 0.6

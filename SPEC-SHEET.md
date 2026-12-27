@@ -187,39 +187,90 @@ This mirrors real mountaineering psychology.
 
 **Result:** Educational gravity without tutorials.
 
+### The Shape of the Ground (implemented)
+
+`ProceduralMountainGenerator` lays landforms over the designed face, from random numbers of their
+own, so a peak always looks the same:
+
+| Landform | What it is |
+|----------|------------|
+| Ribs, crags and tors | Rock standing out of the snow, up to tens of metres long, along the fall line |
+| Gullies | Cut into slopes over 30°, between the ribs |
+| Knolls | Rolls and hollows in the open slopes |
+| Outcrops | Low rock (slabs, ledges, bands, tors, spines) up to 2.8 m high, 8-35 m from the route: 26-37 on each mountain |
+| Wind-cleared patches | Bare rock and loose stones in the snow, from 4.6 m beside the route. They change what the ground is made of, not its height |
+| Drifts | Snow up to 0.9 m high across the prevailing wind, gentle to windward, short and steep to leeward |
+
+- **The route stays.** Within 8 m of the normal route's line the ground is exactly the designed
+  one, so its grade, length and time do not change. Up to 14 m from it no landform makes a step
+  higher than 1.15 m.
+- **Open slopes stay.** On every mountain at least 55% of the 40 m lines down snow of 28-38° stay
+  clear of rock: slides and ski runs still have room.
+- **What it is made of.** Rock that stands in the wind is bare, loose stones gather below it, and
+  ice lies in sheets in the hollows. What looks like rock is rock to the boots as well. About a
+  third of the ground within 30 m of the route is not snow.
+- **How it is drawn.** One shader (`terrain_ground.gdshader`) draws beds, blocks and cracks in the
+  rock with snow on its ledges, scree, blue ice with cracks, wind-carved snow and avalanche debris.
+  Each peak has rock of its own (`MountainPalette`).
+- **Old runs.** `TerrainService.GROUND_SHAPE` is the number of the shape. A run set aside on
+  another shape goes on from the nearest good footing, without what had slid or opened there.
+
 ### Trees and Boulders (implemented)
 
-`TerrainScatter` dresses every mountain after it loads, deterministically per peak, from the
-analysed terrain cells:
+`TerrainScatter` dresses every mountain after it loads, always the same for the same peak, from
+the analysed terrain cells: 9,000-13,000 things on each.
 
 | Object | Where | Rule |
 |--------|-------|------|
-| Conifers | Below the treeline, in clumps (forest noise) | Ground under 38°, not ice or a cliff; shorter toward the treeline |
-| Krummholz, dead snags | The last band below the treeline | Wind-flattened dwarf conifers and grey snags replace the forest |
-| Boulders | Scree and rock, sparse erratics on snow | Gather as talus at the foot of cliffs (cliff uphill, within 30 m) |
-| Small rocks | Wherever the ground is broken | No collider |
+| Conifers (six kinds) | Below the treeline, in dense stands with clearings | Ground under 38°, not ice or a cliff; shorter and storm-beaten toward the treeline |
+| Krummholz, heather, snags | The belt above the forest, and among the trees | Up to 5% of the height above the last trees |
+| Logs, tufts of grass | On the forest floor and on bare ground | A log has a collider along its length; tufts have none |
+| Boulders (nine kinds) | Scree, rock and snow: talus under cliffs, trains down the fall line, erratics | From 0.45 m to blocks of 6-9 m; capped with snow where they lie in it |
+| Stones | Wherever the ground is broken | No collider |
+| Séracs | Icefalls steeper than 25° | 4 m or more from any crevasse |
 
-- **Treeline from climate.** The treeline is set from the mountain's typical temperature: a mild
-  peak (The Knife Edge, -5 °C) is wooded half-way up the terrain, while a cold giant (The Long
-  Way Down, -25 °C) has a few stunted trees at its foot. The colder the peak, the more snow on
-  the branches.
-- **Kept clear.** The guaranteed corridor (5-6 m), the summit plateau (16 m) and base camp
-  (26 m) stay clear.
-- **Obstacles.** Trunks, snags and boulders over 0.9 m have cylinder colliders on their own
-  physics layer. You walk round them, and at walking pace bumping one is harmless.
+- **No bare view.** The view from the route is looked at every 10 m, each quarter of it (ahead,
+  behind, either side) for itself, and filled where it lacks rock or trees.
+- **Treeline from climate.** The last trees stand at 93% of the elevation range on a mild peak
+  (The Knife Edge, -5 °C) and at 50% on a cold giant (The Long Way Down, -25 °C). The colder the
+  peak, the more snow on the branches. Snow steeper than about 28° stays nearly free of trees.
+- **Kept clear.** Nothing with a collider stands within 3.5 m of the route's line, 12 m of the
+  summit or 16.5 m of the middle of base camp. Between two colliders there are always 1.3 m to
+  walk through.
+- **Obstacles.** Trunks, snags, logs, séracs and boulders over 0.9 m have simple colliders on
+  their own physics layer. You walk round them, and at walking pace bumping one is harmless.
 - **Impacts.** Hitting one at speed (sliding, skiing, falling) stops you:
   - over 3 m/s, a knock to balance
   - over 6 m/s, a sprain or fracture to an arm or leg
   - over 11 m/s, the body and an unhelmeted head, possibly disabling
   Skiing into one is a crash, and sliding into one tumbles you. Collisions cost style in the
   route score.
-- **Anchors.** A sound conifer or a boulder over 1.2 m takes a sling: as good as anchors get. A
-  dead snag is a gamble.
-- **On the map.** Topo maps print woodland as a pale green tint under the contours and big
-  boulders as a dark stipple, as real maps do.
-- **Meshes.** Low-poly, flat-shaded and vertex-coloured, built in code (`ScatterMeshes`); trees
-  sway with the wind. An authored mesh in `res://assets/scatter/` named `<kind>_<variant>` or
-  `<kind>` replaces the built one, fitted to the object's size from its bounding box.
+- **Anchors.** A sound conifer or a boulder of 1.2-4 m takes a sling: as good as anchors get. No
+  sling goes round a bigger block, a log or a sérac. A dead snag is a gamble.
+- **On the map.** Topo maps print woodland as a pale green tint under the contours, big boulders
+  as a dark stipple and blocks over 3.2 m as landmarks.
+- **After an avalanche** what stands on a dug-out bed comes down with the snow.
+- **In view.** The camera stays on the climber's side of a big block, and trees between the two
+  draw in to their trunks.
+- **Meshes.** Low-poly and vertex-coloured, built in code (`ScatterMeshes`); trees sway with the
+  wind. An authored mesh in `res://assets/scatter/` named `<kind>_<variant>` or `<kind>` replaces
+  the built one, fitted to the object's size from its bounding box, and `<kind>_far_<variant>` the
+  simple one drawn further off.
+- **Drawing.** `ScatterRings` draws the full meshes close to the camera and simple ones beyond,
+  each kind and distance in one draw call. A whole view down a mountain stays below 270 draw calls
+  and 540,000 triangles with the Compatibility renderer.
+
+### Beyond the Edge of the Map (implemented)
+
+The mountains are 640 m squares. `HorizonRange` carries the land on from the rim, vertex by
+vertex, out to about 3.5 km: the mountain's own flanks and ridges, a valley 330 m below the lowest
+ground with forests, meadows and a frozen lake, and 23-25 massifs of the range in three depths.
+It is only to look at: at most 60,000 triangles and 10 draw calls, no colliders and no shadows.
+
+- **Weather.** On a clear day the air is clear for kilometres. Haze takes the colour of the sky,
+  and snowfall, storm and whiteout swallow the ranges.
+- **The edge.** Nobody walks, slides or skis off the map: toward its edge the climber is slowed
+  down, stops 3 m from it, and says to turn back. Along it and back they move freely.
 
 ### Glaciers and Crevasses (implemented)
 

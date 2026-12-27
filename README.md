@@ -59,7 +59,7 @@ As a first-person mountain survival experience, Long-Home combines realistic ter
 
 | System | Status | Description |
 |--------|--------|-------------|
-| **Terrain & World** | Complete | Procedural 640 m mountains per peak (DEM loading optional), rendered meshes + collision, slope analysis, 11 surface types, 6 terrain zones; low-poly forests, krummholz, snags, boulders and talus placed from the terrain, with colliders; glaciers with icefalls, moraines and open or snow-bridged crevasses |
+| **Terrain & World** | Complete | Procedural 640 m mountains per peak (DEM loading optional), rendered meshes + collision, slope analysis, 11 surface types, 6 terrain zones; ribs, crags, gullies and outcrops, with drawn rock, snow, ice and scree; low-poly forests, krummholz, snags, logs, boulders and talus placed from the terrain, with colliders; the range, its valley and its forests beyond the edge of the map; glaciers with icefalls, moraines and open or snow-bridged crevasses |
 | **Footing & Movement** | Complete | One traction model for boots, crampons, axe and hands: Tobler walking pace, grip-margin slips, slow face-in downclimbing, timed crampon changes, landing impacts; a jointed climber in the clothes and with the gear that was packed, animated for each of these movements and for how tired, cold or hurt they are |
 | **Glaciers & Crevasses** | Complete | Probing ahead with the axe, snow bridges that give way under load and warmth, falls into the slot carved into the terrain, front-pointing out or waiting for a rescue |
 | **Avalanches** | Complete | A daily snowpack and bulletin (five-level danger, avalanche problems by aspect and elevation), human-triggered and natural slabs, sluffs, wet slides and serac falls run as Voellmy flows over the terrain, crowns and debris carved in, being caught, the airbag, burial and digging out, snow pits |
@@ -188,6 +188,19 @@ godot --headless --audio-driver Dummy --path . -s res://tests/smoke_ski.gd
 # Trees and boulders: placement rules, clear zones, colliders, mesh overrides, anchors, map
 # symbols, and in a live descent: blocked by a boulder at walking pace, hurt by a tree at speed
 godot --headless --audio-driver Dummy --path . -s res://tests/test_scatter.gd
+
+# What they are drawn with: every mesh whole and closed, its size, colours and cost, the shaders
+godot --headless --path . -s res://tests/test_scatter_meshes.gd
+
+# The shape of the ground on every mountain: ribs, crags, gullies, outcrops and drifts, the route
+# left as it is, no pits or steps beside it, open slopes left; the same every time
+godot --headless --audio-driver Dummy --path . -s res://tests/test_landforms.gd
+
+# The ground's look: vertex data, the shader's uniforms and texture reads, seams between chunks
+godot --headless --audio-driver Dummy --path . -s res://tests/test_ground.gd
+
+# Beyond the edge of the map: no gap at the rim, ground wherever one looks, the weather in it
+godot --headless --audio-driver Dummy --path . -s res://tests/test_surroundings.gd
 
 # Glaciers and crevasses: generation on every mountain, ice and snow zones, open slots and
 # walkable bridges, maps and grades, and in a live descent: probe, a bridge collapse, climbing
@@ -432,27 +445,35 @@ what is on your feet against `tan(slope)` plus a little for every step's braking
   nothing, about 3 m is a hard landing, about 6 m breaks something, and a disabling injury ends
   the run with a rescue.
 
-### Trees and boulders
+### Ground, trees and boulders
 
-Each mountain is dressed after it loads (`src/systems/terrain/terrain_scatter.gd`):
-
-- **Trees and boulders.** Low-poly conifers grow in clumps below a treeline set by the
-  mountain's climate, thinning into wind-flattened krummholz and dead snags near the top of
-  their range. Boulders lie on scree and rock and pile up as talus under the cliff bands, and
-  small rocks litter broken ground.
+- **The ground.** Ribs of rock, crags, gullies and rolling snow shape each mountain, and outcrops,
+  wind-cleared rock and drifts lie beside the route
+  (`src/systems/terrain/procedural_mountain_generator.gd`). What looks like rock, snow, ice or
+  scree is just that to the boots, the axe and the skis.
+- **Trees and boulders.** Each mountain is dressed after it loads
+  (`src/systems/terrain/terrain_scatter.gd`). Conifers of six kinds stand in woods below a treeline
+  set by the mountain's climate, with logs on the forest floor, and thin into krummholz, heather
+  and dead snags. Boulders lie on rock, scree and snow, from stones to blocks as big as a house,
+  and pile up as talus under the cliffs. Ice towers stand in the icefalls.
 - **Clear ground.** The normal route, the summit and base camp are kept clear.
+- **The range.** Beyond the edge of the map lie a valley with a lake and forests, and the peaks of
+  the range (`src/systems/environment/horizon_range.gd`). They are only to look at: at the edge the
+  climber is slowed down and says to turn back.
 - **Obstacles.** You walk round trunks and boulders. Sliding, skiing or falling into one at
   speed hurts, and the faster you are, the worse it is.
-- **Anchors and maps.** A sound tree or a big boulder makes the best rappel anchor, and the
-  topo maps print woodland and boulders.
+- **Anchors and maps.** A sound tree or a boulder up to 4 m makes the best rappel anchor, and the
+  topo maps print woodland, boulders and the biggest blocks as landmarks.
 
 **Swapping in better meshes.** The meshes are built in code (`scatter_meshes.gd`). To replace
 one, put a Mesh resource (`.tres`, `.res`, `.mesh`) or a model (`.glb`, `.gltf`, `.tscn`) in
 `res://assets/scatter/`:
 
-- **Names:** `conifer_0`, `conifer_1`, `conifer_2`, `shrub_0`, `shrub_1`, `snag_0`, `snag_1`,
-  `boulder_0` … `boulder_3`, `rock_0` … `rock_2`. A bare `conifer`, `boulder` and so on replaces
-  every variant of that kind.
+- **Names:** `conifer_0` … `conifer_5`, `snag_0`, `snag_1`, `shrub_0` … `shrub_2`, `boulder_0` …
+  `boulder_8`, `rock_0` … `rock_3`, `log_0`, `log_1`, `tuft_0`, `tuft_1`, `serac_0` … `serac_2`.
+  A bare `conifer`, `boulder` and so on replaces every variant of that kind.
+- **Further off** a simpler mesh is drawn. Name it `conifer_far_0`, `boulder_far` and so on;
+  without one your mesh is drawn at every distance.
 - **Fitting:** each mesh is fitted from its bounding box, base down, to the object's size, so it
   can be authored at any scale. Model the origin at the base of the trunk, or the middle of the
   rock's footprint.
@@ -652,8 +673,10 @@ Long-Home/
 │   │   ├── body/                     # Physical condition (4 files)
 │   │   ├── sliding/                  # Slide mechanics (5 files)
 │   │   ├── rope/                     # Rope system (7 files)
-│   │   ├── terrain/                  # Procedural mountains, meshes, collision, analysis,
-│   │   │                             # trees and boulders (terrain_scatter, scatter_meshes),
+│   │   ├── terrain/                  # Procedural mountains and their landforms, meshes, collision,
+│   │   │                             # analysis, the look of the ground (terrain_ground shader,
+│   │   │                             # mountain_palette), trees and boulders (terrain_scatter: where,
+│   │   │                             # scatter_rings: drawing them, scatter_meshes: their shapes),
 │   │   │                             # glacier and crevasse data (glacier_field)
 │   │   ├── glacier/                  # Crevasse falls, bridge collapse, climbing out, probing
 │   │   ├── avalanche/                # Snowpack + bulletin, release field, Voellmy flow, caught/buried,
@@ -712,7 +735,8 @@ Long-Home/
 │                                     # screenshot_tour, test_route_scoring, smoke_full_route,
 │                                     # test_scatter, test_glacier, test_avalanche, test_audio,
 │                                     # test_front_end, test_continue, test_replay, test_browser,
-│                                     # test_climber, test_camera), climber_studio
+│                                     # test_climber, test_camera, test_landforms, test_ground,
+│                                     # test_scatter_meshes, test_surroundings), climber_studio
 │                                     # (pictures of the climber) and Python validators
 ├── SPEC-SHEET.md                     # Complete game specification
 ├── PROGRAMMING-ROADMAP.md            # Implementation guide

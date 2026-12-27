@@ -63,8 +63,9 @@ src/
 │   ├── summit_goal.gd  # Summit cairn + full-route summit check
 │   ├── planning/       # RouteSurvey (guidebook lines), RouteMetrics (pitches, book times),
 │   │                   # AlpineGrade (F..ED, I..VI), RouteScorer (logbook scoring)
-│   ├── terrain/        # Procedural mountains, meshes/collision, analysis; TerrainScatter (trees,
-│   │                   # boulders: placement, MultiMesh, colliders) + ScatterMeshes (low-poly builders);
+│   ├── terrain/        # Procedural mountains and landforms, meshes/collision, analysis; terrain_ground
+│   │                   # shader + MountainPalette (each peak's rock); TerrainScatter (trees, boulders:
+│   │                   # placement, colliders) + ScatterRings (drawing) + ScatterMeshes (low-poly builders);
 │   │                   # GlacierField (glacier coverage, moraines, crevasses)
 │   ├── glacier/        # CrevasseSystem: bridge collapse, falls into the slot, climbing out, probing
 │   ├── avalanche/      # AvalancheConditions (day + bulletin), AvalancheService, AvalancheField,
@@ -149,12 +150,31 @@ changes (F crampons, T skis) → `PostureSystem` (grip margin → stability, sli
 fall detection). ROPING is kinematic: `RappelController` places the climber on the face.
 DOWNCLIMBING and ARRESTED cling (no gravity, vertical follows the terrain).
 
+### The ground and what lies beyond it (who owns what)
+
+`ProceduralMountainGenerator` lays its landforms (`Landform`: rib, crag, gully, knoll, outcrop)
+over the designed face with an RNG of its own, then wind-cleared patches and drifts. The result's
+`landforms`, `bareness` and `rubble` grids go to `TerrainService`, whose cells carry `bareness` and
+`rubble` (test for bare rock with >= 0.5: a small value only keeps ice off). `SurfaceClassifier`
+turns them into surfaces, so the look and the footing agree; `TerrainGenerator` writes them into
+the vertices (COLOR and UV) for `terrain_ground.gdshader`. Within 8 m of the corridor's line no
+height may change. When the same mountain comes out with other ground, raise
+`TerrainService.GROUND_SHAPE`: runs set aside before are then stood on the nearest good footing.
+
+`HorizonRange` (built by `EnvironmentVisuals` on `terrain_loaded`) continues the rim vertex by vertex
+and reads the terrain's material, type shares and treeline. It has no colliders:
+`PlayerController._keep_off_the_edge` keeps the climber 3 m inside the map.
+
 ### Trees, boulders and run history (who owns what)
 
 `TerrainService.load_terrain` calls `TerrainScatter.rebuild` after the meshes and before
 `terrain_loaded`, so maps (`TopoMapGenerator` prints woodland/boulders) and anchors
 (`AnchorDetector.scatter_anchors`) see it. Obstacles are on physics layer 3 (`OBSTACLE_LAYER`
-= 4): the player's `collision_mask` is 5 (terrain + obstacles); camera rays use 1 only.
+= 4): the player's `collision_mask` is 5 (terrain + obstacles); camera and drone rays use 1 only,
+which blocks and séracs over 1.4 m are on too. `ScatterRings` draws the objects in rings round the
+camera and tells the foliage shader where the climber is, so that trees in between make way. When
+heights change (`terrain_updated`), what stands on lowered ground comes down with it: change heights
+only through `apply_height_deltas`, `edit_heights` or `restore_changes`.
 `PlayerController._check_obstacle_impacts` turns a fast collision into `hit_obstacle` (incident
 `obstacle_impact`, injury by speed, ski crash / slide upset). Systems announce incidents and
 decisions with `EventBus.record_incident/record_decision`; `GameStateManager` logs them into
@@ -370,6 +390,10 @@ godot --headless --audio-driver Dummy --path . -s res://tests/smoke_mechanics.gd
 godot --headless --audio-driver Dummy --path . -s res://tests/smoke_rappel.gd -- --mountain=north_face  # rope
 godot --headless --audio-driver Dummy --path . -s res://tests/smoke_ski.gd        # skis (add -- --board)
 godot --headless --audio-driver Dummy --path . -s res://tests/test_scatter.gd        # trees, boulders, impacts, anchors
+godot --headless --audio-driver Dummy --path . -s res://tests/test_scatter_meshes.gd # what they are drawn with
+godot --headless --audio-driver Dummy --path . -s res://tests/test_landforms.gd      # the shape of the ground on every mountain
+godot --headless --audio-driver Dummy --path . -s res://tests/test_ground.gd         # its look: vertex data, shader
+godot --headless --audio-driver Dummy --path . -s res://tests/test_surroundings.gd   # beyond the edge of the map
 godot --headless --audio-driver Dummy --path . -s res://tests/test_glacier.gd        # glaciers, crevasses, probe, collapse
 godot --headless --audio-driver Dummy --path . -s res://tests/test_avalanche.gd      # bulletin, flows, caught, burial, pits
 godot --headless --audio-driver Dummy --path . -s res://tests/test_route_scoring.gd  # grades, guidebook, scoring
@@ -543,7 +567,9 @@ print("[SystemName] Debug message")
 | Win condition / base camp | `src/systems/descent_goal.gd`, `TerrainService.goal_position` |
 | Procedural mountain shape | `src/systems/terrain/procedural_mountain_generator.gd` |
 | Sky, sun, fog, post-processing, snow/rain/spindrift | `src/systems/environment/environment_visuals.gd` |
-| Cloud sheet, distant ranges | `src/systems/environment/cloud_layer.gd`, `horizon_range.gd` |
+| Cloud sheet; the land beyond the map | `src/systems/environment/cloud_layer.gd`; `horizon_range.gd`, `horizon_ground.gdshader` |
+| Look of rock, snow, ice, scree | `src/systems/terrain/terrain_ground.gdshader`, `mountain_palette.gd` |
+| Trees and boulders: where, drawing, shapes | `src/systems/terrain/terrain_scatter.gd`, `scatter_rings.gd`, `scatter_meshes.gd` |
 | Slide spray, dust, impact bursts | `src/entities/player/surface_effects.gd` |
 | Descent HUD | `src/ui/hud/descent_hud.gd` |
 | Play a sound, the mix, buses | `src/systems/audio/audio_service.gd`, `audio_initializer.gd` |

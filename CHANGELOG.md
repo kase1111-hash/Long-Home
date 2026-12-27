@@ -11,8 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **The ground has a shape.** Ribs of rock run down the faces, crags and buttresses stand out of
   the snow, gullies cut into it, and the open slopes roll. What stands in the wind is bare rock,
-  with loose stones below it. The normal routes, the glaciers and the crevasses are where they
-  were.
+  with loose stones below it. Close to the route low outcrops, patches the wind has cleared and
+  drifts break up the snow. The normal routes, the glaciers and the crevasses are where they were.
 - **Rock, snow, ice and scree look like themselves** (`terrain_ground.gdshader`): beds, blocks
   and cracks in the rock with snow on its ledges, broken scree, blue ice with cracks in it, snow
   carved by the wind, lumpy avalanche debris, and crisp borders between them. What looks like
@@ -22,14 +22,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   floor, krummholz, heather and withered grass.
 - **Boulders everywhere**, on the snow as well: blocks as big as a hut with their splinters round
   them, boulder fields, trains of blocks down the fall line, talus under the cliffs. Séracs stand
-  in the icefalls.
-- `tests/test_landforms.gd`, `tests/test_ground.gd` and `tests/test_scatter_meshes.gd`.
+  in the icefalls. Wherever one looks from the route there is rock or a tree in view.
+- **The range goes on beyond the map** (`HorizonRange`): the mountain's flanks, a valley with a
+  frozen lake, meadows and forests, and the peaks around it with their ridges, faces and glaciers,
+  in clear air on a clear day. They took the place of two smooth white rings round a grey disc.
+- `tests/test_landforms.gd`, `tests/test_ground.gd`, `tests/test_scatter_meshes.gd` and
+  `tests/test_surroundings.gd`.
 
 ### Changed (the mountain)
 
 - Trees, boulders and stones are drawn in rings round the camera (`ScatterRings`), in full close
   by and simply further off, for about as many draw calls as before.
-- The camera stays on the climber's side of a big block, and the drone flies round it.
+- Forests reach higher up: to 93% of the way to the top on The Knife Edge, and half-way on The
+  Long Way Down.
+- The camera stays on the climber's side of a big block, and the drone flies round it. Trees that
+  come between the camera and the climber draw in.
+- Nobody walks, slides or skis off the edge of the map any more. It ended the run with a fall
+  into nothing; now the climber is slowed down and says to turn back.
+- What stands on the snow comes down with it where an avalanche digs its bed, and does not hang in
+  the air any longer.
 - Running into something says what it was, and sounds like it; standing on a block is no hit.
 - No sling goes round a block bigger than 4 m, a log or a sérac.
 - A run set aside before the mountains had this shape goes on from the nearest good footing, and
