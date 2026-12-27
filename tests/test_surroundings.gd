@@ -487,6 +487,14 @@ func _check_shader() -> bool:
 	# ridge laid over another, for which what is nearer has to be drawn first
 	_expect(code.contains("ALPHA =") and not code.contains("FRAGCOORD"), "the land fades without a pattern of dots")
 	_expect(code.contains("depth_draw_always") and material.render_priority < 0, "it hides what lies behind it and goes before clouds and snow")
+	# The bank of haze behind it gathers with the fog, and at no time stands above
+	# the horizon: there it would be a wall before the sky
+	var bank := Expression.new()
+	var above_and_below := []
+	if bank.parse(code.get_slice("if (curtain > 0.0) {", 1).get_slice("ALPHA = ", 1).get_slice(";", 0), ["above", "lost"]) == OK:
+		for lost: float in [0.0, 0.1, 0.5, 1.0]:
+			above_and_below.append([bank.execute([1.0, lost]), bank.execute([0.0, lost])])
+	_expect(above_and_below == [[0.0, 0.0], [0.0, 0.1], [0.0, 0.5], [0.0, 1.0]], "the bank of haze ends at the horizon and gathers with the fog %s" % str(above_and_below))
 	var indices: PackedInt32Array = _named("Land")[0].mesh.surface_get_arrays(0)[Mesh.ARRAY_INDEX]
 	var width: int = _horizon._row_slots[_horizon.FLANK_ROWS.size() - 1].size()
 	var backwards := 0

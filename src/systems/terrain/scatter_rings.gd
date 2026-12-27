@@ -121,6 +121,8 @@ var _override_directory: String = ""
 var _meshes: Dictionary = {}
 ## Vector2i(kind, variant) -> AABB (see _box_of)
 var _boxes: Dictionary = {}
+## Vector2i(kind, variant) -> Array[PackedVector3Array] (see solids_of)
+var _solids: Dictionary = {}
 
 var _foliage_material: ShaderMaterial = null
 var _rock_material: Material = null
@@ -207,15 +209,29 @@ func height_of(kind: int, variant: int) -> float:
 	return clampf(_box_of(kind, variant).end.y, 0.1, 1.2)
 
 
-## The mesh made here, also where an authored one is drawn: the same things stand
-## in the same places whatever they are drawn with
 func _box_of(kind: int, variant: int) -> AABB:
 	var key := Vector2i(kind, variant)
 	if not _boxes.has(key):
-		var info := _mesh_for(kind, variant, Look.NEAR)
-		var mesh: Mesh = _build_mesh(kind, variant, Look.NEAR) if info["authored"] else info["mesh"]
-		_boxes[key] = mesh.get_aabb()
+		_boxes[key] = _own_mesh(kind, variant, Look.NEAR).get_aabb()
 	return _boxes[key]
+
+
+## The solids a boulder or a sérac is put together from, for an object of size 1:
+## the corners of each (ScatterMeshes.solids_of). Those of the cheap mesh will do:
+## it lacks the small breaks, a hand deep on most blocks, which would cost the
+## physics twice as much
+func solids_of(kind: int, variant: int) -> Array[PackedVector3Array]:
+	var key := Vector2i(kind, variant)
+	if not _solids.has(key):
+		_solids[key] = ScatterMeshes.solids_of(_own_mesh(kind, variant, Look.FAR))
+	return _solids[key]
+
+
+## The mesh made here, also where an authored one is drawn: the same things stand
+## in the same places whatever they are drawn with
+func _own_mesh(kind: int, variant: int, look: Look) -> Mesh:
+	var info := _mesh_for(kind, variant, look)
+	return _build_mesh(kind, variant, look) if info["authored"] else info["mesh"]
 
 
 ## A kind's mesh for one look: {"mesh", "fit" (into the unit frame), "authored"}.
@@ -227,15 +243,18 @@ func _mesh_for(kind: int, variant: int, look: Look) -> Dictionary:
 	if _meshes.has(key):
 		return _meshes[key]
 	var kind_name: String = TerrainScatter.KIND_NAMES[kind]
+	# What an object's size measures (TerrainScatter.ScatterObject.size)
+	var across := kind in [TerrainScatter.Kind.BOULDER, TerrainScatter.Kind.ROCK, TerrainScatter.Kind.LOG, TerrainScatter.Kind.TUFT]
 	var found := {}
 	if look == Look.FAR:
-		found = ScatterMeshes.load_override(_override_directory, kind_name + "_far", variant)
+		found = ScatterMeshes.load_override(_override_directory, kind_name + "_far", variant, across)
 	if found.is_empty():
-		found = ScatterMeshes.load_override(_override_directory, kind_name, variant)
+		found = ScatterMeshes.load_override(_override_directory, kind_name, variant, across)
 	if not found.is_empty():
 		found["authored"] = true
 	elif look == Look.SHADOW:
-		found = {"mesh": _drawn_in(_mesh_for(kind, variant, Look.FAR)["mesh"]), "fit": Transform3D.IDENTITY, "authored": false}
+		# It is the shadow of the tree made here, whatever stands in for it far off
+		found = {"mesh": _drawn_in(_own_mesh(kind, variant, Look.FAR)), "fit": Transform3D.IDENTITY, "authored": false}
 	else:
 		found = {"mesh": _build_mesh(kind, variant, look), "fit": Transform3D.IDENTITY, "authored": false}
 	_meshes[key] = found

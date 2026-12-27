@@ -41,6 +41,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   into nothing; now the climber is slowed down and says to turn back.
 - What stands on the snow comes down with it where an avalanche digs its bed, and does not hang in
   the air any longer.
+- What stops the climber at a big boulder or an ice block is the shape that is drawn, not a round
+  post in the middle of it: nobody disappears into the rock or stops in the air beside it.
+- At a steep rim of the map the climber holds on instead of falling on the spot, a rope ends before
+  the edge, and nobody is pushed back in while standing still.
+- When the weather closes in, the haze gathers round the land without a grey wall in front of it.
 - Running into something says what it was, and sounds like it; standing on a block is no hit.
 - No sling goes round a block bigger than 4 m, a log or a sérac.
 - A run set aside before the mountains had this shape goes on from the nearest good footing, and

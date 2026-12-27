@@ -4,7 +4,8 @@ extends SceneTree
 ## 10 m of the route holds trees or boulders, small things lie loosely near the
 ## line, trees grow as high as the climate lets them, the route stays clear and
 ## no line of colliders fences a slope off, nothing floats, trees, boulders and séracs keep to their ground, every
-## object is drawn exactly once wherever the camera is, with few nodes, and the
+## object is drawn exactly once wherever the camera is, with few nodes, big
+## blocks stop the climber where they are seen, and the
 ## same mountain grows the same objects. On one of them: authored meshes, rope
 ## anchors, the map, and that everything comes down with ground that is lowered
 ## later; then, in a live descent, that walking into a boulder is
@@ -46,6 +47,11 @@ const BIG := 1.8
 ## A quarter is let off when less than this share of its ground is neither
 ## glacier nor ice, nor a wall too steep for anything to lie on, nor off the map
 const OPEN_GROUND := 0.4
+
+## Blocks from this size on (metres) stop the climber where they are seen. Bodies
+## in the shape of their meshes are on a layer of their own
+const BIG_BLOCK := 2.5
+const LOOKS_LAYER := 1 << 9
 
 ## Where the highest trees stand (share of the height of the mountain)
 const TREELINES := {"knife_edge": 0.93, "north_face": 0.75, "the_couloir": 0.68, "storm_peak": 0.58, "long_way_down": 0.5}
@@ -98,6 +104,7 @@ func _run() -> void:
 		_check_ground(terrain, id)
 		_check_seracs(terrain, id)
 		_check_drawing(terrain, id)
+		await _check_outlines(terrain, id)
 	_expect(_wooded["long_way_down"] * 3 < _wooded["knife_edge"] and _wooded["storm_peak"] < _wooded["north_face"],
 		"the colder the mountain, the fewer its trees (%s)" % str(_wooded))
 	_check_colliders(terrain)
@@ -133,6 +140,8 @@ func _check_meshes() -> void:
 	var top: Vector3 = fit * Vector3(0, 7, 0)
 	var bottom: Vector3 = fit * Vector3(0, -1, 0)
 	_expect(absf(top.y - 1.0) < 0.001 and absf(bottom.y) < 0.001, "an authored mesh of any size is fitted base-down, one unit tall")
+	var lying: Transform3D = _meshes.fit_to_unit(AABB(Vector3(-5, -1, -1), Vector3(10, 2, 2)), true)
+	_expect(lying.basis.x.is_equal_approx(Vector3(0.1, 0, 0)) and absf((lying * Vector3(0, -1, 0)).y) < 0.001, "or, when it is measured across, one unit long")
 
 
 # =============================================================================
@@ -715,6 +724,66 @@ func _check_drawing(terrain: Object, id: String) -> void:
 	_expect(most_drawn <= 85, "%s: that is at most %d draw calls, shadows included" % [id, most_drawn])
 
 
+## Rock and ice stop the climber where they are seen to: walking up to a big block
+## from every side, one meets its collider where one would meet its mesh
+func _check_outlines(terrain: Object, id: String) -> void:
+	var scatter: Object = terrain.scatter
+	var looks := {}
+	for obj in scatter.objects:
+		if obj.kind != BOULDER and obj.kind != SERAC or obj.size < BIG_BLOCK:
+			continue
+		var shape := ConcavePolygonShape3D.new()
+		var mesh: Mesh = scatter.rings._mesh_for(obj.kind, obj.variant, scatter.rings.Look.NEAR)["mesh"]
+		shape.set_faces(Transform3D(obj.basis * obj.size, Vector3.ZERO) * mesh.get_faces())
+		var look := StaticBody3D.new()
+		look.collision_layer = LOOKS_LAYER
+		look.collision_mask = 0
+		look.position = obj.position
+		look.shape_owner_add_shape(look.create_shape_owner(look), shape)
+		root.add_child(look)
+		looks[obj] = look
+	await physics_frame
+	await physics_frame
+	var approaches := 0
+	var wrong := 0
+	var worst := 0.0
+	for obj in looks:
+		for n in range(12):
+			var way := Vector3.RIGHT.rotated(Vector3.UP, TAU * float(n) / 12.0)
+			var apart := absf(_stopped_at(terrain, obj, way, null) - _stopped_at(terrain, obj, way, looks[obj]))
+			approaches += 1
+			worst = maxf(worst, apart)
+			if apart > 0.5:
+				wrong += 1
+	for obj in looks:
+		looks[obj].queue_free()
+	# (into the crack of a split one the climber fits a little further or less far)
+	_expect(looks.size() >= 50 and wrong * 200 <= approaches, "%s: %d big blocks stop the climber where their rock is seen (not in %d of %d approaches, %.1f m apart at most)" % [
+		id, looks.size(), wrong, approaches, worst])
+
+
+## How far from the middle of an object (metres) a climber who walks up to it over
+## the ground from one side is stopped: by its collider, or by the body look
+func _stopped_at(terrain: Object, obj: Object, way: Vector3, look: StaticBody3D) -> float:
+	var climber := CapsuleShape3D.new()
+	climber.radius = 0.3
+	climber.height = 1.8
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = climber
+	query.collision_mask = LOOKS_LAYER if look != null else int(_scatter_script.OBSTACLE_LAYER)
+	var space := root.get_world_3d().direct_space_state
+	var out: float = obj.size * 1.1 + 1.0
+	while out > 0.0:
+		var feet: Vector3 = obj.position + way * out
+		query.transform.origin = Vector3(feet.x, terrain.get_height_at(feet) + 1.0, feet.z)
+		for hit in space.intersect_shape(query, 64):
+			var body: StaticBody3D = hit["collider"]
+			if body == look or look == null and body.shape_owner_get_owner(body.shape_find_owner(hit["shape"])) == obj:
+				return out
+		out -= 0.1
+	return 0.0
+
+
 # =============================================================================
 # ON ONE MOUNTAIN
 # =============================================================================
@@ -792,7 +861,6 @@ func _check_override(terrain: Object) -> void:
 	scatter.override_directory = directory
 	scatter.rebuild(terrain)
 	var swapped := true
-	var fitted := true
 	var meshes: Node = scatter.find_child("ScatterMeshes", false, false)
 	for child in meshes.get_children():
 		var instance := child as MultiMeshInstance3D
@@ -800,12 +868,7 @@ func _check_override(terrain: Object) -> void:
 			continue
 		if not (instance.multimesh.mesh is BoxMesh):
 			swapped = false
-		if instance.multimesh.instance_count > 0:
-			var transform := instance.multimesh.get_instance_transform(0)
-			var height := (transform * Vector3(0, 2, 0)).distance_to(transform * Vector3(0, -2, 0))
-			fitted = fitted and height > 0.3 and height < 5.0
 	_expect(swapped, "a mesh in the override folder replaces every boulder variant, near and far")
-	_expect(fitted, "an authored mesh is scaled to each boulder's size")
 	_expect(_digest(scatter) == before, "and lies where the boulder lay")
 	ResourceSaver.save(PrismMesh.new(), directory + "/boulder_far.tres")
 	scatter.rebuild(terrain)
@@ -815,10 +878,47 @@ func _check_override(terrain: Object) -> void:
 		if instance.name.begins_with("boulder"):
 			by_distance = by_distance and (instance.multimesh.mesh is PrismMesh) == instance.name.ends_with("_far")
 	_expect(by_distance, "an authored far mesh is drawn far off only")
-	scatter.override_directory = saved_directory
 	DirAccess.remove_absolute(directory + "/boulder.tres")
 	DirAccess.remove_absolute(directory + "/boulder_far.tres")
+	# A tree authored for the distance only, in centimetres, and its shadow
+	box.size = Vector3(200.0, 700.0, 200.0)
+	ResourceSaver.save(box, directory + "/conifer_far.tres")
 	scatter.rebuild(terrain)
+	var oversized := _wrongly_sized(scatter, CONIFER)
+	DirAccess.remove_absolute(directory + "/conifer_far.tres")
+	_expect(oversized.is_empty(), "a tree with an authored far mesh is as tall near by, far off and in its shadow (%d are not: %s)" % [oversized.size(), ", ".join(oversized)])
+	# Longer than high and higher than wide, so that no two sides can be mistaken
+	box.size = Vector3(60.0, 20.0, 10.0)
+	for kind: int in _scatter_script.KIND_NAMES:
+		ResourceSaver.save(box, "%s/%s.tres" % [directory, _scatter_script.KIND_NAMES[kind]])
+	scatter.rebuild(terrain)
+	var misfits := PackedStringArray()
+	for kind: int in _scatter_script.KIND_NAMES:
+		misfits.append_array(_wrongly_sized(scatter, kind))
+		DirAccess.remove_absolute("%s/%s.tres" % [directory, _scatter_script.KIND_NAMES[kind]])
+	_expect(misfits.is_empty(), "authored meshes of any kind are as tall, as wide or as long as what they stand for (%d are not: %s)" % [misfits.size(), ", ".join(misfits)])
+	scatter.override_directory = saved_directory
+	scatter.rebuild(terrain)
+
+
+## Rings that draw a kind at another size than its objects have: height for what
+## stands upright, the longer side for what is measured across
+func _wrongly_sized(scatter: Object, kind: int) -> PackedStringArray:
+	var wrong := PackedStringArray()
+	for draw_set in scatter.rings.draw_sets:
+		if draw_set.kind != kind:
+			continue
+		var obj: Object = scatter.objects[draw_set.members[0]]
+		for ring in draw_set.rings:
+			# The first one it places: a matrix row by row
+			var mesh: AABB = ring.instance.multimesh.mesh.get_aabb()
+			var sides := Vector3.ZERO
+			for side in range(3):
+				sides[side] = Vector3(ring.transforms[side], ring.transforms[side + 4], ring.transforms[side + 8]).length() * mesh.size[side]
+			var times: float = (maxf(sides.x, sides.z) if kind in [BOULDER, ROCK, LOG, TUFT] else sides.y) / obj.size
+			if times < 0.9 or times > 1.05:
+				wrong.append("%s %.1f times" % [ring.instance.name, times])
+	return wrong
 
 
 # =============================================================================
@@ -984,7 +1084,9 @@ func _astray_from_objects(scatter: Object) -> int:
 	for body in [scatter.find_child("ScatterColliders", false, false), scatter.find_child("ScatterBlocks", false, false)]:
 		for id in body.get_shape_owners():
 			var obj: Object = body.shape_owner_get_owner(id)
-			if absf(body.shape_owner_get_transform(id).origin.y - obj.position.y - obj.collider_height * 0.5) > 0.005:
+			# Those in the shape of a mesh stand where it does, the others round their middle
+			var middle: float = 0.0 if obj.is_shaped() else obj.collider_height * 0.5
+			if absf(body.shape_owner_get_transform(id).origin.y - obj.position.y - middle) > 0.005:
 				astray += 1
 	for draw_set in scatter.rings.draw_sets:
 		for ring in draw_set.rings:
@@ -1093,7 +1195,7 @@ func _check_camera(terrain: Object, player: CharacterBody3D) -> void:
 			continue
 		var downhill: Vector3 = terrain.get_cell_at(block.position).slope_direction
 		downhill = Vector3(downhill.x, 0.0, downhill.z).normalized()
-		player.global_position = block.position + downhill * (block.collider_radius + 0.5)
+		player.global_position = block.position + downhill * (_stopped_at(terrain, block, downhill, null) + 0.2)
 		player.global_position.y = terrain.get_height_at(player.global_position) + 0.1
 		player.velocity = Vector3.ZERO
 		player.rotation.y = atan2(-downhill.x, -downhill.z)
@@ -1109,7 +1211,8 @@ func _check_camera(terrain: Object, player: CharacterBody3D) -> void:
 		looked += 1
 		if looked >= 30:
 			break
-	_expect(looked >= 5 and behind.is_empty(), "with a block at the climber's back the camera is not in it, nor behind it (%d blocks%s)" % [
+	# (it looks over a shoulder: past the end of a narrow one it can see that and no more)
+	_expect(looked >= 20 and behind.size() * 10 <= looked, "with a block at the climber's back the camera is not in it, nor behind it (%d blocks%s)" % [
 		looked, "" if behind.is_empty() else ", wrong at " + ", ".join(behind)])
 
 

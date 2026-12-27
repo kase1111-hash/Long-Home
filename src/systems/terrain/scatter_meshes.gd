@@ -307,14 +307,43 @@ static func _heading(angle: float) -> Vector3:
 	return Vector3(cos(angle), 0.0, sin(angle))
 
 
+## The solids a mesh of rock or ice made here is put together from: the corners of
+## each. The faces of a solid share their corners exactly, and so do pieces of one
+## block that still fit together: those count as one
+static func solids_of(mesh: Mesh) -> Array[PackedVector3Array]:
+	var faces := mesh.get_faces()
+	# Each corner with the next one round every face it belongs to
+	var beside := {}
+	for i in range(faces.size()):
+		if not beside.has(faces[i]):
+			beside[faces[i]] = PackedVector3Array()
+		beside[faces[i]].append(faces[i - i % 3 + (i + 1) % 3])
+	var solids: Array[PackedVector3Array] = []
+	var found := {}
+	for corner: Vector3 in beside:
+		if found.has(corner):
+			continue
+		found[corner] = true
+		var solid := PackedVector3Array([corner])
+		var next := 0
+		while next < solid.size():
+			for other: Vector3 in beside[solid[next]]:
+				if not found.has(other):
+					found[other] = true
+					solid.append(other)
+			next += 1
+		solids.append(solid)
+	return solids
+
+
 # =============================================================================
 # OVERRIDES
 # =============================================================================
 
 ## A replacement mesh for a kind/variant, or {} when none is installed.
 ## Returns {"mesh": Mesh, "fit": Transform3D} where fit maps the mesh into the
-## unit frame (base at y = 0, height 1).
-static func load_override(directory: String, kind_name: String, variant: int) -> Dictionary:
+## unit frame (see fit_to_unit).
+static func load_override(directory: String, kind_name: String, variant: int, across: bool = false) -> Dictionary:
 	if directory.is_empty():
 		return {}
 	for base_name in ["%s_%d" % [kind_name, variant], kind_name]:
@@ -325,15 +354,15 @@ static func load_override(directory: String, kind_name: String, variant: int) ->
 			var mesh := _mesh_from_resource(load(path))
 			if mesh == null:
 				continue
-			return {"mesh": mesh, "fit": fit_to_unit(mesh.get_aabb())}
+			return {"mesh": mesh, "fit": fit_to_unit(mesh.get_aabb(), across)}
 	return {}
 
 
-## Transform that puts a mesh with this bounding box base-down at y = 0,
-## 1 unit tall
-static func fit_to_unit(aabb: AABB) -> Transform3D:
-	var height := maxf(aabb.size.y, 0.001)
-	var scale := 1.0 / height
+## Transform that puts a mesh with this bounding box base-down at y = 0, 1 unit
+## tall, or, for what is measured across, 1 unit along its longer side
+static func fit_to_unit(aabb: AABB, across: bool = false) -> Transform3D:
+	var length := maxf(aabb.size.x, aabb.size.z) if across else aabb.size.y
+	var scale := 1.0 / maxf(length, 0.001)
 	return Transform3D(Basis.from_scale(Vector3.ONE * scale), Vector3(0.0, -aabb.position.y * scale, 0.0))
 
 

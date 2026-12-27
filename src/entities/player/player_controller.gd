@@ -82,10 +82,11 @@ const OBSTACLE_TOP_NORMAL := 0.7
 ## The ground ends at the edge of the map, although the view goes on. The
 ## climber keeps this far from it (metres), and may move towards that line only
 ## so fast for every metre left (1/s): they are slowed down, not stopped dead.
-## Within EDGE_SEEN of it they are told
+## Within EDGE_SEEN of it they are told, within EDGE_HOLD they lose no foothold
 const EDGE_ROOM := 3.0
 const EDGE_EASE := 1.5
 const EDGE_SEEN := 4.0
+const EDGE_HOLD := 1.0
 
 ## Seconds incapacitated before rescuers carry the climber down
 const RESCUE_DELAY := 5.0
@@ -498,20 +499,48 @@ func _apply_impact_injury(severity: float, impact: float, kind: String, serious:
 
 
 ## Nobody walks, slides or skis off the edge of the map. Along it and back the
-## climber moves freely
+## climber moves freely, and whoever was set down closer to it (by an avalanche)
+## stays there until they walk back
 func _keep_off_the_edge() -> void:
 	var low := terrain_service.terrain_bounds_min
 	var high := terrain_service.terrain_bounds_max
 	if high.x - low.x < 4.0 * EDGE_ROOM or high.z - low.z < 4.0 * EDGE_ROOM:
 		return
-	var before := velocity
-	velocity.x = clampf(velocity.x, (low.x + EDGE_ROOM - global_position.x) * EDGE_EASE, (high.x - EDGE_ROOM - global_position.x) * EDGE_EASE)
-	velocity.z = clampf(velocity.z, (low.z + EDGE_ROOM - global_position.z) * EDGE_EASE, (high.z - EDGE_ROOM - global_position.z) * EDGE_EASE)
-	if velocity == before:
+	# Pressed against a face the body slips along it: where the ground falls away
+	# over the edge, its own weight carries it out
+	var normal := get_floor_normal() if is_on_floor() else (get_wall_normal() if is_on_wall() else Vector3.ZERO)
+	var motion := velocity.slide(normal) if velocity.dot(normal) < 0.0 else velocity
+	var kept := motion
+	kept.x = clampf(motion.x, minf((low.x + EDGE_ROOM - global_position.x) * EDGE_EASE, 0.0), maxf((high.x - EDGE_ROOM - global_position.x) * EDGE_EASE, 0.0))
+	kept.z = clampf(motion.z, minf((low.z + EDGE_ROOM - global_position.z) * EDGE_EASE, 0.0), maxf((high.z - EDGE_ROOM - global_position.z) * EDGE_EASE, 0.0))
+	if kept == motion:
 		return
-	var left := minf(minf(global_position.x - low.x, high.x - global_position.x), minf(global_position.z - low.z, high.z - global_position.z))
-	if left < EDGE_ROOM + EDGE_SEEN:
-		say("No way down over this side. Turn back to the route.", 3.0)
+	# It goes down no faster than the rest of its speed takes it along the ground
+	velocity = Vector3(kept.x, maxf(velocity.y, TractionModel.onto_slope_plane(kept, normal).y), kept.z)
+	if _distance_to_edge(global_position) < EDGE_ROOM + EDGE_SEEN:
+		_say_turn_back()
+
+
+## Whether a step from one place to another goes nearer to the edge of the map
+## than the climber may; they are told if it does. For the rope system, which
+## moves the climber itself
+func is_step_over_the_edge(from: Vector3, to: Vector3) -> bool:
+	var left := _distance_to_edge(to)
+	if left >= EDGE_ROOM or left >= _distance_to_edge(from):
+		return false
+	_say_turn_back()
+	return true
+
+
+func _say_turn_back() -> void:
+	say("No way down over this side. Turn back to the route.", 3.0)
+
+
+## Metres to the nearest edge of the map
+func _distance_to_edge(at: Vector3) -> float:
+	var low := terrain_service.terrain_bounds_min
+	var high := terrain_service.terrain_bounds_max
+	return minf(minf(at.x - low.x, high.x - at.x), minf(at.z - low.z, high.z - at.z))
 
 
 ## The terrain is a heightfield: it has no overhangs, so touching a "ceiling"
@@ -612,7 +641,7 @@ func _settle_after_landing(tangential_speed: float) -> void:
 
 	if is_on_skis() and slope < body_hold:
 		change_state(GameEnums.PlayerMovementState.SKIING)
-	elif slope > body_hold and (tangential_speed > 1.5 or slope > body_hold + 5.0) and not is_in_crevasse():
+	elif slope > body_hold and (tangential_speed > 1.5 or (slope > body_hold + 5.0 and not is_at_the_edge())) and not is_in_crevasse():
 		start_slide(true, "tumble_after_fall")
 	elif slope > DOWNCLIMB_ENTER_SLOPE:
 		change_state(GameEnums.PlayerMovementState.DOWNCLIMBING)
@@ -787,6 +816,12 @@ func is_clinging() -> bool:
 func is_in_crevasse() -> bool:
 	var crevasses := ServiceLocator.get_service("CrevasseSystem") as CrevasseSystem
 	return crevasses != null and crevasses.in_crevasse != null
+
+
+## As near to the edge of the map as the climber may go. There is nowhere further
+## to fall: who has come to rest here holds on, however steep the face
+func is_at_the_edge() -> bool:
+	return terrain_service != null and _distance_to_edge(global_position) < EDGE_ROOM + EDGE_HOLD
 
 
 ## A slide or skis integrate the motion themselves

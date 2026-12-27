@@ -475,7 +475,8 @@ one, put a Mesh resource (`.tres`, `.res`, `.mesh`) or a model (`.glb`, `.gltf`,
 - **Further off** a simpler mesh is drawn. Name it `conifer_far_0`, `boulder_far` and so on;
   without one your mesh is drawn at every distance.
 - **Fitting:** each mesh is fitted from its bounding box, base down, to the object's size, so it
-  can be authored at any scale. Model the origin at the base of the trunk, or the middle of the
+  can be authored at any scale: trees, shrubs, snags and séracs by their height, boulders, stones,
+  logs and tufts by their longer side on the ground. Model the origin at the base of the trunk, or the middle of the
   rock's footprint.
 - **Materials:** the mesh's own materials are kept.
 

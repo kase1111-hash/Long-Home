@@ -39,12 +39,15 @@ uniform float fade : hint_range(0.0, 1.0) = 1.0;
 
 varying vec3 ground_pos;
 varying vec3 ground_normal;
+// 0 on the land, more than 0 on the curtain behind it
+varying float curtain;
 
 
 void vertex() {
 	// Behind the land hangs a curtain (its normals point down): the bank of haze
 	// that a fog puts below the sky. On a clear day it is folded away
-	if (NORMAL.y < 0.0 && fade > 0.999) {
+	curtain = NORMAL.y < 0.0 ? 1.0 : 0.0;
+	if (curtain > 0.0 && fade > 0.999) {
 		VERTEX.y = middle.y - 2000.0;
 	}
 	ground_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -236,6 +239,10 @@ void fragment() {
 	float melted = max(smoothstep(melt_from, melt_at, length(p.xz - middle.xz)), lost);
 	float above = smoothstep(-0.11, 0.0, normalize((INV_VIEW_MATRIX * vec4(VERTEX, 0.0)).xyz).y);
 	ALPHA = 1.0 - above * lost;
+	// The curtain ends at the horizon in any weather, and gathers with the fog
+	if (curtain > 0.0) {
+		ALPHA = (1.0 - above) * lost;
+	}
 	if (ALPHA < 0.05) {
 		discard;
 	}

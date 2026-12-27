@@ -338,9 +338,16 @@ func _move(along: float, across: float, delta: float) -> float:
 
 	if absf(step) > 0.00001:
 		var down := _down_direction()
-		face_position = _walk_along_face(face_position, down * signf(step), absf(step))
-		rope_remaining -= step
-		distance_descended += step
+		var next := _walk_along_face(face_position, down * signf(step), absf(step))
+		if player.is_step_over_the_edge(face_position, next):
+			# (Easing off here is not locking off hard: see _update_anchor_stress)
+			current_speed = 0.0
+			_last_speed = 0.0
+			step = 0.0
+		else:
+			face_position = next
+			rope_remaining -= step
+			distance_descended += step
 
 	# Across the face, within the swing of the rope. Sideways is across this
 	# face (not the slope at the anchor), and takes a deliberate push: leaning
@@ -351,7 +358,7 @@ func _move(along: float, across: float, delta: float) -> float:
 		var offset := (face_position - _start_position).dot(swing)
 		var reach := 1.0 + 0.35 * distance_descended
 		var move := side * lateral_speed * signf(across) * delta
-		if absf(offset + move.dot(swing)) <= reach:
+		if absf(offset + move.dot(swing)) <= reach and not player.is_step_over_the_edge(face_position, face_position + move):
 			face_position += move
 
 	# Rope wear: a little per metre, more when it runs hot

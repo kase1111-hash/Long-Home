@@ -29,7 +29,8 @@ extends Node3D
 ##
 ## Tree trunks, snags, logs, séracs and boulders over ~0.9 m have colliders on
 ## OBSTACLE_LAYER: the climber walks round them, and hitting one at speed hurts
-## (PlayerController). The owner of each shape is its ScatterObject. Blocks that
+## (PlayerController). Blocks and séracs stop them where the rock is seen
+## (SHAPED_FROM). The owner of each shape is its ScatterObject. Blocks that
 ## would hide the climber are on the terrain's layer as well: the camera stays on
 ## this side of them, and the drone flies round them.
 ##
@@ -134,6 +135,12 @@ const FLAT_BOULDER := 3.5
 
 ## Boulders at least this big (metres) get a collider
 const MIN_COLLIDER_BOULDER := 0.9
+## From this size on (metres) the colliders of boulders and séracs have the shape
+## of their mesh and lean with it: a block as big as a hut on a slope stands
+## metres to one side of an upright cylinder round its middle, and the climber
+## would walk into the rock there and be stopped in the open here. Smaller ones
+## make do with the cylinder, which costs the physics less
+const SHAPED_FROM := 1.4
 
 ## Séracs stand where the ice is steeper than this (deg), and keep this far from
 ## the edge of any crevasse, open or bridged (metres)
@@ -237,7 +244,8 @@ class ScatterObject:
 	## length (logs), metres
 	var size: float = 1.0
 	var basis: Basis = Basis.IDENTITY
-	## Collider radius and height (0 = no collider). A log's collider lies along it
+	## Collider radius and height (0 = no collider). A log's collider lies along it.
+	## For one shaped like its mesh this is about the room it takes up
 	var collider_radius: float = 0.0
 	var collider_height: float = 0.0
 	## Radius covered on the ground: a tree's lowest branches, a boulder's outline
@@ -249,6 +257,10 @@ class ScatterObject:
 
 	func is_tree() -> bool:
 		return kind == TerrainScatter.Kind.CONIFER or kind == TerrainScatter.Kind.SNAG or kind == TerrainScatter.Kind.SHRUB
+
+	## Has its collider the shape of its mesh?
+	func is_shaped() -> bool:
+		return (kind == TerrainScatter.Kind.BOULDER or kind == TerrainScatter.Kind.SERAC) and size >= TerrainScatter.SHAPED_FROM
 
 	## Broad and high enough that the climber cannot be seen behind it?
 	func hides_climber() -> bool:
@@ -1422,44 +1434,64 @@ func _bucket_of(p: Vector2) -> int:
 # COLLISION
 # =============================================================================
 
-## Two static bodies with a shape per object, one of them for the blocks that
-## hide what is behind them. Sizes are rounded to a few steps, so most objects
-## share their shape with others of their size.
+## Two static bodies, one of them for the blocks that hide what is behind them,
+## each object with a shape or a few in one of them. Sizes are rounded to a few
+## steps, so most objects share their shapes with others of their size.
 func _build_colliders() -> void:
 	_collision_body = _new_body("ScatterColliders", OBSTACLE_LAYER)
 	_block_body = _new_body("ScatterBlocks", OBSTACLE_LAYER | TERRAIN_LAYER)
-	var shapes := {}
+	var known := {}
 	for obj in objects:
 		if obj.collider_radius <= 0.0:
 			continue
-		var is_log := obj.kind == Kind.LOG
-		var key := Vector2i(roundi(obj.collider_radius * 100.0), roundi((-obj.size if is_log else obj.collider_height) * 10.0))
-		var shape: Shape3D = shapes.get(key)
-		if shape == null:
-			if is_log:
-				var box := BoxShape3D.new()
-				box.size = Vector3(obj.size, obj.collider_height, obj.collider_radius * 2.0)
-				shape = box
-			else:
-				var cylinder := CylinderShape3D.new()
-				cylinder.radius = obj.collider_radius
-				cylinder.height = obj.collider_height
-				shape = cylinder
-			shapes[key] = shape
+		# All that is round shares its cylinders
+		var key := Vector3i(EMPTY, roundi(obj.collider_radius * 100.0), roundi(obj.collider_height * 10.0))
+		if obj.is_shaped():
+			key = Vector3i(obj.kind, obj.variant, roundi(obj.size * 10.0))
+		elif obj.kind == Kind.LOG:
+			key = Vector3i(obj.kind, roundi(obj.collider_radius * 100.0), roundi(obj.size * 10.0))
+		if not known.has(key):
+			known[key] = _new_shapes(obj)
 		var body := _block_body if obj.hides_climber() else _collision_body
 		obj.shape_owner = body.create_shape_owner(obj)
 		_seat_collider(obj)
-		body.shape_owner_add_shape(obj.shape_owner, shape)
+		for shape: Shape3D in known[key]:
+			body.shape_owner_add_shape(obj.shape_owner, shape)
 		_collider_count += 1
 	add_child(_collision_body)
 	add_child(_block_body)
 
 
+## What an object's collider is made of: a hull for each solid of a block, a box
+## for a log, a cylinder for anything else
+func _new_shapes(obj: ScatterObject) -> Array[Shape3D]:
+	var shapes: Array[Shape3D] = []
+	if obj.is_shaped():
+		var to_size := Transform3D(Basis.from_scale(Vector3.ONE * snappedf(obj.size, 0.1)), Vector3.ZERO)
+		for solid in rings.solids_of(obj.kind, obj.variant):
+			var hull := ConvexPolygonShape3D.new()
+			hull.points = to_size * solid
+			shapes.append(hull)
+	elif obj.kind == Kind.LOG:
+		var box := BoxShape3D.new()
+		box.size = Vector3(obj.size, obj.collider_height, obj.collider_radius * 2.0)
+		shapes.append(box)
+	else:
+		var cylinder := CylinderShape3D.new()
+		cylinder.radius = obj.collider_radius
+		cylinder.height = obj.collider_height
+		shapes.append(cylinder)
+	return shapes
+
+
 ## Put an object's collider where the object is
 func _seat_collider(obj: ScatterObject) -> void:
 	var body := _block_body if obj.hides_climber() else _collision_body
-	body.shape_owner_set_transform(obj.shape_owner, Transform3D(
-		obj.basis if obj.kind == Kind.LOG else Basis.IDENTITY, obj.position + Vector3(0.0, obj.collider_height * 0.5, 0.0)))
+	var place := Transform3D(obj.basis, obj.position)
+	if not obj.is_shaped():
+		# Cylinders stand upright, they and boxes have their middle in the middle
+		place = Transform3D(obj.basis if obj.kind == Kind.LOG else Basis.IDENTITY, obj.position + Vector3(0.0, obj.collider_height * 0.5, 0.0))
+	body.shape_owner_set_transform(obj.shape_owner, place)
 
 
 func _new_body(body_name: String, layer: int) -> StaticBody3D:

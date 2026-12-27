@@ -7,7 +7,9 @@ extends SceneTree
 ##   3. landings: a 1 m hop is nothing, a 3 m drop is a hard landing, a 6 m
 ##      drop breaks something
 ##   4. the edge of the map: walking out or thrown at it, the climber is slowed
-##      down, told, and stays on the ground
+##      down, told, and stays on the ground; set down close to it they are left
+##      in peace, fallen down the steepest places there they come to rest, and
+##      a rope takes them no further
 ##
 ##   godot --headless --audio-driver Dummy --path . -s res://tests/smoke_mechanics.gd
 ##
@@ -67,6 +69,7 @@ func _run() -> void:
 	await _check_crampons(player)
 	await _check_landings(player, terrain)
 	await _check_edge(player, terrain)
+	await _check_edge_rest(player, terrain)
 
 	Engine.time_scale = 1.0
 	Engine.physics_ticks_per_second = 60
@@ -276,6 +279,79 @@ func _check_edge(player: Node3D, terrain: Object) -> void:
 			"%s: thrown at it at %.0f m/s, the climber stays on the mountain (%.1f m from the edge at the nearest)" % [side, EDGE_THROW, nearest])
 		_expect(_state_manager.current_state == int(_enums.GameState["DESCENT"]), "%s: and the descent goes on" % side)
 	_event_bus.diegetic_message.disconnect(listen)
+
+
+## Whoever an avalanche leaves on the very edge is not pushed back up the slope,
+## and where the ground falls away over the edge a fall ends in holding on: not
+## out in the air, not under the ground, and not in one tumble after another
+func _check_edge_rest(player: Node3D, terrain: Object) -> void:
+	var low: Vector3 = terrain.terrain_bounds_min
+	var high: Vector3 = terrain.terrain_bounds_max
+	var middle: Vector3 = (low + high) * 0.5
+	# How steeply the ground falls outwards 3.5 m from the edge: [degrees, place, outwards]
+	var places: Array[Array] = []
+	for out: Vector3 in [Vector3.LEFT, Vector3.RIGHT, Vector3.FORWARD, Vector3.BACK]:
+		var along := Vector3(out.z, 0.0, -out.x)
+		var half := absf(out.x) * (high.x - low.x) * 0.5 + absf(out.z) * (high.z - low.z) * 0.5
+		for step in range(-150, 151):
+			var at := middle + out * (half - 3.5) + along * float(step) * 2.0
+			var fall: float = terrain.get_height_at(at - out * 1.5) - terrain.get_height_at(at + out * 1.5)
+			places.append([rad_to_deg(atan(fall / 3.0)), at, out])
+	places.sort_custom(func(a: Array, b: Array) -> bool: return a[0] > b[0])
+	var states: Dictionary = _enums.PlayerMovementState
+
+	# Where the ground at the edge is as good as level
+	var level: Array = places.filter(func(place: Array) -> bool:
+		return absf(place[0]) < 12.0 and terrain.get_slope_at(place[1]) < 15.0 and terrain.scatter.get_objects_near(place[1], 6.0).is_empty()).front()
+	var spot: Vector3 = level[1] + level[2] * 2.5
+	player.body_state.injuries.clear()
+	player.global_position = Vector3(spot.x, terrain.get_height_at(spot) + 0.1, spot.z)
+	player.velocity = Vector3.ZERO
+	player.change_state(states["STANDING"])
+	await _physics_seconds(4.0)
+	var moved := Vector2(player.global_position.x - spot.x, player.global_position.z - spot.z).length()
+	_expect(moved < 0.3, "set down 1 m from the edge the climber stands still (moved %.1f m)" % moved)
+
+	for place: Array in places.slice(0, 3):
+		var at: Vector3 = place[1]
+		var out: Vector3 = place[2]
+		player.body_state.injuries.clear()
+		player.global_position = Vector3(at.x, terrain.get_height_at(at) + 0.5, at.z)
+		player.change_state(states["STANDING"])
+		await physics_frame
+		player.trigger_fall()
+		var nearest := INF
+		var rested := 0.0
+		var tick := Engine.time_scale / Engine.physics_ticks_per_second
+		var half := absf(out.x) * (high.x - low.x) * 0.5 + absf(out.z) * (high.z - low.z) * 0.5
+		for _tick in range(int(10.0 / tick)):
+			await physics_frame
+			nearest = minf(nearest, half - (player.global_position - middle).dot(out))
+			rested = rested + tick if player.current_state in [states["DOWNCLIMBING"], states["STANDING"]] else 0.0
+		_expect(rested > 5.0 and nearest > 2.5 and player.get_height_above_terrain() > -0.5,
+			"a fall down %.0f deg at the edge ends in holding on (for %.0f s of 10, %.1f m from the edge at the nearest)" % [place[0], rested, nearest])
+
+	# The rope takes nobody over the edge either
+	var out: Vector3 = places[0][2]
+	var half := absf(out.x) * (high.x - low.x) * 0.5 + absf(out.z) * (high.z - low.z) * 0.5
+	var top: Vector3 = places[0][1] - out * 3.0
+	player.global_position = Vector3(top.x, terrain.get_height_at(top), top.z)
+	player.velocity = Vector3.ZERO
+	player.change_state(states["ROPING"])
+	var rope: Object = (load("res://src/systems/rope/rope.gd") as GDScript).new()
+	rope.deploy(30.0)
+	var rappel: Object = _locator.get_service("RappelController")
+	rappel.jam_per_metre = 0.0
+	rappel.jam_per_metre_rock = 0.0
+	rappel.anchor_failure_scale = 0.0
+	rappel.begin_rappel(rope, (load("res://src/systems/rope/anchor_point.gd") as GDScript).create_fixed(player.global_position))
+	player.get_node("CameraPivot").yaw = atan2(-out.x, -out.z)
+	Input.action_press("move_forward")
+	await _physics_seconds(12.0)
+	Input.action_release("move_forward")
+	var left: float = half - (player.global_position - middle).dot(out)
+	_expect(rappel.is_rappelling and left > 2.0 and left < 5.0, "going down over it on a rope, the climber hangs %.1f m from the edge" % left)
+	_locator.get_service("RopeService").stop_rope_work()
 
 
 # =============================================================================

@@ -254,7 +254,8 @@ the analysed terrain cells: 9,000-13,000 things on each.
   draw in to their trunks.
 - **Meshes.** Low-poly and vertex-coloured, built in code (`ScatterMeshes`); trees sway with the
   wind. An authored mesh in `res://assets/scatter/` named `<kind>_<variant>` or `<kind>` replaces
-  the built one, fitted to the object's size from its bounding box, and `<kind>_far_<variant>` the
+  the built one, fitted to the object's size from its bounding box (what stands by its height, what
+  lies by its longer side), and `<kind>_far_<variant>` the
   simple one drawn further off.
 - **Drawing.** `ScatterRings` draws the full meshes close to the camera and simple ones beyond,
   each kind and distance in one draw call. A whole view down a mountain stays below 270 draw calls
