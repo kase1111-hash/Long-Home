@@ -194,9 +194,17 @@ const SNOW_LINE_FRACTION := 0.2
 
 ## Output of a generation pass: a square grid of height samples plus layout data
 class Result:
-	## Samples per side (world_chunks * chunk_resolution + 1)
-	var grid_size: int = 0
-	## Height samples, row-major (z * grid_size + x)
+	## Samples along x and along z (chunks * chunk_resolution + 1 each)
+	var grid_width: int = 0
+	var grid_depth: int = 0
+	## Samples per side, of a square mountain
+	var grid_size: int:
+		get:
+			return grid_width
+		set(side):
+			grid_width = side
+			grid_depth = side
+	## Height samples, row-major (z * grid_width + x)
 	var heights: PackedFloat32Array = PackedFloat32Array()
 	## World xz of sample (0, 0)
 	var world_min: Vector2 = Vector2.ZERO
@@ -231,9 +239,48 @@ class Result:
 	## loose stones off the rock above (0-1)
 	var bareness: PackedFloat32Array = PackedFloat32Array()
 	var rubble: PackedFloat32Array = PackedFloat32Array()
+	## Per height sample (empty: the classifier's rules decide everywhere): what
+	## the layout wants to lie there (Cover)
+	var cover: PackedByteArray = PackedByteArray()
+	## Per height sample: metres to the guaranteed line, up to LINE_DISTANCE_MAX
+	var line_distance: PackedFloat32Array = PackedFloat32Array()
+	## The stretches the descent is made of, from the summit down
+	var stretches: Array[Stretch] = []
+	## Elevation below which the snow gives way to rock and scree (NAN: the
+	## lowest fifth of the mountain)
+	var snow_line_elevation: float = NAN
 
 	func sample(x: int, z: int) -> float:
-		return heights[z * grid_size + x]
+		return heights[z * grid_width + x]
+
+
+## What lies on the ground where the layout decides it (Result.cover)
+enum Cover { BY_RULE, POWDER, ICE, FIRM_SNOW }
+
+## Result.line_distance goes no further than this (metres)
+const LINE_DISTANCE_MAX := 60.0
+
+## What a part of the descent is
+enum StretchKind { SUMMIT, RUN, BENCH, BOWL, COULOIR, BAND, SHELF, GLACIER, GATES, ICY_PITCH, FORK, RUN_OUT }
+
+
+## One part of the descent, told apart from the next by what it asks of the climber
+class Stretch:
+	var kind: int = StretchKind.RUN
+	## Where on the guaranteed line it begins and ends (index into Result.corridor)
+	var from_index: int = 0
+	var to_index: int = 0
+	## The other way down it, where there is one (a fork's direct line, xz)
+	var direct_line: PackedVector2Array = PackedVector2Array()
+	## Gaps to be left between trees or boulders, set from side to side (xz), the
+	## half width of each (metres), and whether trees or boulders make them
+	var gates: PackedVector2Array = PackedVector2Array()
+	var gate_half_width: float = 4.0
+	var gates_of_trees: bool = true
+	## Lips built up by the wind that throw a rider into the air (xz)
+	var lips: PackedVector2Array = PackedVector2Array()
+	## How densely trees and stones stand here (1 = as anywhere)
+	var scatter_density: float = 1.0
 
 
 ## One cliff band across the face
@@ -356,11 +403,12 @@ var _fine_amplitude: float = 0.3
 # =============================================================================
 
 ## Generate a heightfield. mountain may be null (defaults are used).
-## Chunk coordinates run from -world_chunks / 2 to world_chunks / 2 - 1.
+## world_chunks: how many chunks there are along x and along z. Their coordinates
+## run from -world_chunks / 2 to world_chunks - world_chunks / 2 - 1.
 func generate(
 	mountain_id: String,
 	mountain: MountainDatabase.MountainData,
-	world_chunks: int,
+	world_chunks: Vector2i,
 	chunk_size: float,
 	chunk_resolution: int
 ) -> Result:
@@ -369,10 +417,10 @@ func generate(
 	_rng = RandomNumberGenerator.new()
 	_rng.seed = result.seed
 
-	var world_size := world_chunks * chunk_size
+	var world_size := world_chunks.x * chunk_size
 	var cell := chunk_size / chunk_resolution
-	var grid := world_chunks * chunk_resolution + 1
-	var world_min := Vector2(-float(world_chunks / 2) * chunk_size, -float(world_chunks / 2) * chunk_size)
+	var grid := world_chunks.x * chunk_resolution + 1
+	var world_min := Vector2(-float(world_chunks.x / 2) * chunk_size, -float(world_chunks.y / 2) * chunk_size)
 	var centre := world_min + Vector2(world_size, world_size) * 0.5
 
 	result.grid_size = grid
@@ -380,15 +428,13 @@ func generate(
 	result.cell_size = cell
 
 	# Mountain parameters (fallbacks when the database has no entry)
-	var total_descent := 1000.0
 	var cliff_exposure := 0.4
 	_summit_elevation = 3400.0
 	if mountain != null:
 		_summit_elevation = mountain.summit_elevation
-		total_descent = mountain.total_descent
 		cliff_exposure = clampf(mountain.cliff_exposure, 0.0, 1.0)
 	result.summit_elevation = _summit_elevation
-	result.requested_drop = clampf(total_descent * 0.4, 200.0, 400.0)
+	result.requested_drop = mountain.get_built_descent() if mountain != null else 400.0
 
 	_setup_noise(result.seed)
 	_setup_layout(centre, world_size)
@@ -849,7 +895,8 @@ func _crevasse_cut(p: Vector2) -> float:
 
 ## After the heights: lips, elevations and the centre line for the field
 func _finish_glacier(result: Result) -> void:
-	_glacier.grid_size = result.grid_size
+	_glacier.grid_width = result.grid_width
+	_glacier.grid_depth = result.grid_depth
 	_glacier.grid_min = result.world_min
 	_glacier.cell_size = result.cell_size
 	for crevasse in _glacier.crevasses:

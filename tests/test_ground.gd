@@ -588,8 +588,8 @@ func _check_debris(terrain: Object, generator: Object) -> bool:
 	var old_mesh: Object = generator.chunk_meshes[coords].mesh
 	var middle: Vector3 = chunk.world_origin + Vector3(0.5, 0.0, 0.5) * chunk.chunk_size
 	var at := Vector2(middle.x, middle.z)
-	terrain.edit_heights(at, 15.0, func(_p: Vector2) -> float: return 1.5,
-		func(cell: Object, delta: float) -> void: cell.debris_depth += delta)
+	var debris := _debris_round(terrain, at, 15.0, 1.5)
+	terrain.apply_height_deltas(debris, debris)
 	terrain.flush_pending_meshes()
 
 	var mesh: Object = generator.chunk_meshes[coords].mesh
@@ -734,16 +734,18 @@ func _check_edit_in_parts(terrain: Object) -> bool:
 	for z in range(-40, 40):
 		for x in range(-14, 15):
 			deltas[middle + Vector2i(x, z)] = -0.9 if z < 0 else 0.03 * (15 - absi(x)) + 0.4 * float((x * 7 + z * 3) % 3)
-	var mark := func(cell: Object, delta: float) -> void:
-		if delta > 0.0:
-			cell.debris_depth += delta
+	var debris := {}
+	var beds := {}
+	for key in deltas:
+		if deltas[key] > 0.0:
+			debris[key] = deltas[key]
 		else:
-			cell.avalanche_bed = true
+			beds[key] = true
 
 	var mountain: String = terrain.current_mountain
 	terrain.load_terrain(mountain)
 	await process_frame
-	terrain.apply_height_deltas(deltas, mark)
+	terrain.apply_height_deltas(deltas, debris, beds)
 	var at_once := _ground_digest(terrain)
 	for coords in terrain.chunks:
 		terrain.chunks[coords].analyze(false)
@@ -752,7 +754,7 @@ func _check_edit_in_parts(terrain: Object) -> bool:
 
 	terrain.load_terrain(mountain)
 	await process_frame
-	var count: int = terrain.apply_height_deltas(deltas, mark, "Test", true)
+	var count: int = terrain.apply_height_deltas(deltas, debris, beds, "Test", true)
 	var frames := 0
 	while terrain.has_pending_meshes() and frames < 200:
 		await process_frame
@@ -762,9 +764,21 @@ func _check_edit_in_parts(terrain: Object) -> bool:
 
 	terrain.load_terrain(mountain)
 	await process_frame
-	terrain.apply_height_deltas(deltas, mark, "Test", true)
+	terrain.apply_height_deltas(deltas, debris, beds, "Test", true)
 	_expect((terrain.get_changes()["heights"] as Dictionary).size() == deltas.size(), "a run set aside in the middle of it has all of it")
 	return true
+
+
+## The vertices within radius of a point, each with the same metres on it
+func _debris_round(terrain: Object, at: Vector2, radius: float, metres: float) -> Dictionary:
+	var debris := {}
+	var lo: Vector2i = terrain.vertex_key(at - Vector2.ONE * radius)
+	var hi: Vector2i = terrain.vertex_key(at + Vector2.ONE * radius)
+	for z in range(lo.y, hi.y + 1):
+		for x in range(lo.x, hi.x + 1):
+			if (terrain.vertex_position(Vector2i(x, z)) as Vector2).distance_to(at) <= radius:
+				debris[Vector2i(x, z)] = metres
+	return debris
 
 
 ## The cells round a place and the nearest exit zone are those that asking

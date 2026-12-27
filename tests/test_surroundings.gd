@@ -674,9 +674,11 @@ func _check_height_edits() -> bool:
 
 	# Debris too thin to be seen as a step turns snow into lumps
 	deltas = {}
+	var debris := {}
 	for i in range(20):
 		deltas[Vector2i(i + 30, west)] = 0.0
-	_terrain.apply_height_deltas(deltas, func(cell: Object, _delta: float) -> void: cell.debris_depth += 0.5)
+		debris[Vector2i(i + 30, west)] = 0.5
+	_terrain.apply_height_deltas(deltas, debris)
 	await process_frame
 	_expect(_check_rim("after debris on the rim"), "rim after debris: checked to the end")
 	return true

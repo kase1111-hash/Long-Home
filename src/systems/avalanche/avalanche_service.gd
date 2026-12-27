@@ -64,8 +64,7 @@ func elevation_range(mountain_id: String, mountain: MountainDatabase.MountainDat
 	if terrain != null and terrain.current_mountain == mountain_id and terrain.terrain_bounds_max.y > terrain.terrain_bounds_min.y:
 		return Vector2(terrain.terrain_bounds_min.y, terrain.terrain_bounds_max.y)
 	if mountain != null:
-		var drop := clampf(mountain.total_descent * 0.4, 200.0, 400.0)
-		return Vector2(mountain.summit_elevation - drop, mountain.summit_elevation)
+		return Vector2(mountain.summit_elevation - mountain.get_built_descent(), mountain.summit_elevation)
 	return Vector2(3000.0, 3400.0)
 
 

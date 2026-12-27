@@ -780,7 +780,7 @@ func _gear_item(type: int, condition: float, weight: float) -> Object:
 func _check_ground_ahead(terrain: Object, player: CharacterBody3D) -> void:
 	var middle := Vector2(terrain.corridor[terrain.corridor.size() / 2].x, terrain.corridor[terrain.corridor.size() / 2].z)
 	_place(player, terrain, Vector2(terrain.start_position.x, terrain.start_position.z))
-	terrain.edit_heights(middle, 70.0, func(_p: Vector2) -> float: return 0.02, Callable(), "Test", true)
+	terrain.edit_heights(middle, 70.0, func(_p: Vector2) -> float: return 0.02, "Test", true)
 	while terrain._pending_edits.size() > 4:
 		terrain._process(0.0)
 	var waiting: Array = terrain._pending_meshes.keys()

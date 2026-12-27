@@ -334,7 +334,7 @@ func _check_marks_on_changed_ground(terrain: Object, system: Object) -> void:
 	for z in range(-3, 4):
 		for x in range(-3, 4):
 			slab[key + Vector2i(x, z)] = -0.5
-	terrain.apply_height_deltas(slab, Callable(), "Test slab", true)
+	terrain.apply_height_deltas(slab, {}, {}, "Test slab", true)
 	_expect(terrain.has_pending_meshes() and (system.to_save()["probe_holes"] as PackedVector2Array).is_empty(), "a save made while the slab's ground is still worked out has no hole from it")
 	terrain.flush_pending_meshes()
 	_expect(_probe_marks(terrain).is_empty(), "and none is to be seen")

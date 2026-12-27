@@ -107,7 +107,7 @@ func _generate(id: String, landforms: bool, near_ground: bool = true) -> Object:
 	generator.with_landforms = landforms
 	generator.with_near_ground = near_ground
 	var mountain: Object = _locator.get_service("MountainDatabase").get_mountain(id)
-	return generator.generate(id, mountain, 10, 64.0, 32)
+	return generator.generate(id, mountain, Vector2i(10, 10), 64.0, 32)
 
 
 # =============================================================================
@@ -130,7 +130,7 @@ func _check_same_again(id: String, first: Object) -> void:
 
 ## Metres from every sample to the route's centre line (up to 60)
 func _route_distances(result: Object) -> PackedFloat32Array:
-	var grid: int = result.grid_size
+	var grid: int = result.grid_width
 	var out := PackedFloat32Array()
 	out.resize(grid * grid)
 	out.fill(1000.0)
@@ -158,7 +158,7 @@ func _slope(heights: PackedFloat32Array, grid: int, cell: float, i: int) -> floa
 func _check_untouched(id: String, with: Object, without: Object, distances: PackedFloat32Array) -> void:
 	_expect(with.corridor == without.corridor and with.start_xz == without.start_xz and with.goal_xz == without.goal_xz,
 		"%s: the route runs where it did" % id)
-	var grid: int = with.grid_size
+	var grid: int = with.grid_width
 	var highest := -INF
 	var lowest := INF
 	var highest_before := -INF
@@ -255,7 +255,7 @@ func _check_layout(id: String, with: Object, without: Object, distances: PackedF
 	_expect(least >= 1.8, "%s: rock beside every quarter of the route, on both sides (it stands %.1f m high where it is lowest)" % [id, least])
 
 	# Steepness beside the route, where something was built
-	var grid: int = with.grid_size
+	var grid: int = with.grid_width
 	var built := 0
 	var cliffs := 0
 	for i in range(grid, grid * (grid - 1)):
@@ -276,7 +276,7 @@ func _check_layout(id: String, with: Object, without: Object, distances: PackedF
 ## stands and cut where a gully runs, down the mountain and not across it, and
 ## without needles one sample wide
 func _check_shapes(id: String, with: Object, without: Object) -> void:
-	var grid: int = with.grid_size
+	var grid: int = with.grid_width
 	var there := {RIB: 0, CRAG: 0, GULLY: 0, KNOLL: 0, OUTCROP: 0}
 	var counts := {RIB: 0, CRAG: 0, GULLY: 0, KNOLL: 0, OUTCROP: 0}
 	var strewn := {RIB: 0, CRAG: 0}
@@ -327,7 +327,7 @@ func _check_shapes(id: String, with: Object, without: Object) -> void:
 
 ## Samples covered with loose stones within a rib's or a crag's own reach
 func _stones_around(result: Object, form: Object) -> int:
-	var grid: int = result.grid_size
+	var grid: int = result.grid_width
 	var reach: float = form.half_length + form.half_width
 	var at: Vector2 = (form.center - result.world_min) / result.cell_size
 	var cells := int(ceil(reach / result.cell_size))
@@ -343,7 +343,7 @@ func _stones_around(result: Object, form: Object) -> int:
 
 ## Height of the sample nearest a point
 func _height_near(result: Object, p: Vector2) -> float:
-	var grid: int = result.grid_size
+	var grid: int = result.grid_width
 	var at: Vector2 = (p - result.world_min) / result.cell_size
 	return result.heights[clampi(roundi(at.y), 0, grid - 1) * grid + clampi(roundi(at.x), 0, grid - 1)]
 
@@ -359,7 +359,7 @@ func _nearest(points: PackedVector2Array, p: Vector2) -> int:
 ## The most the ground has risen within radius of a point
 func _raised_near(with: Object, without: Object, p: Vector2, radius: float) -> float:
 	var most := 0.0
-	var grid: int = with.grid_size
+	var grid: int = with.grid_width
 	var at: Vector2 = (p - with.world_min) / with.cell_size
 	var reach := int(ceil(radius / with.cell_size))
 	for z in range(maxi(0, int(at.y) - reach), mini(grid, int(at.y) + reach + 1)):
@@ -371,7 +371,7 @@ func _raised_near(with: Object, without: Object, p: Vector2, radius: float) -> f
 ## Rock takes up its share of the ground and no more; between it the slopes are
 ## wide, and as many of them as before are of the steepness that slides
 func _check_open_ground(id: String, with: Object, without: Object) -> void:
-	var grid: int = with.grid_size
+	var grid: int = with.grid_width
 	var rock := PackedByteArray()
 	rock.resize(grid * grid)
 	rock.fill(0)
@@ -428,7 +428,7 @@ func _check_open_ground(id: String, with: Object, without: Object) -> void:
 ## shapes and sizes, some close and some further off, and not in a row
 func _check_outcrops(id: String, with: Object, plain: Object, distances: PackedFloat32Array) -> void:
 	var corridor: PackedVector2Array = with.corridor
-	var grid: int = with.grid_size
+	var grid: int = with.grid_width
 	var along_route: Array[PackedInt32Array] = [PackedInt32Array(), PackedInt32Array()]
 	var shapes := {}
 	var close := 0
@@ -496,7 +496,7 @@ func _check_outcrops(id: String, with: Object, plain: Object, distances: PackedF
 
 ## Close to the route one can step over everything that was built
 func _check_steps(id: String, with: Object, without: Object, distances: PackedFloat32Array) -> void:
-	var grid: int = with.grid_size
+	var grid: int = with.grid_width
 	var highest := 0.0
 	var steps := 0
 	for i in range(grid, grid * (grid - 1)):
@@ -515,7 +515,7 @@ func _check_steps(id: String, with: Object, without: Object, distances: PackedFl
 
 ## Samples that an outcrop covers, with a rim for the stones along its foot
 func _outcrop_ground(with: Object) -> PackedByteArray:
-	var grid: int = with.grid_size
+	var grid: int = with.grid_width
 	var out := PackedByteArray()
 	out.resize(grid * grid)
 	for form in with.landforms:
@@ -539,7 +539,7 @@ func _shows(result: Object, i: int) -> bool:
 ## had, from the edge of the safe line outwards, most of them on ground that
 ## stands out in the wind
 func _check_patches(id: String, with: Object, plain: Object, distances: PackedFloat32Array) -> void:
-	var grid: int = with.grid_size
+	var grid: int = with.grid_width
 	var outcrops := _outcrop_ground(with)
 	var fresh := PackedByteArray()
 	fresh.resize(grid * grid)
@@ -612,7 +612,7 @@ func _check_patches(id: String, with: Object, plain: Object, distances: PackedFl
 ## Drifts: waves in the open snow, of the height of a knee to a hip, lying
 ## across the wind that the ripples in the snow are drawn along
 func _check_drifts(id: String, with: Object, plain: Object, distances: PackedFloat32Array) -> void:
-	var grid: int = with.grid_size
+	var grid: int = with.grid_width
 	var outcrops := _outcrop_ground(with)
 	var turn := float(absi(id.hash()) % 1000) / 1000.0 - 0.5
 	var wind := Vector2.RIGHT.rotated(turn)
@@ -677,7 +677,7 @@ func _rise_near(with: Object, plain: Object, p: Vector2) -> float:
 ## slopes that are still long and open
 func _check_view(id: String, terrain: Object, distances: PackedFloat32Array) -> void:
 	var result: Object = terrain.procedural_result
-	var grid: int = result.grid_size
+	var grid: int = result.grid_width
 	var ice: int = _surfaces["ICE"]
 	# 0 snow, 1 ice, 2 rock or stones, 3 the glacier and the edge of the world
 	var kind := PackedByteArray()
@@ -787,7 +787,7 @@ func _check_view(id: String, terrain: Object, distances: PackedFloat32Array) -> 
 ## The separate pieces of rock in the ring round a point (of three samples or
 ## more), and the share of the ring that is rock
 func _pieces_of_rock(result: Object, kind: PackedByteArray, p: Vector2) -> Vector2:
-	var grid: int = result.grid_size
+	var grid: int = result.grid_width
 	var at: Vector2 = (p - result.world_min) / result.cell_size
 	var reach := int(RING_TO / result.cell_size) + 1
 	var rock := {}
@@ -820,7 +820,7 @@ func _pieces_of_rock(result: Object, kind: PackedByteArray, p: Vector2) -> Vecto
 
 
 func _index_near(result: Object, p: Vector2) -> int:
-	var grid: int = result.grid_size
+	var grid: int = result.grid_width
 	var at: Vector2 = (p - result.world_min) / result.cell_size
 	return clampi(roundi(at.y), 0, grid - 1) * grid + clampi(roundi(at.x), 0, grid - 1)
 
@@ -888,7 +888,7 @@ func _check_surfaces(id: String, terrain: Object, result: Object) -> void:
 ## No water gathers on the edges and tops of what stands out, so there is no
 ## ice there (a few of these samples belong to a rough face behind the rock)
 func _check_edges(id: String, terrain: Object, with: Object, without: Object) -> void:
-	var grid: int = with.grid_size
+	var grid: int = with.grid_width
 	var edges := {RIB: 0, CRAG: 0, KNOLL: 0, OUTCROP: 0}
 	var iced := {RIB: 0, CRAG: 0, KNOLL: 0, OUTCROP: 0}
 	for form in with.landforms:
@@ -955,12 +955,23 @@ func _check_edits(terrain: Object) -> void:
 	# Debris on one half of the circle; a slab slides off the other, leaving a crown
 	var before := _surfaces_around(terrain, spot)
 	var service := terrain
-	var mark := func(cell: Object, delta: float) -> void:
-		if delta > 0.0:
-			cell.debris_depth += delta
-		else:
-			cell.avalanche_bed = true
-	var changed: int = terrain.edit_heights(spot, 12.0, func(p: Vector2) -> float: return 1.5 if p.x > spot.x else -1.8, mark, "Test avalanche")
+	var deltas := {}
+	var debris := {}
+	var beds := {}
+	var lo: Vector2i = terrain.vertex_key(spot - Vector2.ONE * 12.0)
+	var hi: Vector2i = terrain.vertex_key(spot + Vector2.ONE * 12.0)
+	for z in range(lo.y, hi.y + 1):
+		for x in range(lo.x, hi.x + 1):
+			var key := Vector2i(x, z)
+			var p: Vector2 = terrain.vertex_position(key)
+			if p.distance_to(spot) > 12.0:
+				continue
+			deltas[key] = 1.5 if p.x > spot.x else -1.8
+			if p.x > spot.x:
+				debris[key] = 1.5
+			else:
+				beds[key] = true
+	var changed: int = terrain.apply_height_deltas(deltas, debris, beds, "Test avalanche")
 	_expect(changed > 60, "an avalanche ran over it (%d vertices)" % changed)
 	var after := _surfaces_around(service, spot)
 	_check_after_avalanche(terrain, spot, before, "after the avalanche")

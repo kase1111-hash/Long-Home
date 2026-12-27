@@ -798,14 +798,7 @@ func _apply_terrain(finished: Array, at_once: bool = false) -> void:
 			var key := terrain_service.vertex_key(flow.deposit_point(k))
 			deltas[key] = float(deltas.get(key, 0.0)) + depth
 			debris_at[key] = float(debris_at.get(key, 0.0)) + depth
-	var terrain := terrain_service
-	var mark := func(cell: TerrainCell, _delta: float) -> void:
-		var key := terrain.vertex_key(Vector2(cell.position.x, cell.position.z))
-		if debris_at.has(key):
-			cell.debris_depth += float(debris_at[key])
-		elif bed_keys.has(key):
-			cell.avalanche_bed = true
-	terrain_service.apply_height_deltas(deltas, mark, "Avalanche", not at_once)
+	terrain_service.apply_height_deltas(deltas, debris_at, bed_keys, "Avalanche", not at_once)
 
 
 # =============================================================================

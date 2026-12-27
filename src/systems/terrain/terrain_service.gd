@@ -13,6 +13,11 @@ extends Node
 signal terrain_loaded(mountain_id: String)
 signal chunk_loaded(chunk_coords: Vector2i)
 signal terrain_updated()
+## The ground of a chunk now has all its detail (fine meshes, trees, stones), or
+## has lost it again. The mountain itself is the same: terrain_updated is only
+## for ground that has changed
+signal chunk_ready(chunk_coords: Vector2i)
+signal chunk_dropped(chunk_coords: Vector2i)
 
 # =============================================================================
 # CONFIGURATION
@@ -27,8 +32,9 @@ signal terrain_updated()
 ## How many chunks to keep loaded around player
 @export var load_radius: int = 3
 
-## Chunks per side for procedural mountains (world = world_chunks * chunk_size metres)
-@export var world_chunks: int = 10
+## Chunks along x and along z for procedural mountains (chunk_size metres each).
+## Zero: as many as the mountain asks for (MountainData.chunks)
+@export var world_chunks: Vector2i = Vector2i.ZERO
 
 ## Radius of the base camp goal area (metres)
 @export var goal_radius: float = 15.0
@@ -42,6 +48,14 @@ var current_mountain: String = ""
 
 ## Loaded terrain chunks (chunk_coords -> TerrainChunk)
 var chunks: Dictionary = {}
+
+## The whole mountain as plain arrays, and seen from afar (8 m nodes)
+var grid: TerrainGrid = null
+var overview: TerrainOverview = null
+
+## Chunks along x and along z, and the one in the north-western corner
+var chunk_count: Vector2i = Vector2i.ZERO
+var first_chunk: Vector2i = Vector2i.ZERO
 
 ## Terrain bounds
 var terrain_bounds_min: Vector3 = Vector3.ZERO
@@ -58,6 +72,9 @@ var is_loading: bool = false
 
 ## Incremented on every load_terrain(); lets the generator skip duplicate rebuilds
 var load_serial: int = 0
+
+## The mountain start_loading() was asked for
+var _loading_id: String = ""
 
 ## Corridor polyline from summit to base camp (world positions, procedural terrain only)
 var corridor: PackedVector3Array = PackedVector3Array()
@@ -216,6 +233,8 @@ func load_terrain(mountain_id: String) -> bool:
 	_pending_edits.clear()
 	_pending_meshes.clear()
 	_chunk_origin = Vector2.ZERO
+	grid = null
+	overview = null
 	_cached_cell = null
 	_cached_position = Vector3.INF
 
@@ -542,31 +561,35 @@ func _generate_procedural_terrain(mountain_id: String) -> void:
 	if mountain == null:
 		print("[TerrainService] No mountain data for '%s', using default parameters" % mountain_id)
 
+	var size := world_chunks
+	if size == Vector2i.ZERO:
+		size = mountain.chunks if mountain != null else MountainDatabase.DEFAULT_CHUNKS
+
 	var started := Time.get_ticks_msec()
 	var proc_gen := ProceduralMountainGenerator.new()
-	procedural_result = proc_gen.generate(mountain_id, mountain, world_chunks, chunk_size, chunk_resolution)
+	procedural_result = proc_gen.generate(mountain_id, mountain, size, chunk_size, chunk_resolution)
 	print("[TerrainService] Procedural heightfield %dx%d in %d ms (seed %d, %d cliff bands)" % [
-		procedural_result.grid_size, procedural_result.grid_size,
+		procedural_result.grid_width, procedural_result.grid_depth,
 		Time.get_ticks_msec() - started, procedural_result.seed, procedural_result.cliff_band_count
 	])
 
-	var half := world_chunks / 2
+	var half := size / 2
 	var res := chunk_resolution
-	var grid := procedural_result.grid_size
+	var grid := procedural_result.grid_width
 	var heights := procedural_result.heights
 	var bareness := procedural_result.bareness
 	var rubble := procedural_result.rubble
 	var has_landforms := bareness.size() == heights.size() and rubble.size() == heights.size()
 	started = Time.get_ticks_msec()
 
-	for cz in range(-half, world_chunks - half):
-		for cx in range(-half, world_chunks - half):
+	for cz in range(-half.y, size.y - half.y):
+		for cx in range(-half.x, size.x - half.x):
 			var coords := Vector2i(cx, cz)
 			var chunk := TerrainChunk.new(coords, chunk_size, res)
 			chunk.height_lookup = get_grid_height
 
-			var gx0 := (cx + half) * res
-			var gz0 := (cz + half) * res
+			var gx0 := (cx + half.x) * res
+			var gz0 := (cz + half.y) * res
 			var chunk_heights := PackedFloat32Array()
 			chunk_heights.resize(res * res)
 			for z in range(res):
@@ -639,6 +662,10 @@ func _finalize_world(dem_mountain_id: String = "") -> void:
 	for chunk in chunks.values():
 		chunk.finalize_analysis()
 
+	_fill_grid()
+	overview = TerrainOverview.new()
+	overview.build(grid, glacier)
+
 	# Ground heights for the special positions
 	start_position.y = get_height_at(start_position)
 	goal_position.y = get_height_at(goal_position)
@@ -651,6 +678,33 @@ func _finalize_world(dem_mountain_id: String = "") -> void:
 		Time.get_ticks_msec() - started,
 		analyzed - started, classified - analyzed, cliffs - classified, Time.get_ticks_msec() - cliffs
 	])
+
+
+## Lay the heights and what decides the surface of all chunks out in one grid
+func _fill_grid() -> void:
+	var last := Vector2i(-(1 << 20), -(1 << 20))
+	first_chunk = Vector2i(1 << 20, 1 << 20)
+	for coords: Vector2i in chunks:
+		first_chunk = Vector2i(mini(first_chunk.x, coords.x), mini(first_chunk.y, coords.y))
+		last = Vector2i(maxi(last.x, coords.x), maxi(last.y, coords.y))
+	chunk_count = last - first_chunk + Vector2i.ONE
+	grid = TerrainGrid.new()
+	grid.resize(chunk_count, chunk_resolution, chunk_size, _chunk_origin + Vector2(first_chunk) * chunk_size)
+	var res := chunk_resolution
+	for coords: Vector2i in chunks:
+		var chunk: TerrainChunk = chunks[coords]
+		var corner := (coords.y - first_chunk.y) * res * grid.width + (coords.x - first_chunk.x) * res
+		for x in range(res):
+			var column: Array = chunk.cells[x]
+			var index := corner + x
+			for z in range(res):
+				var cell: TerrainCell = column[z]
+				grid.heights[index] = cell.elevation
+				grid.bareness[index] = clampi(int(cell.bareness * 100.0), 0, 255)
+				grid.rubble[index] = clampi(int(cell.rubble * 100.0), 0, 255)
+				grid.surfaces[index] = cell.surface_type
+				index += grid.width
+	grid.measure_range()
 
 
 func _classify_chunk_surfaces(chunk: TerrainChunk) -> void:
@@ -720,14 +774,12 @@ func carve_crevasse_section(crevasse: GlacierField.Crevasse, center: Vector2, fl
 		var cut := floor_depth * (1.0 - smoothstep(half_width - 0.3, half_width + 1.0, across))
 		cut *= 1.0 - smoothstep(half_length - 0.5, half_length + 1.5, along)
 		return -cut
-	edit_heights(center, radius, cut_at, Callable(), "Crevasse %d opened" % crevasse.id)
+	edit_heights(center, radius, cut_at, "Crevasse %d opened" % crevasse.id)
 
 
 ## Change the terrain inside a circle. delta_at(p: Vector2) -> float gives
-## the metres added at each vertex (negative cuts); mark(cell: TerrainCell,
-## delta: float), when given, is called for every changed vertex so callers
-## can flag it for the surface classification. Returns the vertices changed.
-func edit_heights(center: Vector2, radius: float, delta_at: Callable, mark: Callable = Callable(), label: String = "Terrain edit", defer_meshes: bool = false) -> int:
+## the metres added at each vertex (negative cuts). Returns the vertices changed.
+func edit_heights(center: Vector2, radius: float, delta_at: Callable, label: String = "Terrain edit", defer_meshes: bool = false) -> int:
 	var deltas := {}
 	var cell_size := chunk_size / float(chunk_resolution)
 	var lo := vertex_key(center - Vector2.ONE * radius)
@@ -741,7 +793,7 @@ func edit_heights(center: Vector2, radius: float, delta_at: Callable, mark: Call
 			var delta: float = delta_at.call(p)
 			if absf(delta) >= 0.01:
 				deltas[key] = delta
-	return apply_height_deltas(deltas, mark, label, defer_meshes)
+	return apply_height_deltas(deltas, {}, {}, label, defer_meshes)
 
 
 ## What has changed on the mountain since it was loaded, as plain data for a
@@ -803,20 +855,17 @@ func restore_changes(data: Dictionary) -> int:
 			var delta: Variant = heights[key]
 			if key is Vector2i and (delta is float or delta is int) and absf(float(delta)) < MAX_RESTORED_DELTA:
 				deltas[key] = float(delta)
-	var debris: Dictionary = data["debris"] if data.get("debris") is Dictionary else {}
+	var debris := {}
+	if data.get("debris") is Dictionary:
+		for key in data["debris"]:
+			var depth: Variant = data["debris"][key]
+			if key is Vector2i and (depth is float or depth is int):
+				debris[key] = float(depth)
 	var beds := {}
 	if data.get("beds") is Array:
 		for key in data["beds"]:
 			beds[key] = true
-	var terrain := self
-	var mark := func(cell: TerrainCell, _delta: float) -> void:
-		var key := terrain.vertex_key(Vector2(cell.position.x, cell.position.z))
-		var depth: Variant = debris.get(key)
-		if depth is float or depth is int:
-			cell.debris_depth += float(depth)
-		if beds.has(key):
-			cell.avalanche_bed = true
-	return apply_height_deltas(deltas, mark, "Mountain as it was left")
+	return apply_height_deltas(deltas, debris, beds, "Mountain as it was left")
 
 
 ## The world vertex grid key nearest a point (see apply_height_deltas)
@@ -831,11 +880,13 @@ func vertex_position(key: Vector2i) -> Vector2:
 
 
 ## Add height to individual vertices: deltas maps world vertex keys
-## (vertex_key) to metres. Then redo the slopes, surfaces, cliff distances,
+## (vertex_key) to metres; debris (key -> metres of avalanche debris that came to
+## lie there) and beds (key -> true: a slab slid off here) say what those
+## vertices are made of now. Then redo the slopes, surfaces, cliff distances,
 ## meshes and colliders around them. defer_meshes: the heights change now, but
 ## of the rest only what is under the climber; the other squares of ground
 ## follow over the next frames.
-func apply_height_deltas(deltas: Dictionary, mark: Callable = Callable(), label: String = "Terrain edit", defer_meshes: bool = false) -> int:
+func apply_height_deltas(deltas: Dictionary, debris: Dictionary = {}, beds: Dictionary = {}, label: String = "Terrain edit", defer_meshes: bool = false) -> int:
 	var started := Time.get_ticks_msec()
 	var res := chunk_resolution
 	var changed := 0
@@ -851,17 +902,17 @@ func apply_height_deltas(deltas: Dictionary, mark: Callable = Callable(), label:
 		var delta: float = deltas[key]
 		var index := z * res + x
 		chunk.heightmap[index] += delta
+		grid.heights[(coords.y - first_chunk.y) * res * grid.width + z * grid.width + (coords.x - first_chunk.x) * res + x] += delta
 		var cell: TerrainCell = chunk.cells[x][z]
 		cell.elevation = chunk.heightmap[index]
 		cell.position.y = cell.elevation
 		_changed_heights[key] = float(_changed_heights.get(key, 0.0)) + delta
-		if mark.is_valid():
-			var debris_before := cell.debris_depth
-			mark.call(cell, delta)
-			if cell.debris_depth != debris_before:
-				_changed_debris[key] = float(_changed_debris.get(key, 0.0)) + cell.debris_depth - debris_before
-			if cell.avalanche_bed:
-				_changed_beds[key] = true
+		if debris.has(key):
+			cell.debris_depth += float(debris[key])
+			_changed_debris[key] = float(_changed_debris.get(key, 0.0)) + float(debris[key])
+		elif beds.has(key):
+			cell.avalanche_bed = true
+			_changed_beds[key] = true
 		var part := Vector2i(floori(float(key.x) / EDIT_PART), floori(float(key.y) / EDIT_PART)) if defer_meshes else Vector2i.ZERO
 		if not parts.has(part):
 			parts[part] = [] as Array[Vector2i]
@@ -1241,6 +1292,106 @@ func get_corridor_stats() -> Dictionary:
 	if stats.samples > 0:
 		stats.mean_slope = sum / float(stats.samples)
 	return stats
+
+
+# =============================================================================
+# THE WHOLE MOUNTAIN, AND DETAIL WHERE IT IS WANTED
+# =============================================================================
+
+## Is there a mountain to ask about?
+func is_loaded() -> bool:
+	return grid != null and not grid.is_empty() and not is_loading
+
+
+## Begin to load a mountain without holding up the page: step_loading() until it
+## says done, a slice at a time. load_terrain() does the same in one piece.
+func start_loading(mountain_id: String) -> void:
+	_loading_id = mountain_id
+
+
+## Go on loading for about budget_ms. True when the mountain stands
+## (terrain_loaded has been emitted).
+func step_loading(_budget_ms: float = 30.0) -> bool:
+	if not _loading_id.is_empty():
+		var id := _loading_id
+		_loading_id = ""
+		load_terrain(id)
+	return true
+
+
+## How far the loading has come (0-1)
+func get_load_progress() -> float:
+	return 0.0 if is_loading or not _loading_id.is_empty() else 1.0
+
+
+## The mountain seen from above (world xz)
+func get_ground_rect() -> Rect2:
+	return Rect2() if grid == null else Rect2(grid.origin, grid.extent())
+
+
+## Chunk coordinates of a point (whether or not there is a mountain there)
+func chunk_coords_at(world_pos: Vector3) -> Vector2i:
+	return Vector2i(
+		floori((world_pos.x - _chunk_origin.x) / chunk_size),
+		floori((world_pos.z - _chunk_origin.y) / chunk_size)
+	)
+
+
+## The ground at a point, written into a sample the caller keeps: for loops that
+## ask thousands of times, anywhere on the mountain. False off the mountain.
+func read_ground(world_pos: Vector3, into: TerrainGrid.Sample) -> bool:
+	var index := grid.index_at(world_pos) if grid != null else -1
+	into.index = index
+	if index < 0:
+		return false
+	into.height = grid.height_at(world_pos)
+	into.gradient = grid.gradient(index)
+	into.surface = grid.surfaces[index]
+	into.on_glacier = glacier != null and glacier.weight_at(Vector2(world_pos.x, world_pos.z)) >= 0.5
+	return true
+
+
+## Where the climber (or whoever is being watched) is, and how fast they go: the
+## detail follows, nearest first and more of it ahead
+func set_focus(_position: Vector3, _velocity: Vector3 = Vector3.ZERO) -> void:
+	pass
+
+
+## Have all detail within radius of a point now, before going on (a climber
+## put down somewhere, a run picked up again, a jump in a replay)
+func ensure_area(_position: Vector3, _radius: float = 40.0) -> void:
+	pass
+
+
+## Have the slopes, surfaces and cliff distances of a chunk exact now
+func ensure_analysed(_chunk_coords: Vector2i) -> void:
+	pass
+
+
+## Are they? (Otherwise grid.surfaces holds a first reading there)
+func is_analysed(chunk_coords: Vector2i) -> bool:
+	return chunks.has(chunk_coords)
+
+
+## Has the ground there its fine meshes, trees and stones?
+func has_detail(chunk_coords: Vector2i) -> bool:
+	return chunks.has(chunk_coords)
+
+
+## Places to come to rest within radius: x, y and z, and how good it is (0-1)
+func exit_zones_in_radius(world_pos: Vector3, radius: float) -> Array[Vector4]:
+	var zones: Array[Vector4] = []
+	for cell in get_cells_in_radius(world_pos, radius):
+		if cell.is_exit_zone:
+			zones.append(Vector4(cell.position.x, cell.position.y, cell.position.z, cell.exit_zone_quality))
+	return zones
+
+
+## Take back all that has changed since the mountain was loaded (debris, slabs,
+## opened crevasses): a new day on it
+func undo_changes() -> void:
+	if modified:
+		load_terrain(current_mountain)
 
 
 # =============================================================================

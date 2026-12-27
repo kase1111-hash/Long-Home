@@ -25,6 +25,8 @@ const LOGBOOK_SIZE := 25
 
 ## Beating this mountain unlocks the full route (up and down) everywhere
 const FINAL_MOUNTAIN := "long_way_down"
+## The size of a mountain that does not say its own (MountainData.chunks)
+const DEFAULT_CHUNKS := Vector2i(10, 10)
 
 class MountainData:
 	## Unique identifier
@@ -55,6 +57,11 @@ class MountainData:
 	var has_mixed_terrain: bool
 	var cliff_exposure: float  # 0-1
 	var slide_risk: float  # 0-1
+	## How many terrain chunks (64 m) the mountain has along x and along z
+	var chunks: Vector2i = DEFAULT_CHUNKS
+	## Metres down from the summit to base camp as built (0: a share of
+	## total_descent, see get_built_descent)
+	var built_descent: float = 0.0
 	## Size of the glacier on the flank (0 = none, 1 = a big valley glacier)
 	var glacier_extent: float = 0.0
 
@@ -82,6 +89,10 @@ class MountainData:
 
 	func get_vertical() -> float:
 		return summit_elevation - base_elevation
+
+	## Metres down from the summit to base camp on the mountain that is built
+	func get_built_descent() -> float:
+		return built_descent if built_descent > 0.0 else clampf(total_descent * 0.4, 200.0, 400.0)
 
 	func get_difficulty_name() -> String:
 		match difficulty:
