@@ -51,18 +51,42 @@ const MOON_COLOR := Color(0.50, 0.60, 0.92)
 ## Fog density at full visibility (faint alpine haze: the distant ranges
 ## recede into blue while the far end of the playable terrain stays crisp)
 const FOG_DENSITY_CLEAR := 0.0005
+## On a day as clear as this the air holds less haze still: the ranges two and
+## three kilometres away stand out like those in a photograph from a high pass.
+## The first haze of worse weather (visibility below this) brings it back
+const FOG_DENSITY_CRISP := 0.00017
+const CRISP_ABOVE_VISIBILITY := 0.7
+const CRISP_HAZE_TINT := Color(0.87, 0.955, 1.03)
+## Forward+ mixes the haze in linear light, where the same share of it veils
+## dark forest and rock far more: it takes this part of the haze of a clear day
+const LINEAR_HAZE := 0.55
+## How much of the sun's light the haze scatters, on a day as clear as can be
+const FOG_SUN_SCATTER := 0.08
 ## Fog density in a whiteout (a few tens of metres of near-white murk)
 const FOG_DENSITY_WHITEOUT := 0.06
 
 ## Valley haze: a thin layer pooling below the lowest playable terrain, so
 ## the valley floor and the feet of the distant ranges sit in mist while the
 ## upper mountain stays crisp. Height fog only ever adds fog below this line
-const VALLEY_HAZE_ABOVE_FLOOR := 50.0
-const VALLEY_HAZE_DENSITY := 0.006
+## (metres above the floor of the valley)
+const VALLEY_HAZE_ABOVE_FLOOR := 150.0
+const VALLEY_HAZE_DENSITY := 0.0022
 
 ## Volumetric fog (Forward+ only) fades in once visibility drops below this
 const VOLUMETRIC_FROM_VISIBILITY := 0.7
 const VOLUMETRIC_DENSITY_MAX := 0.045
+
+## The sun's one shadow map with the Compatibility renderer, for each
+## PictureQuality.Detail: dots along its side (it takes powers of two), how far
+## from the camera it reaches (metres), and how far its edges are softened. A dot
+## is a hand wide in all of them. The filter is the same everywhere (project
+## setting): with another one every shader would have to be made again in the
+## middle of the game. The trees' shadows go with it (ScatterRings.REACH)
+const SHADOWS := {
+	PictureQuality.Detail.LOW: {"size": 1024, "reach": 60.0, "blur": 1.2},
+	PictureQuality.Detail.MEDIUM: {"size": 2048, "reach": 110.0, "blur": 1.3},
+	PictureQuality.Detail.HIGH: {"size": 4096, "reach": 180.0, "blur": 1.5},
+}
 
 ## Height of the snowfall emitter above the follow target
 const SNOW_EMITTER_HEIGHT := 13.0
@@ -149,8 +173,8 @@ var world_environment: WorldEnvironment
 ## Environment resource driven every refresh
 var environment: Environment
 
-## Procedural sky material (alpine palette)
-var sky_material: ProceduralSkyMaterial
+## The sky (alpine palette), and what the snow reflects of it
+var sky: MountainSky
 
 ## The sun (or moon, at night). Named "SunLight" so other systems can find it
 var sun_light: DirectionalLight3D
@@ -238,6 +262,8 @@ func _ready() -> void:
 	_detect_renderer()
 	_build_environment()
 	_build_sun()
+	add_to_group(PictureQuality.GROUP)
+	set_picture_detail(PictureQuality.detail)
 	_build_snowfall()
 	_build_rainfall()
 	_build_spindrift()
@@ -294,25 +320,7 @@ static func detect_rendering_method() -> String:
 
 
 func _build_environment() -> void:
-	sky_material = ProceduralSkyMaterial.new()
-	sky_material.sky_top_color = DAY_TOP
-	sky_material.sky_horizon_color = DAY_HORIZON
-	sky_material.sky_curve = 0.12
-	sky_material.sky_energy_multiplier = 1.0
-	# The ground half of the sky reads as distant haze below the horizon,
-	# not a dark sea: keep it close to the horizon colour
-	sky_material.ground_horizon_color = DAY_HORIZON
-	sky_material.ground_bottom_color = DAY_HORIZON * Color(0.72, 0.75, 0.80)
-	sky_material.ground_curve = 0.12
-	# Tight sun disc with a short halo; the default 30 degree glow whites out
-	# the whole horizon when a low sun is in frame
-	sky_material.sun_angle_max = SUN_HALO_ANGLE
-	sky_material.sun_curve = 0.08
-	sky_material.use_debanding = true
-
-	var sky := Sky.new()
-	sky.sky_material = sky_material
-	sky.radiance_size = Sky.RADIANCE_SIZE_128
+	sky = MountainSky.new(SUN_DISC_SIZE, SUN_HALO_ANGLE, _is_compatibility)
 
 	environment = Environment.new()
 	environment.background_mode = Environment.BG_SKY
@@ -342,7 +350,7 @@ func _build_environment() -> void:
 	environment.volumetric_fog_enabled = false
 	environment.fog_light_color = DAY_HORIZON
 	environment.fog_light_energy = 1.0
-	environment.fog_sun_scatter = 0.08
+	environment.fog_sun_scatter = FOG_SUN_SCATTER
 	environment.fog_density = FOG_DENSITY_CLEAR
 	environment.fog_aerial_perspective = 0.35
 	environment.fog_sky_affect = 0.2
@@ -407,16 +415,12 @@ func _build_sun() -> void:
 	sun_light.shadow_enabled = true
 
 	if _is_compatibility:
-		# A single orthogonal map over ~180 m is acne-free on the OpenGL3
-		# backend (PSSM split boundaries speckle there) and, with the default
-		# 4096 map, still resolves to a few centimetres per texel around the
-		# climber
+		# A single orthogonal map is acne-free on the OpenGL3 backend (PSSM
+		# split boundaries speckle there). Its reach and size: SHADOWS
 		sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-		sun_light.directional_shadow_max_distance = 180.0
 		sun_light.directional_shadow_fade_start = 0.8
 		sun_light.shadow_bias = 0.05
 		sun_light.shadow_normal_bias = 2.0
-		sun_light.shadow_blur = 1.5
 	else:
 		# Four blended cascades: crisp shadows at the boots, and the ridges
 		# and gullies a few hundred metres down the face still cast
@@ -431,9 +435,24 @@ func _build_sun() -> void:
 		sun_light.shadow_normal_bias = 1.6
 		sun_light.shadow_blur = 1.2
 
+	# A light that belongs to the sky would have its reflection made again with
+	# every step the sun takes: MountainSky paints the disc itself
+	sun_light.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
+
 	# Default: mid-morning sun from the south-east until TimeService arrives
 	_aim_light(Vector3(0.45, 0.65, 0.6).normalized())
 	add_child(sun_light)
+
+
+## How much the picture may cost (PictureQuality.Detail): the sun's shadow map.
+## Forward+ keeps its cascades
+func set_picture_detail(level: int) -> void:
+	if not _is_compatibility:
+		return
+	var shadow: Dictionary = SHADOWS.get(level, SHADOWS[PictureQuality.Detail.HIGH])
+	sun_light.directional_shadow_max_distance = shadow["reach"]
+	sun_light.shadow_blur = shadow["blur"]
+	RenderingServer.directional_shadow_atlas_set_size(shadow["size"], true)
 
 
 func _build_snowfall() -> void:
@@ -621,22 +640,28 @@ func _on_terrain_service_ready(service: Object) -> void:
 		return
 	if not terrain_service.terrain_loaded.is_connected(_on_terrain_loaded):
 		terrain_service.terrain_loaded.connect(_on_terrain_loaded)
+		terrain_service.terrain_updated.connect(_on_terrain_updated)
 	# The mountain is usually loaded before this node exists
 	if not terrain_service.is_loading and not terrain_service.chunks.is_empty():
 		_on_terrain_loaded(terrain_service.current_mountain)
 
 
-func _on_terrain_loaded(mountain_id: String) -> void:
+func _on_terrain_loaded(_mountain_id: String) -> void:
 	if terrain_service == null or horizon == null:
 		return
 	var bounds_min := terrain_service.terrain_bounds_min
 	var bounds_max := terrain_service.terrain_bounds_max
 	if not is_finite(bounds_min.y) or not is_finite(bounds_max.y):
 		return
-	var center := (bounds_min + bounds_max) * 0.5
-	horizon.build(center, bounds_min.y, bounds_max.y, mountain_id.hash())
+	horizon.build(terrain_service)
 	_cloud_altitude = bounds_max.y + CLOUD_ALTITUDE_ABOVE_SUMMIT
 	_request_refresh()
+
+
+## Avalanches and falling bridges can change the ground at the rim
+func _on_terrain_updated() -> void:
+	if terrain_service != null and horizon != null and not terrain_service.is_loading:
+		horizon.follow_rim(terrain_service)
 
 
 func _on_weather_changed(_old: GameEnums.WeatherState, _new: GameEnums.WeatherState) -> void:
@@ -802,17 +827,21 @@ func _update_sky_and_fog(elevation: float, cloud: float, visibility: float, weat
 		or weather == GameEnums.WeatherState.PARTLY_CLOUDY \
 		or weather == GameEnums.WeatherState.CLEARING
 	var show_disc := elevation > 1.0 and visibility > 0.5 and clear_sky and cloud < 0.6
-	# Hide the disc in the sky only: light_angular_distance also sets the
-	# soft-shadow penumbra on Forward+, so it must not change
-	sun_light.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_AND_SKY if show_disc \
-		else DirectionalLight3D.SKY_MODE_LIGHT_ONLY
-	sky_material.sun_angle_max = SUN_HALO_ANGLE if show_disc else 0.0
+	var t_vis := clampf(1.0 - visibility, 0.0, 1.0)
+	# The sky takes the fog fully a little before a true whiteout, or the
+	# darker ground half of the sky shows as a band below the horizon
+	var fog_on_sky := lerpf(0.2, 1.0, clampf(t_vis * t_vis * 1.3, 0.0, 1.0))
+	var aerial := 0.35 * visibility
+	var sun_scatter := FOG_SUN_SCATTER * visibility
 
 	# --- Apply sky ----------------------------------------------------------
-	sky_material.sky_top_color = top
-	sky_material.sky_horizon_color = horizon_color
-	sky_material.ground_horizon_color = horizon_color
-	sky_material.ground_bottom_color = horizon_color * Color(0.72, 0.75, 0.80)
+	# The ground half reads as distant haze below the horizon, not a dark sea.
+	# The engine lets only lights that belong to the sky shine into the fog in
+	# front of it. The sun does not (see _build_sun): its share is painted, made
+	# up for what that fog will take away of it
+	sky.paint(top, horizon_color, horizon_color * Color(0.72, 0.75, 0.80),
+		sun_light.transform.basis.z if show_disc else Vector3.ZERO, sun_light.light_color, sun_light.light_energy,
+		sun_scatter * fog_on_sky / maxf(1.0 - fog_on_sky * (1.0 - aerial), 0.1), elapsed, _first_refresh)
 
 	# Ambient: a flat colour between horizon and zenith (see _build_environment).
 	# Flatter and a touch brighter under cloud; storm skies are dark, so lift
@@ -828,8 +857,9 @@ func _update_sky_and_fog(elevation: float, cloud: float, visibility: float, weat
 
 	# --- Fog ---------------------------------------------------------------
 	# Exponential mapping: 1.0 -> faint haze, 0.05 -> whiteout
-	var t_vis := clampf(1.0 - visibility, 0.0, 1.0)
 	var target_density := FOG_DENSITY_CLEAR * pow(FOG_DENSITY_WHITEOUT / FOG_DENSITY_CLEAR, t_vis)
+	var haze_part := LINEAR_HAZE if _is_forward_plus else 1.0
+	target_density -= (FOG_DENSITY_CLEAR - FOG_DENSITY_CRISP * haze_part) * smoothstep(CRISP_ABOVE_VISIBILITY, 1.0, visibility)
 	if _first_refresh:
 		_fog_density = target_density
 	else:
@@ -837,19 +867,18 @@ func _update_sky_and_fog(elevation: float, cloud: float, visibility: float, weat
 		_fog_density = lerpf(_fog_density, target_density, 1.0 - exp(-elapsed / 3.0))
 
 	environment.fog_density = _fog_density
-	environment.fog_light_color = fog_color
-	environment.fog_sun_scatter = 0.08 * visibility
-	environment.fog_aerial_perspective = 0.35 * visibility
-	# The sky takes the fog fully a little before a true whiteout, or the
-	# darker ground half of the sky shows as a band below the horizon
-	environment.fog_sky_affect = lerpf(0.2, 1.0, clampf(t_vis * t_vis * 1.3, 0.0, 1.0))
+	# Clear air scatters blue: far slopes in the shade go blue, not grey
+	environment.fog_light_color = fog_color * Color.WHITE.lerp(CRISP_HAZE_TINT, smoothstep(CRISP_ABOVE_VISIBILITY, 1.0, visibility))
+	environment.fog_sun_scatter = sun_scatter
+	environment.fog_aerial_perspective = aerial
+	environment.fog_sky_affect = fog_on_sky
 
-	# Valley haze below the playable terrain (see VALLEY_HAZE_*). The depth
-	# fog takes over as visibility drops, so the haze thins with it
-	var floor_y := _get_terrain_floor()
+	# Haze lies in the valley below the playable terrain (see VALLEY_HAZE_*).
+	# The depth fog takes over as visibility drops, so the haze thins with it
+	var floor_y := _get_terrain_floor() - HorizonRange.VALLEY_DEPTH
 	if is_finite(floor_y):
 		environment.fog_height = floor_y + VALLEY_HAZE_ABOVE_FLOOR
-		environment.fog_height_density = VALLEY_HAZE_DENSITY * visibility
+		environment.fog_height_density = VALLEY_HAZE_DENSITY * haze_part * visibility
 	else:
 		environment.fog_height_density = 0.0
 
@@ -865,11 +894,11 @@ func _update_sky_and_fog(elevation: float, cloud: float, visibility: float, weat
 
 	if horizon != null:
 		horizon.set_haze_color(fog_color)
-		# Fade the ranges with the fog's transmittance out to the near ring:
-		# a faint haze leaves them crisp, a storm dissolves them, a whiteout
-		# hides them completely
-		var transmittance := exp(-_fog_density * HorizonRange.NEAR_RADIUS)
-		horizon.set_fade(clampf(transmittance / 0.08, 0.0, 1.0))
+		horizon.set_wind(clampf(_wind_speed / 30.0, 0.05, 1.0), Vector2(_wind_dir.x, _wind_dir.z))
+		# Fade the land with what the fog lets through from the nearest massifs:
+		# a faint haze leaves them whole, snowfall and storm dissolve them
+		var transmittance := exp(-_fog_density * HorizonRange.FADE_DISTANCE)
+		horizon.set_fade(smoothstep(0.004, 0.06, transmittance))
 
 	return {
 		"top": top,

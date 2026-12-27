@@ -17,6 +17,9 @@ extends SceneTree
 
 const SNOW_FIRM := 0
 const SNOW_PACKED := 2
+const SNOW_POWDER := 3
+## Slabs drawn to see what the field lets go
+const SLAB_DRAWS := 60
 
 var _enums: Node
 var _locator: Node
@@ -233,22 +236,42 @@ func _check_field(terrain: Object) -> void:
 			exposed += 1
 	_expect(corridor.size() > 10 and float(exposed) / float(corridor.size()) < 0.1,
 		"the normal route rarely crosses a start zone (%d of %d points)" % [exposed, corridor.size()])
-	# A slab: spreads from the trigger, steep snow, crown above
+	# Slabs: each spreads from its trigger over steep snow, crown above. A few
+	# starts are patches of snow between rocks, too small for one. A slab's top
+	# is always crown; where its sides are ragged they count as crown as well,
+	# which now and then brings the mean of it down to the slab's
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 3
-	var trigger: int = field.pick_start(rng, 0.0)
-	var area: PackedInt32Array = field.slab_area(trigger, 1200.0, 0.0)
-	_expect(area.size() >= 10 and area.has(trigger), "a slab breaks around its trigger (%d cells)" % area.size())
-	var mean_y := 0.0
-	for i in area:
-		mean_y += field.elevation[i]
-	mean_y /= float(maxi(area.size(), 1))
-	var crown: PackedInt32Array = field.crown_of(area)
-	var crown_y := 0.0
-	for i in crown:
-		crown_y += field.elevation[i]
-	crown_y /= float(maxi(crown.size(), 1))
-	_expect(not crown.is_empty() and crown_y > mean_y, "the crown is the slab's upper edge (%.0f m above the slab's mean)" % (crown_y - mean_y))
+	var slabs := 0
+	var without_trigger := 0
+	var topless := 0
+	var high_crowns := 0
+	for _draw in range(SLAB_DRAWS):
+		var trigger: int = field.pick_start(rng, 0.0)
+		var area: PackedInt32Array = field.slab_area(trigger, 1200.0, 0.0)
+		if not area.has(trigger):
+			without_trigger += 1
+		if area.size() < 10:
+			continue
+		slabs += 1
+		var mean_y := 0.0
+		var top := area[0]
+		for i in area:
+			mean_y += field.elevation[i]
+			if field.elevation[i] > field.elevation[top]:
+				top = i
+		mean_y /= float(area.size())
+		var crown: PackedInt32Array = field.crown_of(area)
+		var crown_y := 0.0
+		for i in crown:
+			crown_y += field.elevation[i]
+		crown_y /= float(maxi(crown.size(), 1))
+		if not crown.has(top):
+			topless += 1
+		if crown_y > mean_y:
+			high_crowns += 1
+	_expect(without_trigger == 0 and slabs >= SLAB_DRAWS * 3 / 4, "a slab breaks around its trigger (%d of %d starts)" % [slabs, SLAB_DRAWS])
+	_expect(topless == 0 and high_crowns * 10 >= slabs * 9, "the crown is the slab's upper edge (above the middle of %d of %d slabs, %d without their top)" % [high_crowns, slabs, topless])
 
 
 # =============================================================================
@@ -326,6 +349,7 @@ func _check_live(terrain: Object) -> void:
 	var recent: Array = system.find_children("RecentAvalanche*", "", false, false)
 	_expect(recent.size() >= 1, "a High day: the last day's avalanches lie on the mountain (%d)" % recent.size())
 	_expect(terrain.modified, "their debris changed the terrain")
+	_expect(not terrain.has_pending_meshes(), "and is drawn before the climber sets out")
 	_expect(_find_cell(terrain, func(cell): return cell.debris_depth > 0.3) != null, "old debris lies on the slopes")
 
 	# Stand safe on the summit while the mountain moves
@@ -334,23 +358,31 @@ func _check_live(terrain: Object) -> void:
 	# --- Flow physics on a slope away from the climber
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 21
-	# A path whose snow mostly stops on the mapped mountain (some run off it)
+	# A path whose snow mostly stops on the mapped mountain (some run off it), deep
+	# enough to bury the climber
 	var flow: Object = null
 	var burial_spot := Vector2.INF
-	for _attempt in range(8):
+	for _attempt in range(16):
 		var start: int = field.pick_start(rng, 0.0)
+		var dice: int = system._rng.state
 		var candidate: Object = system._build_flow(start, true, 120)
 		if candidate == null:
 			continue
 		candidate.run_to_end(terrain, 0.05)
-		if candidate.deposited_volume > 0.5 * (candidate.released_volume + candidate.entrained_volume):
+		if candidate.deposited_volume > 0.5 * (candidate.released_volume + candidate.entrained_volume) and _deepest_debris(terrain, candidate, 90.0).z > 1.2:
+			# The same slab again, from the start, so heights can be compared
+			system._rng.state = dice
 			flow = system._build_flow(start, true, 120)
-			# Same slope again, from the start, so heights can be compared
 			break
 	_expect(flow != null and flow.positions.size() > 5, "a release builds a flow (%d parcels, %d m3)" % [flow.positions.size() if flow else 0, roundi(flow.released_volume) if flow else 0])
 	if flow != null:
 		var bed_point: Vector2 = flow.slab_points[0]
 		var bed_before: float = terrain.get_height_at(Vector3(bed_point.x, 0, bed_point.y))
+		var snowy: Array[Object] = []
+		for point in flow.slab_points:
+			var under: Object = terrain.get_cell_at(Vector3(point.x, 0, point.y))
+			if under != null and under.surface_type <= SNOW_POWDER:
+				snowy.append(under)
 		flow.run_to_end(terrain, 0.05)
 		_expect(flow.finished and flow.time < 100.0, "the snow comes to rest (%.0f s)" % flow.time)
 		_expect(flow.runout_angle() > 15.0 and flow.runout_angle() < 40.0, "runout angle in the range avalanche atlases give (%.1f deg)" % flow.runout_angle())
@@ -378,11 +410,20 @@ func _check_live(terrain: Object) -> void:
 		var deep_cell: Object = terrain.get_cell_at(Vector3(deep_point.x, 0, deep_point.y))
 		_expect(deepest_depth > 0.5 and deep_cell != null and deep_cell.debris_depth > 0.4, "debris piles up where it stopped (%.1f m)" % deepest_depth)
 		_expect(deep_cell != null and deep_cell.surface_type == SNOW_PACKED, "the debris is hard, packed snow")
-		var bed_cell: Object = terrain.get_cell_at(Vector3(bed_point.x, 0, bed_point.y))
-		_expect(bed_cell != null and bed_cell.avalanche_bed and bed_cell.surface_type == SNOW_FIRM, "the bed is the old, firm surface")
+		# All over the slab, but where its own debris came to rest
+		var bare_bed := 0
+		var firm_bed := 0
+		for cell in snowy:
+			if cell.debris_depth > 0.0:
+				continue
+			bare_bed += 1
+			if cell.avalanche_bed and cell.surface_type == SNOW_FIRM:
+				firm_bed += 1
+		_expect(bare_bed * 2 > flow.slab_points.size() and firm_bed == bare_bed, "the bed is the old, firm surface (%d of %d places, %d in the slab)" % [firm_bed, bare_bed, flow.slab_points.size()])
 		_expect(not terrain.has_pending_meshes(), "terrain meshes rebuilt")
 
 		# --- A burial in that debris: dug out stroke by stroke
+		_expect(deepest_depth > 0.8, "deep enough to be buried in (%.1f m)" % deepest_depth)
 		if deepest_depth > 0.8:
 			_place(player, terrain, deep_point)
 			system._rng.seed = 5
@@ -403,7 +444,9 @@ func _check_live(terrain: Object) -> void:
 			for _f in range(10):
 				await physics_frame
 
+	_check_ground_ahead(terrain, player)
 	await _check_free_when_it_settles(terrain, system, player)
+	_check_trauma(terrain, system, run)
 
 	# --- Natural releases and a serac fall
 	_place(player, terrain, Vector2(terrain.start_position.x, terrain.start_position.z))
@@ -498,6 +541,9 @@ func _check_live(terrain: Object) -> void:
 			system.release(field.index_of(Vector2(player.global_position.x, player.global_position.z)), false)
 		_expect(not run.get_incidents_by_type("avalanche_triggered").is_empty(), "the climber's weight releases the slope")
 		_expect(system.is_caught(), "standing on the slab that broke, the climber goes with it")
+		# No tree in the way of this ride: a climber dead of injuries cannot run
+		# out of air afterwards
+		system._trauma_cooldown = 1000.0
 		var y0: float = player.global_position.y
 		_expect(player.current_state == _enums.PlayerMovementState["CAUGHT"], "caught: the movement state says so")
 		Input.action_press("slide_initiate")
@@ -554,6 +600,61 @@ func _check_live(terrain: Object) -> void:
 	_expect(not terrain.modified, "and starts on a fresh mountain")
 
 
+## The snow slams the climber into what stands in its way, by name, and carries
+## them past what is out of reach and over what it covers
+func _check_trauma(terrain: Object, system: Object, run: Object) -> void:
+	var tree: Object = null
+	var stone: Object = null
+	for obj in terrain.scatter.objects:
+		var alone := true
+		for other in terrain.scatter.get_objects_near(obj.position, 6.0):
+			alone = alone and (other == obj or other.collider_radius <= 0.0)
+		if not alone:
+			continue
+		if tree == null and obj.get_kind_name() == "conifer" and obj.size > 5.0:
+			tree = obj
+		elif stone == null and obj.get_kind_name() == "boulder" and obj.collider_radius > 0.0 and obj.size < 1.2:
+			stone = obj
+	_expect(tree != null and stone != null, "a lone tree and a small boulder to be carried into")
+	if tree == null or stone == null:
+		return
+	var before: int = run.get_incidents_by_type("injury").size()
+	system._check_trauma(tree.position + Vector3(tree.collider_radius + 1.2, 0.0, 0.0), 9.0)
+	system._check_trauma(stone.position, 9.0)
+	_expect(run.get_incidents_by_type("injury").size() == before, "past a tree, and over a boulder under the snow, nothing happens")
+	system._check_trauma(tree.position + Vector3(tree.collider_radius + 0.3, 0.0, 0.0), 9.0)
+	var hits: Array = run.get_incidents_by_type("injury")
+	_expect(hits.size() == before + 1 and str(hits[hits.size() - 1].get("details", {}).get("cause", "")) == "conifer", "into a tree hurts")
+	run.body_state.injuries.clear()
+
+
+## Where a slide's debris lies deepest on ground no steeper than this: x, z and
+## the depth in the vector's z. The mean of a point and its neighbours, because
+## debris is smoothed before it goes onto the mountain
+func _deepest_debris(terrain: Object, flow: Object, steepest: float) -> Vector3:
+	var best := Vector3.ZERO
+	for key in flow.deposit:
+		var at: Vector2 = flow.deposit_point(key)
+		var cell: Object = terrain.get_cell_at(Vector3(at.x, 0, at.y))
+		if cell == null or cell.slope_angle > steepest:
+			continue
+		var depth := 0.0
+		for dz in range(-1, 2):
+			for dx in range(-1, 2):
+				depth += flow.debris_depth(key + Vector2i(dx, dz)) / 9.0
+		if depth > best.z and _has_room(terrain, at):
+			best = Vector3(at.x, at.y, depth)
+	return best
+
+
+## Can the climber stand here, with no tree or boulder in the place?
+func _has_room(terrain: Object, at: Vector2) -> bool:
+	for obj in terrain.scatter.get_objects_near(Vector3(at.x, 0.0, at.y), 4.0):
+		if obj.collider_radius > 0.0 and obj.distance_to(at) < obj.collider_radius + 0.6:
+			return false
+	return true
+
+
 ## Out of the slide, but where its debris comes to rest: the climber is lifted
 ## onto it, and stays there
 func _check_free_when_it_settles(terrain: Object, system: Object, player: CharacterBody3D) -> void:
@@ -562,18 +663,14 @@ func _check_free_when_it_settles(terrain: Object, system: Object, player: Charac
 	var spot := Vector2.INF
 	var flow: Object = null
 	var deepest := 0.0
-	for _attempt in range(12):
+	for _attempt in range(16):
 		flow = system._build_flow(system.field.pick_start(rng, 0.0), true, 120)
 		if flow == null:
 			continue
 		flow.run_to_end(terrain, 0.05)
-		deepest = 0.0
-		for key in flow.deposit:
-			var at: Vector2 = flow.deposit_point(key)
-			var cell: Object = terrain.get_cell_at(Vector3(at.x, 0, at.y))
-			if cell != null and cell.slope_angle < 30.0 and flow.debris_depth(key) > deepest:
-				deepest = flow.debris_depth(key)
-				spot = at
+		var found := _deepest_debris(terrain, flow, 30.0)
+		deepest = found.z
+		spot = Vector2(found.x, found.y)
 		if deepest > 1.0:
 			break
 	_expect(deepest > 1.0, "a slide that comes to rest on gentle ground (%.1f m deep)" % deepest)
@@ -613,6 +710,25 @@ func _wait_free(system: Object, run: Object) -> float:
 func _gear_item(type: int, condition: float, weight: float) -> Object:
 	var gear_state: GDScript = load("res://src/core/data/gear_state.gd")
 	return gear_state.GearItem.new(type, condition, weight)
+
+
+## The ground a big avalanche leaves is worked out over many frames. A climber who
+## comes to a part of it in the meantime gets that part first: on the old collider
+## they would be inside the mountain when the new one comes
+func _check_ground_ahead(terrain: Object, player: CharacterBody3D) -> void:
+	var middle := Vector2(terrain.corridor[terrain.corridor.size() / 2].x, terrain.corridor[terrain.corridor.size() / 2].z)
+	_place(player, terrain, Vector2(terrain.start_position.x, terrain.start_position.z))
+	terrain.edit_heights(middle, 70.0, func(_p: Vector2) -> float: return 0.02, Callable(), "Test", true)
+	while terrain._pending_edits.size() > 4:
+		terrain._process(0.0)
+	var waiting: Array = terrain._pending_meshes.keys()
+	# (The first of them: nothing that is still to be worked out lies in it)
+	var ahead: Vector2i = waiting[0]
+	var corner: Vector3 = terrain.chunks[ahead].world_origin
+	_place(player, terrain, Vector2(corner.x, corner.z) + Vector2.ONE * 32.0)
+	terrain._process(0.0)
+	_expect(waiting.size() > 1 and terrain.has_pending_meshes() and not terrain._pending_meshes.has(ahead), "ground the climber comes to does not wait for the rest of an edit")
+	terrain.flush_pending_meshes()
 
 
 func _place(player: CharacterBody3D, terrain: Object, p: Vector2) -> void:

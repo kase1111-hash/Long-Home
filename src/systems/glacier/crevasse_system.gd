@@ -454,7 +454,7 @@ func _update_climb(delta: float) -> void:
 
 	if climb_progress >= 1.0:
 		# An avalanche may have left its debris there since the climb was planned
-		player.global_position.y = maxf(player.global_position.y, terrain_service.get_height_at(player.global_position))
+		_set_down_over(terrain_service.get_height_at(player.global_position))
 		var slot := _climb_crevasse
 		_release_climb()
 		player.change_state(GameEnums.PlayerMovementState.STANDING)
@@ -477,9 +477,16 @@ func _skate_down(delta: float) -> void:
 	player.velocity = Vector3.ZERO
 	if climb_progress <= 0.0:
 		# (onto whatever an avalanche has left there meanwhile)
-		player.global_position.y = maxf(player.global_position.y, terrain_service.get_height_at(player.global_position) + CLEARANCE)
+		_set_down_over(terrain_service.get_height_at(player.global_position) + CLEARANCE)
 		_release_climb()
 		player.change_state(GameEnums.PlayerMovementState.STANDING)
+
+
+## The climber is at this height at least
+func _set_down_over(height: float) -> void:
+	if player.global_position.y < height:
+		player.global_position.y = height
+		player.jumped()
 
 
 func _release_climb() -> void:

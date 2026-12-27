@@ -397,6 +397,7 @@ func _test_a_run_that_came_home() -> void:
 	await _wait(2)
 	_expect(player.global_position.distance_to(far.player_position) < 0.05 and stage.camera.global_position.distance_to(player.global_position) < 12.0,
 		"wound to the far end of the mountain, the camera goes with the climber (%.1f m off)" % stage.camera.global_position.distance_to(player.global_position))
+	_check_block_behind(terrain, stage, far)
 
 	await _check_the_body_when_wound(player, replays, frames)
 
@@ -536,6 +537,36 @@ func _test_a_run_that_came_home() -> void:
 # =============================================================================
 # A RUN THAT ENDED IN A FATAL EVENT
 # =============================================================================
+
+## With a boulder or a sérac right behind the climber, the camera that follows
+## them is on their side of it
+func _check_block_behind(terrain: Object, stage: Node3D, frame: Object) -> void:
+	var space := stage.get_world_3d().direct_space_state
+	var looked := 0
+	var hidden := 0
+	for block in terrain.scatter.objects:
+		if looked >= 40 or not block.hides_climber() or block.size < 3.0:
+			continue
+		var out: Vector3 = terrain.get_cell_at(block.position).slope_direction
+		out = Vector3(out.x, 0.0, out.z).normalized()
+		frame.player_position = block.position + out * block.size
+		frame.player_position.y = terrain.get_height_at(frame.player_position)
+		frame.player_rotation = atan2(-out.x, -out.z)
+		stage._snap_camera = true
+		stage.show_frame(frame, frame, 0.0)
+		var head: Vector3 = frame.player_position + Vector3.UP * 1.6
+		# (another one in front of the first can be where the climber is put)
+		var here := PhysicsPointQueryParameters3D.new()
+		here.position = head
+		if not space.intersect_point(here).is_empty():
+			continue
+		looked += 1
+		var there: Vector3 = stage.camera.global_position
+		if not space.intersect_ray(PhysicsRayQueryParameters3D.create(head, there, 1)).is_empty() \
+				or not space.intersect_ray(PhysicsRayQueryParameters3D.create(there, head, 1)).is_empty():
+			hidden += 1
+	_expect(looked >= 20 and hidden == 0, "with a block behind the climber the camera is not in it nor behind it (%d of %d times)" % [hidden, looked])
+
 
 ## Wound by hand the replay stands still, and the climber's body has to be right
 ## all the same: in the middle of what they were doing, in one piece

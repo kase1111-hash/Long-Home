@@ -51,6 +51,7 @@ func _run() -> void:
 	_check_colours()
 	_check_tables()
 	_check_wardrobe()
+	_check_shadow_figure()
 	_check_changes()
 	_check_poses()
 	_check_things_in_hand()
@@ -159,6 +160,35 @@ func _check_wardrobe() -> void:
 	_step(_activity("ON_FOOT"), 0.0, Vector3.ZERO)
 	var missing: Array = _model.get("missing")
 	_expect(missing.is_empty(), "the model has everything the gear asks for (missing: %s)" % [missing])
+
+
+## With the Compatibility renderer a coarser figure throws the shadow: as large,
+## on the same bones, and far fewer triangles
+func _check_shadow_figure() -> void:
+	_stand_on(0.0)
+	_player.set("gear_state", _gear_script.call("create_heavy_loadout"))
+	_step(_activity("ON_FOOT"), 0.0, Vector3.ZERO)
+	var figure: Mesh = (_model.get("_figure") as MeshInstance3D).mesh
+	var bulk: Array = _model.call("_bulk_of", _model.get("_figure_parts"))
+	var shadow: Mesh = _model.call("_shadow_of", bulk)
+	var arrays := shadow.surface_get_arrays(0)
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var bones: PackedInt32Array = arrays[Mesh.ARRAY_BONES]
+	var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS]
+	var triangles := (arrays[Mesh.ARRAY_INDEX] as PackedInt32Array).size() / 3
+	var of_figure := (figure.surface_get_arrays(0)[Mesh.ARRAY_INDEX] as PackedInt32Array).size() / 3
+	_expect(triangles > 1000 and triangles * 4 < of_figure, "the figure that throws the shadow is much simpler (%d triangles for %d)" % [triangles, of_figure])
+	var shorter := figure.get_aabb().size - shadow.get_aabb().size
+	_expect(shorter[shorter.abs().max_axis_index()] < 0.12 and figure.get_aabb().grow(0.01).encloses(shadow.get_aabb()), "and as large (%s smaller)" % shorter)
+	var each := bones.size() / vertices.size()
+	var loose := 0
+	for i in range(vertices.size()):
+		var held := 0.0
+		for k in range(i * each, (i + 1) * each):
+			held += weights[k]
+		if absf(held - 1.0) > 0.01:
+			loose += 1
+	_expect(each >= 4 and loose == 0, "all of it hangs on bones (%d vertices do not)" % loose)
 
 
 func _item(type: int, weight: float) -> Object:

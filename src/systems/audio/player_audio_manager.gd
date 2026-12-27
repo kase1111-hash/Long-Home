@@ -498,6 +498,17 @@ static func impact_sound_for(surface: GameEnums.SurfaceType) -> String:
 	return "impact_snow"
 
 
+## The id of the sound of a body hitting something that stands on the mountain
+## (kind names of TerrainScatter)
+static func obstacle_sound_for(kind: String) -> String:
+	match kind:
+		"boulder", "rock":
+			return "impact_rock"
+		"serac":
+			return "impact_ice"
+	return "impact_tree"
+
+
 # =============================================================================
 # PUBLIC CONTROL
 # =============================================================================
@@ -743,7 +754,7 @@ func _on_incident(incident_type: String, context: Dictionary) -> void:
 			var speed: float = context.get("speed", 4.0)
 			var kind: String = context.get("object", "")
 			var volume := clampf(-14.0 + speed, -14.0, -4.0)
-			_play("impact_tree" if kind == "tree" else "impact_rock", volume, AudioService.vary(0.06))
+			_play(obstacle_sound_for(kind), volume, AudioService.vary(0.06))
 		"injury", "fall_injury":
 			var severity: float = context.get("severity", 0.4)
 			play_pain(severity)

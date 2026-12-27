@@ -35,6 +35,8 @@ var player: PlayerController
 ## The climber's model (null when it could not be loaded: nothing is drawn then,
 ## but the game goes on)
 var model: ClimberModel
+## Holds it, under the player
+var _holder: Node3D
 
 ## What the climber is doing
 var sense := ClimberSense.new()
@@ -100,12 +102,12 @@ func _ready() -> void:
 
 
 func _build_climber() -> void:
-	var holder := player.get_node_or_null("PlayerMesh") as Node3D
-	if holder == null:
+	_holder = player.get_node_or_null("PlayerMesh") as Node3D
+	if _holder == null:
 		return
 	model = ClimberModel.new()
 	model.name = "Climber"
-	holder.add_child(model)
+	_holder.add_child(model)
 	if not model.build():
 		model.queue_free()
 		model = null
@@ -159,6 +161,7 @@ func _process(delta: float) -> void:
 ## Move the body on by this many seconds
 func _animate(seconds: float) -> void:
 	sense.update(seconds)
+	_holder.position.y = 0.0 if sense.puppet else player.get_drawn_lift()
 	outfit.update(sense)
 	_choose_activity()
 	_wanted.stand()

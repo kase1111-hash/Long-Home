@@ -76,6 +76,23 @@ const LANDING_SEVERE := 11.0
 const OBSTACLE_HARMLESS := 3.0
 const OBSTACLE_INJURY := 6.0
 const OBSTACLE_SEVERE := 11.0
+## A contact normal pointing up more than this is the top of a thing, not its side
+const OBSTACLE_TOP_NORMAL := 0.7
+
+## The ground ends at the edge of the map, although the view goes on. The
+## climber keeps this far from it (metres), and may move towards that line only
+## so fast for every metre left (1/s): they are slowed down, not stopped dead.
+## Within EDGE_SEEN of it they are told, within EDGE_HOLD they lose no foothold
+const EDGE_ROOM := 3.0
+const EDGE_EASE := 1.5
+const EDGE_SEEN := 4.0
+const EDGE_HOLD := 1.0
+
+## Held to a slope by its floor snap, the body comes down it in hops of up to
+## so much (metres), one every other tick. The picture leaves them out: they are
+## evened out at this rate (1/s)
+const HOP := 0.03
+const HOP_EVENING := 8.0
 
 ## Seconds incapacitated before rescuers carry the climber down
 const RESCUE_DELAY := 5.0
@@ -175,6 +192,12 @@ var _last_position_initialized: bool = false
 ## Calculated velocity (smoother than CharacterBody3D.velocity for some uses)
 var smooth_velocity: Vector3 = Vector3.ZERO
 
+## Metres the climber is drawn above where they are, to leave the hops out, after
+## the last tick and the one before
+var _hop_left_out: float = 0.0
+var _hop_left_out_before: float = 0.0
+var _even_height: float = 0.0
+
 var _slide_system: SlideSystem
 var _incapacitated_time: float = 0.0
 var _fall_still_time: float = 0.0
@@ -203,6 +226,10 @@ var _last_message_time: float = -100.0
 # =============================================================================
 
 func _ready() -> void:
+	# (the figure is posed for every picture)
+	DrawnMotion.moves_with_ticks(self)
+	DrawnMotion.moves_with_pictures(player_mesh)
+
 	floor_snap_length = WALK_SNAP_LENGTH
 	# Slopes up to 60 degrees are ground a body rests, slides or tumbles on;
 	# only faces steeper than that are walls to fall down
@@ -340,6 +367,7 @@ func _apply_physics(delta: float) -> void:
 
 	floor_snap_length = MOTOR_SNAP_LENGTH if motor else WALK_SNAP_LENGTH
 
+	_keep_off_the_edge()
 	var pre_velocity := velocity
 	move_and_slide()
 	_recover_from_ground_underside(pre_velocity)
@@ -381,6 +409,7 @@ func _update_tracking(delta: float) -> void:
 	else:
 		_last_position_initialized = true
 	last_position = global_position
+	_leave_out_hops(delta)
 
 	# Update state time
 	state_time += delta
@@ -391,31 +420,74 @@ func _update_tracking(delta: float) -> void:
 		EventBus.player_position_updated.emit(global_position, smooth_velocity)
 
 
-## Trees and boulders (TerrainScatter) are walked round at walking pace, but
-## meeting one at speed (sliding, skiing, falling) is a collision with
-## something that does not give
+# =============================================================================
+# WHERE THE CLIMBER IS DRAWN
+# =============================================================================
+
+## Where the climber is in the picture being made: the figure, the ropes on it
+## and the camera all go by this one. Everything else goes by global_transform.
+func get_drawn_transform() -> Transform3D:
+	var drawn := DrawnMotion.transform_of(self)
+	drawn.origin.y += get_drawn_lift()
+	return drawn
+
+
+## How far above global_position's own height that is, apart from the ticks
+func get_drawn_lift() -> float:
+	return lerpf(_hop_left_out_before, _hop_left_out, DrawnMotion.between_ticks(self))
+
+
+## To be called by whoever puts the climber somewhere, once they are there: they
+## are drawn there at once, and not on the way
+func jumped() -> void:
+	_hop_left_out = 0.0
+	_hop_left_out_before = 0.0
+	_even_height = get_height_above_terrain()
+	DrawnMotion.jumped(self)
+
+
+func _leave_out_hops(delta: float) -> void:
+	_hop_left_out_before = _hop_left_out
+	var height := get_height_above_terrain()
+	# (more than a hop is a step, a drop, the edge of a wall: that is shown)
+	if is_grounded and absf(_even_height - height) < HOP:
+		_hop_left_out = _even_height - height
+	_hop_left_out *= exp(-HOP_EVENING * delta)
+	_even_height = height + _hop_left_out
+
+
+# =============================================================================
+# WHAT STANDS IN THE WAY
+# =============================================================================
+
+## Trees, boulders, logs and séracs (TerrainScatter) are walked round at walking
+## pace, but meeting one at speed (sliding, skiing, falling) is a collision with
+## something that does not give. The owner of a struck shape is the object itself
 func _check_obstacle_impacts(pre_velocity: Vector3) -> void:
 	if _obstacle_cooldown > 0.0:
 		return
 	for i in range(get_slide_collision_count()):
 		var collision := get_slide_collision(i)
-		var shape := collision.get_collider_shape() as Node
-		if shape == null or not shape.has_meta("scatter_kind"):
+		var struck := collision.get_collider_shape() as TerrainScatter.ScatterObject
+		if struck == null:
 			continue
 		var normal := collision.get_normal()
+		# Standing on it, or passing over a log, is not running into it
+		if normal.y > OBSTACLE_TOP_NORMAL:
+			continue
 		normal.y = 0.0
 		if normal.length_squared() < 0.0001:
 			continue
 		var impact := maxf(0.0, -pre_velocity.dot(normal.normalized()))
 		if impact >= OBSTACLE_HARMLESS:
-			hit_obstacle(str(shape.get_meta("scatter_kind")), impact)
+			hit_obstacle(struck.get_kind_name(), impact)
 		return
 
 
-## The climber hits a tree or a boulder at impact m/s
+## The climber hits something standing or lying on the mountain (a kind name of
+## TerrainScatter) at impact m/s
 func hit_obstacle(kind: String, impact: float) -> void:
 	_obstacle_cooldown = 1.0
-	var is_rock := kind == "boulder" or kind == "rock"
 	EventBus.record_incident("obstacle_impact", {
 		"object": kind,
 		"speed": impact,
@@ -447,11 +519,12 @@ func hit_obstacle(kind: String, impact: float) -> void:
 				slides._upset("obstacle")
 	if disabling and body_state != null:
 		change_state(GameEnums.PlayerMovementState.INCAPACITATED)
-	say("You slam into a boulder." if is_rock else "You hit a tree.", 2.5)
+	var gives_nothing := kind == "boulder" or kind == "rock" or kind == "serac"
+	say("You %s a %s." % ["slam into" if gives_nothing else "hit", TerrainScatter.noun_for(kind)], 2.5)
 
 
 ## Blunt injury from a collision: arms and legs at moderate speed, the body
-## (and an unhelmeted head) at high speed
+## (and an unhelmeted head) at high speed. A log is knee-high: it takes the legs
 func _apply_impact_injury(severity: float, impact: float, kind: String, serious: bool) -> void:
 	if body_state == null:
 		return
@@ -463,6 +536,8 @@ func _apply_impact_injury(severity: float, impact: float, kind: String, serious:
 		locations = [GameEnums.BodyPart.TORSO, GameEnums.BodyPart.LEFT_LEG, GameEnums.BodyPart.RIGHT_LEG]
 		if gear_state == null or not gear_state.has_item(GameEnums.GearType.HELMET):
 			locations.append(GameEnums.BodyPart.HEAD)
+	if kind == "log":
+		locations = [GameEnums.BodyPart.LEFT_LEG, GameEnums.BodyPart.RIGHT_LEG]
 	var location: GameEnums.BodyPart = locations[randi() % locations.size()]
 	var injury_type := GameEnums.InjuryType.FRACTURE if severity > 0.45 else GameEnums.InjuryType.SPRAIN
 	if location == GameEnums.BodyPart.HEAD or location == GameEnums.BodyPart.TORSO:
@@ -478,6 +553,51 @@ func _apply_impact_injury(severity: float, impact: float, kind: String, serious:
 		"type": GameEnums.InjuryType.keys()[injury_type],
 		"location": GameEnums.BodyPart.keys()[location]
 	})
+
+
+## Nobody walks, slides or skis off the edge of the map. Along it and back the
+## climber moves freely, and whoever was set down closer to it (by an avalanche)
+## stays there until they walk back
+func _keep_off_the_edge() -> void:
+	var low := terrain_service.terrain_bounds_min
+	var high := terrain_service.terrain_bounds_max
+	if high.x - low.x < 4.0 * EDGE_ROOM or high.z - low.z < 4.0 * EDGE_ROOM:
+		return
+	# Pressed against a face the body slips along it: where the ground falls away
+	# over the edge, its own weight carries it out
+	var normal := get_floor_normal() if is_on_floor() else (get_wall_normal() if is_on_wall() else Vector3.ZERO)
+	var motion := velocity.slide(normal) if velocity.dot(normal) < 0.0 else velocity
+	var kept := motion
+	kept.x = clampf(motion.x, minf((low.x + EDGE_ROOM - global_position.x) * EDGE_EASE, 0.0), maxf((high.x - EDGE_ROOM - global_position.x) * EDGE_EASE, 0.0))
+	kept.z = clampf(motion.z, minf((low.z + EDGE_ROOM - global_position.z) * EDGE_EASE, 0.0), maxf((high.z - EDGE_ROOM - global_position.z) * EDGE_EASE, 0.0))
+	if kept == motion:
+		return
+	# It goes down no faster than the rest of its speed takes it along the ground
+	velocity = Vector3(kept.x, maxf(velocity.y, TractionModel.onto_slope_plane(kept, normal).y), kept.z)
+	if _distance_to_edge(global_position) < EDGE_ROOM + EDGE_SEEN:
+		_say_turn_back()
+
+
+## Whether a step from one place to another goes nearer to the edge of the map
+## than the climber may; they are told if it does. For the rope system, which
+## moves the climber itself
+func is_step_over_the_edge(from: Vector3, to: Vector3) -> bool:
+	var left := _distance_to_edge(to)
+	if left >= EDGE_ROOM or left >= _distance_to_edge(from):
+		return false
+	_say_turn_back()
+	return true
+
+
+func _say_turn_back() -> void:
+	say("No way down over this side. Turn back to the route.", 3.0)
+
+
+## Metres to the nearest edge of the map
+func _distance_to_edge(at: Vector3) -> float:
+	var low := terrain_service.terrain_bounds_min
+	var high := terrain_service.terrain_bounds_max
+	return minf(minf(at.x - low.x, high.x - at.x), minf(at.z - low.z, high.z - at.z))
 
 
 ## The terrain is a heightfield: it has no overhangs, so touching a "ceiling"
@@ -578,7 +698,7 @@ func _settle_after_landing(tangential_speed: float) -> void:
 
 	if is_on_skis() and slope < body_hold:
 		change_state(GameEnums.PlayerMovementState.SKIING)
-	elif slope > body_hold and (tangential_speed > 1.5 or slope > body_hold + 5.0) and not is_in_crevasse():
+	elif slope > body_hold and (tangential_speed > 1.5 or (slope > body_hold + 5.0 and not is_at_the_edge())) and not is_in_crevasse():
 		start_slide(true, "tumble_after_fall")
 	elif slope > DOWNCLIMB_ENTER_SLOPE:
 		change_state(GameEnums.PlayerMovementState.DOWNCLIMBING)
@@ -753,6 +873,12 @@ func is_clinging() -> bool:
 func is_in_crevasse() -> bool:
 	var crevasses := ServiceLocator.get_service("CrevasseSystem") as CrevasseSystem
 	return crevasses != null and crevasses.in_crevasse != null
+
+
+## As near to the edge of the map as the climber may go. There is nowhere further
+## to fall: who has come to rest here holds on, however steep the face
+func is_at_the_edge() -> bool:
+	return terrain_service != null and _distance_to_edge(global_position) < EDGE_ROOM + EDGE_HOLD
 
 
 ## A slide or skis integrate the motion themselves

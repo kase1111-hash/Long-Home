@@ -127,6 +127,9 @@ const FULL_ROUTE_START_OFFSET := 9.0
 # =============================================================================
 
 func _ready() -> void:
+	# What moves with the physics ticks says so itself
+	DrawnMotion.moves_with_pictures(self)
+
 	print("[Main] Long Home starting...")
 	print("[Main] Version: 0.1.0")
 
@@ -201,6 +204,8 @@ func _bootstrap_core_services() -> void:
 
 	# The player's settings (after the audio stack: it sets the sound levels)
 	_bootstrap_service("GameSettings", GameSettings, self)
+	# How much is drawn (before anything is built that comes in several costs)
+	_bootstrap_service("PictureQuality", PictureQuality, self)
 
 	# Camera Director AI (components resolve each other via ServiceLocator)
 	_bootstrap_service("SignalDetector", SignalDetector, self)
@@ -851,6 +856,16 @@ func _start_descent() -> void:
 
 	if browser != null:
 		await browser.rehearse(world)
+
+	# From here on frames count. In a browser the note stays up while the picture
+	# finds out, on the first descent, what this computer can keep up with (unless
+	# the run is over already: then there is nothing to wait for)
+	var quality := ServiceLocator.get_service("PictureQuality") as PictureQuality
+	if quality != null and GameStateManager.is_run_active():
+		quality.begin()
+	if browser != null:
+		if quality != null:
+			await quality.found()
 		browser.done()
 
 	print("[Main] Descent initialized")
@@ -870,7 +885,18 @@ func _initialize_descent_systems() -> void:
 	var world_saved: Dictionary = run.get_meta(RESUME_META, {})
 	var mountain_saved: Dictionary = world_saved["mountain"] if world_saved.get("mountain") is Dictionary else {}
 	if mountain_saved.get("terrain") is Dictionary and terrain_service != null:
-		terrain_service.restore_changes(mountain_saved["terrain"])
+		if terrain_service.is_same_ground(mountain_saved["terrain"]):
+			terrain_service.restore_changes(mountain_saved["terrain"])
+		else:
+			# Set aside on ground of another shape: what slid or opened there
+			# belongs to that ground, and the climber needs a footing on this.
+			# The day's avalanche clocks and dice go on; without them the last
+			# day's avalanches would run once more, over whoever stands there
+			if mountain_saved.get("avalanches") is Dictionary:
+				mountain_saved["avalanches"]["settled"] = []
+			var stood: Variant = world_saved.get("player")
+			if stood is Dictionary and stood.get("position") is Vector3:
+				stood["position"] = terrain_service.find_footing(stood["position"]) + Vector3.UP * 0.3
 
 	# 2. Initialize environment services
 	_setup_environment(run)

@@ -65,6 +65,9 @@ var max_elevation: float = 0.0
 ## Average slope in chunk (for LOD decisions)
 var average_slope: float = 0.0
 
+## All the cells there are (analyze)
+const EVERYWHERE := Rect2i(0, 0, 1 << 20, 1 << 20)
+
 # =============================================================================
 # PRECOMPUTED DATA
 # =============================================================================
@@ -325,19 +328,22 @@ func _update_elevation_bounds() -> void:
 ## With finalize = true this also computes cliff distances within the chunk and
 ## derives every dependent cell property. Pass false when a caller (TerrainService)
 ## computes cliff distances across the whole world and calls finalize_analysis().
-func analyze(finalize: bool = true) -> void:
-	var slope_sum := 0.0
+## area: only these cells (their heights, or those next to them, have changed)
+func analyze(finalize: bool = true, area: Rect2i = EVERYWHERE) -> void:
+	area = area.intersection(Rect2i(0, 0, resolution, resolution))
+	var slope_sum := average_slope * float(resolution * resolution)
 	var cliff_min: float = GameEnums.SLOPE_THRESHOLDS.cliff_min
 	var res := resolution
 	var inv_2cs := 1.0 / (2.0 * cell_size)
 	var inv_cs2 := 1.0 / (cell_size * cell_size)
 
-	cliff_cells.clear()
+	_leave_out(cliff_cells, area)
 
-	for x in range(res):
+	for x in range(area.position.x, area.end.x):
 		var column: Array = cells[x]
-		for z in range(res):
+		for z in range(area.position.y, area.end.y):
 			var cell: TerrainCell = column[z]
+			slope_sum -= cell.slope_angle
 			var idx := z * res + x
 			var centre := heightmap[idx]
 			var east: float = heightmap[idx + 1] if x < res - 1 else sample_height(x + 1, z)
@@ -386,13 +392,15 @@ func analyze(finalize: bool = true) -> void:
 
 ## Derive dependent cell properties (zones, exit zones, slide risk) and rebuild
 ## the special-cell lists. Call after cliff distances and surfaces are set.
-func finalize_analysis() -> void:
-	exit_zone_cells.clear()
-	rope_required_cells.clear()
+## area: only for these cells.
+func finalize_analysis(area: Rect2i = EVERYWHERE) -> void:
+	area = area.intersection(Rect2i(0, 0, resolution, resolution))
+	_leave_out(exit_zone_cells, area)
+	_leave_out(rope_required_cells, area)
 
-	for x in range(resolution):
+	for x in range(area.position.x, area.end.x):
 		var column: Array = cells[x]
-		for z in range(resolution):
+		for z in range(area.position.y, area.end.y):
 			var cell: TerrainCell = column[z]
 			cell.calculate_derived_properties()
 			if cell.is_exit_zone:
@@ -401,6 +409,13 @@ func finalize_analysis() -> void:
 				rope_required_cells.append(Vector2i(x, z))
 
 	is_analyzed = true
+
+
+## Take the cells of an area off a list
+func _leave_out(listed: Array[Vector2i], area: Rect2i) -> void:
+	for i in range(listed.size() - 1, -1, -1):
+		if area.has_point(listed[i]):
+			listed.remove_at(i)
 
 
 ## Write cliff distance data from a nearest-cliff index into a cell
@@ -459,19 +474,30 @@ func get_cells_in_radius(center: Vector3, radius: float) -> Array[TerrainCell]:
 	var results: Array[TerrainCell] = []
 	var radius_sq := radius * radius
 
-	# Calculate grid bounds to check
-	var grid_radius := ceili(radius / cell_size)
-	var center_grid := world_to_grid(center)
-
-	for dx in range(-grid_radius, grid_radius + 1):
-		for dz in range(-grid_radius, grid_radius + 1):
-			var grid_pos := center_grid + Vector2i(dx, dz)
-			var cell := get_cell(grid_pos)
-
+	# Only the columns the circle crosses, and of each only the part inside it.
+	# (A cell more on every side: the exact distance is what counts, below)
+	var middle_x := (center.x - world_origin.x) / cell_size
+	var middle_z := (center.z - world_origin.z) / cell_size
+	var reach := radius / cell_size
+	for x in range(maxi(floori(middle_x - reach), 0), mini(ceili(middle_x + reach), resolution - 1) + 1):
+		var aside := maxf(absf(float(x) - middle_x) - 1.0, 0.0)
+		var half := sqrt(maxf(reach * reach - aside * aside, 0.0))
+		var column: Array = cells[x]
+		for z in range(maxi(floori(middle_z - half), 0), mini(ceili(middle_z + half), resolution - 1) + 1):
+			var cell: TerrainCell = column[z]
 			if cell and cell.position.distance_squared_to(center) <= radius_sq:
 				results.append(cell)
 
 	return results
+
+
+## How far a point is from this chunk's ground, seen from above (0 over it)
+func distance_from_above(world_pos: Vector3) -> float:
+	var side := cell_size * float(resolution)
+	return Vector2(
+		maxf(maxf(world_origin.x - world_pos.x, world_pos.x - world_origin.x - side), 0.0),
+		maxf(maxf(world_origin.z - world_pos.z, world_pos.z - world_origin.z - side), 0.0)
+	).length()
 
 
 ## Get nearest exit zone to a position

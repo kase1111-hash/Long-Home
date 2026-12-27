@@ -11,6 +11,10 @@ extends SceneTree
 ##      looks over the other
 ##   4. looking all the way round there: it stays out of the rock, does not go
 ##      through the climber, and the view does not swing
+##   5. looking all the way round with a boulder or a sérac in touch: the camera
+##      is not in it nor behind it, the climber can be seen
+##   6. with the climber deep under an avalanche's debris: the camera is over the
+##      snow all the same
 ##
 ##   godot --headless --audio-driver Dummy --path . -s res://tests/test_camera.gd
 ##
@@ -29,6 +33,12 @@ const NEAR_ASPECT := 16.0 / 9.0
 ## Looking round beside a wall: places, and ticks for the full circle
 const TURNS := 40
 const TURN_TICKS := 180
+## Beside a block: how many of them, and ways to look
+const BLOCKS := 30
+const LOOKS := 24
+## Climbers under the snow, and how far their feet are (3 m is the deepest burial)
+const BURIED := 80
+const FEET_UNDER := 2.1
 
 var _state_manager: Node = null
 var _enums: Node = null
@@ -62,10 +72,14 @@ func _run() -> void:
 	# Nothing moves while the camera is seated here and there
 	player.set_physics_process(false)
 	pivot.set_physics_process(false)
+	pivot.set_process(false)
 	_check_slopes(player, pivot, terrain)
 	_check_walls(player, pivot, terrain)
 	_check_turning(player, pivot, terrain)
+	_check_blocks(player, pivot, terrain)
+	_check_buried(player, pivot, terrain)
 	pivot.set_physics_process(true)
+	pivot.set_process(true)
 	player.set_physics_process(true)
 
 	await _check_moving(player, pivot, terrain)
@@ -90,10 +104,11 @@ func _check_slopes(player: Node3D, pivot: Node3D, terrain: Object) -> void:
 		_seat(player, pivot, terrain, cell, 0.0, DISTANCES[i % DISTANCES.size()], PITCHES[(i / DISTANCES.size()) % PITCHES.size()])
 		lowest = minf(lowest, _clearance(pivot.global_position, terrain))
 		lowest_corner = minf(lowest_corner, _near_plane_clearance(pivot, terrain))
-		usual_shoulder = usual_shoulder and pivot.shoulder_side == 1.0
+		if pivot.shoulder_side != 1.0 and _is_in_the_open(terrain, cell.position):
+			usual_shoulder = false
 	_expect(lowest >= MIN_CLEARANCE, "looking down a slope, the camera is off the ground (%.2f m at least)" % lowest)
 	_expect(lowest_corner > 0.0, "its near plane is out of the snow (%.2f m at least)" % lowest_corner)
-	_expect(usual_shoulder, "and it stays over the same shoulder")
+	_expect(usual_shoulder, "and in the open it stays over the same shoulder")
 
 
 func _check_walls(player: Node3D, pivot: Node3D, terrain: Object) -> void:
@@ -154,6 +169,63 @@ func _check_turning(player: Node3D, pivot: Node3D, terrain: Object) -> void:
 		"and it goes round the climber, not through them (in them %d of %d ticks)" % [inside, TURNS * TURN_TICKS])
 
 
+func _check_blocks(player: Node3D, pivot: Node3D, terrain: Object) -> void:
+	var space := player.get_world_3d().direct_space_state
+	var looked := 0
+	var blocks := 0
+	var inside := 0
+	var hidden := PackedStringArray()
+	for block in terrain.scatter.objects:
+		if not block.hides_climber() or block.collider_radius < 1.2 or blocks >= BLOCKS:
+			continue
+		# Up against it, on ground one can stand on
+		var out := Vector3(1.0, 0.0, 0.0).rotated(Vector3.UP, _rng.randf_range(-PI, PI))
+		player.global_position = block.position + out * (block.collider_radius + 3.0)
+		player.global_position.y = terrain.get_height_at(block.position + out * block.collider_radius) + 0.7
+		player.move_and_collide(-out * 4.0)
+		player.global_position.y = terrain.get_height_at(player.global_position) + 0.1
+		if terrain.get_slope_at(player.global_position) > 30.0 or block.position.distance_to(player.global_position) > block.size:
+			continue
+		blocks += 1
+		for look in range(LOOKS):
+			player.global_rotation = Vector3(0.0, TAU * look / LOOKS, 0.0)
+			pivot.pitch = deg_to_rad(PITCHES[0])
+			pivot.snap_behind_player()
+			looked += 1
+			var point := PhysicsPointQueryParameters3D.new()
+			point.position = pivot.global_position
+			point.collision_mask = 1
+			inside += 0 if space.intersect_point(point).is_empty() else 1
+			# The helmet or a shoulder
+			var seen := false
+			for place: Vector3 in [Vector3(0.0, 1.75, 0.0), Vector3(-0.22, 1.45, 0.0), Vector3(0.22, 1.45, 0.0)]:
+				var sight := PhysicsRayQueryParameters3D.create(player.global_transform * place, pivot.global_position, 1)
+				seen = seen or space.intersect_ray(sight).is_empty()
+			if not seen:
+				hidden.append("%s, looking %d degrees" % [player.global_position.round(), 360 * look / LOOKS])
+	_expect(blocks >= 10 and inside == 0, "with a block in touch the camera is not in it (in one %d of %d times, %d blocks)" % [inside, looked, blocks])
+	_expect(hidden.is_empty(), "nor behind it: the climber can be seen%s" % (
+		"" if hidden.is_empty() else " (%d times not, first at %s)" % [hidden.size(), hidden[0]]))
+
+
+func _check_buried(player: Node3D, pivot: Node3D, terrain: Object) -> void:
+	var cells: Array = terrain.find_cells(player.global_position, SEARCH_RADIUS, func(cell: Object) -> bool:
+		return cell.slope_angle > 18.0 and cell.slope_angle < 32.0 and cell.distance_to_cliff > 40.0)
+	_expect(not cells.is_empty(), "found slopes that debris comes to rest on (%d places)" % cells.size())
+	if cells.is_empty():
+		return
+	var lowest := INF
+	for i in range(BURIED):
+		var cell: Object = cells[_rng.randi() % cells.size()]
+		_seat(player, pivot, terrain, cell, TAU * i / BURIED, DISTANCES[0], [-18.0, -40.0, 0.0, 15.0][i % 4])
+		player.global_position.y -= FEET_UNDER
+		pivot.snap_behind_player()
+		for k in range(60):
+			pivot._follow(1.0 / 60.0)
+		lowest = minf(lowest, _clearance(pivot.global_position, terrain))
+	_expect(lowest > 0.1, "over a climber deep under the debris the camera is out of the snow (%.2f m at least)" % lowest)
+
+
 func _check_moving(player: Node3D, pivot: Node3D, terrain: Object) -> void:
 	var snow := [
 		int(_enums.SurfaceType["SNOW_FIRM"]), int(_enums.SurfaceType["SNOW_SOFT"]),
@@ -205,6 +277,18 @@ func _seat(player: Node3D, pivot: Node3D, terrain: Object, cell: Object, turn: f
 	pivot.pitch = deg_to_rad(pitch)
 	pivot.snap_behind_player()
 	pivot.default_distance = usual
+
+
+## No wall and no block that would hide the climber a few steps off?
+func _is_in_the_open(terrain: Object, at: Vector3) -> bool:
+	for x in range(-3, 4):
+		for z in range(-3, 4):
+			if terrain.get_slope_at(at + Vector3(x, 0.0, z) * 2.0) >= 55.0:
+				return false
+	for obj in terrain.scatter.get_objects_near(at, 10.0):
+		if obj.hides_climber() and obj.distance_to(Vector2(at.x, at.z)) < obj.collider_radius + 3.0:
+			return false
+	return true
 
 
 func _clearance(point: Vector3, terrain: Object) -> float:

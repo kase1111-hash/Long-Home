@@ -35,7 +35,8 @@ const FADE_OUT := 0.25
 const FADE_IN := 0.6
 
 ## Things with a material of their own that are hidden at first join this group,
-## to be drawn once by rehearse()
+## to be drawn once by rehearse(). So does what makes such things later on: it
+## hands over one of each with get_drawn_later() -> Array[GeometryInstance3D]
 const DRAW_AHEAD := &"draw_ahead"
 
 ## Arrows, ticks and circles that Godot's own font does not have
@@ -67,6 +68,13 @@ var _status_in: float = 0.0
 var _away: bool = false
 ## The page has a copy of the run
 var _run_kept: bool = false
+## What the page was last told: whether frames belong to a descent being played
+var _told_playing: bool = false
+## The looks of what was drawn ahead: Godot drops a program again when the last
+## material that needs it goes, and an avalanche brings its own
+var _kept_looks: Array[Material] = []
+## Amounts of anti-aliasing drawn in so far (rehearse)
+var _drawn_ahead: Array[int] = []
 
 var _prompt: PanelContainer = null
 var _note: PanelContainer = null
@@ -104,10 +112,24 @@ func _ready() -> void:
 	_on_hidden = JavaScriptBridge.create_callback(_on_page_hidden)
 	_on_shown = JavaScriptBridge.create_callback(_on_page_shown)
 	_page.listen(_on_hidden, _on_shown)
+	# The page has seen how often this screen shows a new picture (milliseconds,
+	# or nothing if it could not tell)
+	var quality := ServiceLocator.get_service("PictureQuality") as PictureQuality
+	if quality == null:
+		return
+	var pace: Variant = _page.get("pace")
+	if pace is float or pace is int:
+		quality.screen_pace = float(pace) / 1000.0
+	quality.whole_work = func() -> float:
+		var work: Variant = _page.get("work")
+		return float(work) / 1000.0 if work is float or work is int else 0.0
+	quality.applied.connect(_tell_picture)
+	_tell_picture()
 
 
 func _process(delta: float) -> void:
 	_watch_mouse(delta)
+	_tell_playing()
 	_status_in -= delta
 	if _status_in <= 0.0:
 		_status_in = STATUS_INTERVAL
@@ -344,69 +366,125 @@ func _fade_sound(from: float, to: float, seconds: float) -> Tween:
 ## Lamplight takes a program of its own, so everything is drawn both out of the
 ## reach of any lamp and in the light of one, wherever the run begins: that goes
 ## for the climber too, who stands in front of the camera by now.
+##
+## Some graphics cards build all of it once more for another amount of
+## anti-aliasing, so that is drawn too if the picture may change by itself: here,
+## and not when the game has just found out that it is slow.
 func rehearse(world: Node) -> void:
 	var camera := get_viewport().get_camera_3d()
 	if camera == null:
 		return
 	var stand_ins: Array[Node] = []
-	for node in world.find_children("*", "CPUParticles3D", true, false):
-		var emitter := node as CPUParticles3D
-		if emitter.mesh == null:
-			continue
-		# As the emitter's own: colours and custom data make another program
-		var one_mesh := MultiMesh.new()
-		one_mesh.transform_format = MultiMesh.TRANSFORM_3D
-		one_mesh.use_colors = true
-		one_mesh.use_custom_data = true
-		one_mesh.mesh = emitter.mesh
-		one_mesh.instance_count = 1
-		one_mesh.set_instance_transform(0, Transform3D(Basis.from_scale(Vector3.ONE * 0.001), Vector3.ZERO))
-		var one := MultiMeshInstance3D.new()
-		one.multimesh = one_mesh
-		one.material_override = emitter.material_override
-		one.cast_shadow = emitter.cast_shadow
+	for emitter in world.find_children("*", "CPUParticles3D", true, false):
+		stand_ins.append(_stand_in_for(emitter as GeometryInstance3D))
+	# And for whatever is not out yet but will be, like the rope and an avalanche
+	for node in get_tree().get_nodes_in_group(DRAW_AHEAD):
+		if node.has_method("get_drawn_later"):
+			for one: GeometryInstance3D in node.call("get_drawn_later"):
+				stand_ins.append(_stand_in_for(one))
+				# (at once, Godot 4.2 would crash when it ends)
+				one.queue_free()
+		else:
+			stand_ins.append(_stand_in_for(node as GeometryInstance3D))
+	stand_ins = stand_ins.filter(func(one: Node) -> bool: return one != null)
+	var looks: Array[Material] = []
+	for one: GeometryInstance3D in stand_ins:
 		camera.add_child(one)
 		one.position = Vector3(0.0, 0.0, -2.0)
-		stand_ins.append(one)
-	# And of whatever is not out yet but will be, like the rope
-	for node in get_tree().get_nodes_in_group(DRAW_AHEAD):
-		var hidden := node as GeometryInstance3D
-		if hidden == null or hidden.material_override == null:
-			continue
-		var bit := MeshInstance3D.new()
-		var box := BoxMesh.new()
-		box.size = Vector3.ONE * 0.002
-		bit.mesh = box
-		bit.material_override = hidden.material_override
-		bit.cast_shadow = hidden.cast_shadow
-		camera.add_child(bit)
-		bit.position = Vector3(0.0, 0.0, -2.0)
-		stand_ins.append(bit)
+		looks.append(look_of(one))
+	_kept_looks = looks
+	var near_lamp := OmniLight3D.new()
+	near_lamp.omni_range = 12.0
+	near_lamp.light_energy = 0.05
+	camera.add_child(near_lamp)
+	stand_ins.append(near_lamp)
 	var lamps := world.find_children("*", "OmniLight3D", true, false).filter(
 			func(lamp: OmniLight3D) -> bool: return lamp.visible)
-	for lamp: OmniLight3D in lamps:
-		lamp.visible = false
-	for i in 2:
-		await get_tree().process_frame
-	for lamp in lamps:
-		if is_instance_valid(lamp):
-			lamp.visible = true
-	if is_instance_valid(camera):
-		var lamp := OmniLight3D.new()
-		lamp.omni_range = 12.0
-		lamp.light_energy = 0.05
-		camera.add_child(lamp)
-		stand_ins.append(lamp)
-	for i in 2:
-		await get_tree().process_frame
+	var view := get_tree().root
+	var usual := view.msaa_3d
+	for samples in _samples_to_draw(usual):
+		view.msaa_3d = samples as Viewport.MSAA
+		for is_lit in [false, true]:
+			for lamp in lamps:
+				if is_instance_valid(lamp):
+					lamp.visible = is_lit
+			if is_instance_valid(near_lamp):
+				near_lamp.visible = is_lit
+			for i in 2:
+				await get_tree().process_frame
+	view.msaa_3d = usual
 	for one in stand_ins:
 		if is_instance_valid(one):
 			one.queue_free()
 
 
+## Something tiny that is drawn by the same program as the given one, or null if
+## that has nothing to draw
+func _stand_in_for(what: GeometryInstance3D) -> GeometryInstance3D:
+	var one: GeometryInstance3D = null
+	var emitter := what as CPUParticles3D
+	var many := what as MultiMeshInstance3D
+	if emitter != null and emitter.mesh != null or many != null:
+		var one_mesh := MultiMesh.new()
+		one_mesh.transform_format = MultiMesh.TRANSFORM_3D
+		# As the emitter's own: colours and custom data make another program
+		one_mesh.use_colors = emitter != null
+		one_mesh.use_custom_data = emitter != null
+		one_mesh.mesh = emitter.mesh if emitter != null else many.multimesh.mesh
+		one_mesh.instance_count = 1
+		one_mesh.set_instance_transform(0, Transform3D(Basis.from_scale(Vector3.ONE * 0.001), Vector3.ZERO))
+		one = MultiMeshInstance3D.new()
+		(one as MultiMeshInstance3D).multimesh = one_mesh
+	elif emitter == null and what != null and what.material_override != null:
+		var box := BoxMesh.new()
+		box.size = Vector3.ONE * 0.002
+		one = MeshInstance3D.new()
+		(one as MeshInstance3D).mesh = box
+	if one != null:
+		one.material_override = what.material_override
+		one.cast_shadow = what.cast_shadow
+	return one
+
+
+## The material a thing is drawn with (its first, if its mesh has several)
+static func look_of(thing: GeometryInstance3D) -> Material:
+	if thing.material_override != null:
+		return thing.material_override
+	var many := thing as MultiMeshInstance3D
+	var mesh: Mesh = many.multimesh.mesh if many != null else thing.get("mesh")
+	return mesh.surface_get_material(0) if mesh != null else null
+
+
+## The amounts of anti-aliasing to draw in: the one in force last, and before it
+## those the picture may come to, once in a visit
+func _samples_to_draw(usual: int) -> Array[int]:
+	var all: Array[int] = []
+	var quality := ServiceLocator.get_service("PictureQuality") as PictureQuality
+	if quality != null:
+		for samples in quality.samples_ahead():
+			if samples != usual and samples not in _drawn_ahead:
+				all.append(samples)
+	all.append(usual)
+	_drawn_ahead.append_array(all)
+	return all
+
+
 # =============================================================================
 # THE PAGE
 # =============================================================================
+
+## The page measures frames for its test report, but only those of the game itself
+func _tell_playing() -> void:
+	var playing := GameStateManager.current_state == GameEnums.GameState.DESCENT and not is_waiting()
+	if _page != null and playing != _told_playing:
+		_told_playing = playing
+		_page.playing = playing
+
+
+## How much is drawn, and since when: the page notes the time
+func _tell_picture() -> void:
+	_page.picture = (ServiceLocator.get_service("PictureQuality") as PictureQuality).describe()
+
 
 ## Where the climber is, for the test report the page can copy
 func _tell_status() -> void:

@@ -371,8 +371,8 @@ func _can_see_subject_from(point: Vector3) -> bool:
 	return _sight_clear_of_trees(point, eye)
 
 
-## A tree's collider is its trunk; what hides the climber is its foliage, a
-## cone from the ground to the tree's height
+## A tree's collider is its trunk; what hides the climber is its foliage. (Boulders
+## and séracs stop the ray: they are as wide as their colliders)
 func _sight_clear_of_trees(from: Vector3, to: Vector3) -> bool:
 	var scatter: TerrainScatter = drone.terrain_service.scatter if drone.terrain_service != null else null
 	if scatter == null:
@@ -383,15 +383,8 @@ func _sight_clear_of_trees(from: Vector3, to: Vector3) -> bool:
 		# The climber may be standing under a tree: that is not the drone's doing
 		if point.distance_to(to) < 3.0:
 			break
-		for obj in scatter.get_objects_near(point, 4.0):
-			if not obj.is_tree() or obj.size <= 0.0:
-				continue
-			var above := point.y - obj.position.y
-			if above < 0.0 or above > obj.size:
-				continue
-			var foliage := maxf(obj.footprint, 1.0) * (1.0 - above / obj.size) + 0.75
-			if Vector2(point.x - obj.position.x, point.z - obj.position.z).length() < foliage:
-				return false
+		if scatter.is_in_branches(point, 0.75):
+			return false
 	return true
 
 

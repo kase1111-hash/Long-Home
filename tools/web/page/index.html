@@ -146,7 +146,7 @@ th:nth-child(n+2), td:nth-child(n+2) { width: 25%; }
       </section>
       <section>
         <h2>If something looks wrong</h2>
-        <p>The test report says which build, browser and graphics card you have, where you were on the mountain, and what the game said last. Copying it sends it nowhere.</p>
+        <p>The test report says which build, browser and graphics card you have, how smoothly the last half minute of play ran and what held it up, where you were on the mountain, and what the game said last. Copying it sends it nowhere.</p>
         <p class="said" id="last" hidden></p>
         <textarea id="report-text" aria-label="Test report" readonly hidden></textarea>
       </section>
@@ -163,7 +163,7 @@ th:nth-child(n+2), td:nth-child(n+2) { width: 25%; }
   </div>
 </main>
 <script>
-// What the page keeps an eye on for the test report: messages, errors, frames
+// What the page keeps an eye on for the test report: messages, errors, how long frames take
 const M = /*MANIFEST*/null;
 const el = id => document.getElementById(id);
 const store = {
@@ -176,7 +176,7 @@ const watch = (() => {
   const opened = Date.now();
   // Said by every browser about every game, or no concern of the player's
   const noise = /GL Driver Message|pointer ?lock|exited the lock|The AudioContext was not allowed/i;
-  let running = false, gpu = '', fps = 0, slowest = 0, frames = 0, gap = 0, before = 0, since = 0;
+  let running = false, gpu = '';
 
   function line(kind, text) {
     text = String(text == null ? '' : text).trim().slice(0, 500);
@@ -186,12 +186,52 @@ const watch = (() => {
     lines.push({ at: Date.now(), kind, text, times: 1 });
     if (lines.length > FIRST + LAST) lines.splice(FIRST, 1);
   }
-  const frame = now => {
-    if (before && !document.hidden) { gap = Math.max(gap, now - before); frames++; }
-    before = now;
-    if (now - since > 2000) { if (since) { fps = frames * 1000 / (now - since); slowest = gap; } since = now; frames = 0; gap = 0; }
-    requestAnimationFrame(frame);
+
+  // Frames of the descent being played: when each began, how long until the next, and how much of that the game's own
+  // work on this page took. The rest is the graphics card's, or spent waiting for the screen. The oldest are written over
+  const ROOM = 8192, begins = new Float64Array(ROOM), waits = new Float32Array(ROOM), works = new Float32Array(ROOM);
+  const ask = window.requestAnimationFrame.bind(window), pictures = [];
+  let count = 0, playing = false, counts = false, before = 0, worked = 0, work = 0;
+  function measure() {
+    window.requestAnimationFrame = f => ask(now => {
+      if (now > before) {
+        if (counts) { const i = count++ % ROOM; begins[i] = before; waits[i] = now - before; works[i] = worked; }
+        before = now; work = worked; worked = 0; counts = playing;
+      }
+      const began = performance.now();
+      f(now);
+      worked += performance.now() - began;
+    });
+  }
+  // How often the screen shows a new picture is seen while the page has nothing else to do
+  const paces = [];
+  let last = 0;
+  const pace = () => {
+    const sorted = [...paces].sort((a, b) => a - b), usual = sorted[sorted.length >> 2];
+    return sorted.length >= 20 && sorted[sorted.length >> 1] < usual * 1.2 ? usual : undefined;      // else the page was busy
   };
+  const look = now => { if (last && now > last) paces.push(now - last); last = now; if (!running && paces.length < 120) ask(look); };
+  ask(look);
+
+  const clock = t => new Date(t).toISOString().slice(11, 19), when = t => clock(Date.now() - performance.now() + t), ms = n => Math.round(n) + ' ms';
+  function frames() {
+    let from = count, time = 0, work = 0;
+    while (from > Math.max(0, count - ROOM) && time < 30000) { from--; time += waits[from % ROOM]; work += works[from % ROOM]; }
+    const n = count - from, screen = pace();
+    if (n < 20) return ['Play: nothing measured yet'];
+    // (Cheap, because it is also worked out while the game is being played: see beat)
+    const wait = new Float32Array(n), own = new Float32Array(n), longest = [], part = (list, p) => list[Math.min(n - 1, Math.floor(p * n))];
+    for (let i = 0; i < n; i++) {
+      const k = (from + i) % ROOM;
+      wait[i] = waits[k]; own[i] = works[k];
+      if (longest.length < 4 || waits[k] > waits[longest[3]]) { longest[Math.min(longest.length, 3)] = k; longest.sort((a, b) => waits[b] - waits[a]); }
+    }
+    wait.sort(); own.sort(); longest.sort((a, b) => begins[a] - begins[b]);
+    const fps = n * 1000 / time, enough = Math.min(60, screen ? 1000 / screen : 60);
+    return ['Play: ' + fps.toFixed(0) + ' frames a second over the last ' + Math.round(time / 1000) + ' s of play, until ' + when(begins[(count - 1) % ROOM]) + (screen ? '; the screen shows ' + Math.round(1000 / screen) : ''),
+      'Waits: ' + ms(part(wait, .5)) + ' usually, 95 in 100 within ' + ms(part(wait, .95)) + '; the longest ' + longest.map(i => ms(waits[i]) + ' at ' + when(begins[i]) + ' (own work ' + Math.round(works[i]) + ')').join(', '),
+      'Own work: ' + part(own, .5).toFixed(1) + ' ms of a frame usually, 95 in 100 within ' + part(own, .95).toFixed(1) + ' ms: ' + (fps >= enough * .92 ? 'it keeps up' : work > time * .7 ? 'the processor is the limit' : 'the graphics card is the limit')];
+  }
   function graphics() {
     if (gpu) return gpu;
     try {
@@ -206,10 +246,10 @@ const watch = (() => {
     return ['Long Home ' + M.version + ', build ' + M.commit + ' of ' + M.date + ', Godot ' + M.godot,
       'Now: ' + new Date().toISOString() + ', ' + Math.round((Date.now() - opened) / 1000) + ' s after the page was opened',
       'Game: ' + (window.longHome.status || (running ? 'starting' : 'not started')),
-      'Page: ' + fps.toFixed(0) + ' frames a second, longest wait ' + Math.round(slowest) + ' ms, script memory ' + memory,
+      ...frames(), 'Picture:', ...pictures.map(p => '  since ' + clock(p.at) + ' ' + p.text).reverse(),
       'Screen: ' + innerWidth + 'x' + innerHeight + ' at ' + devicePixelRatio + ', game drawn at ' + c.width + 'x' + c.height,
-      'Graphics: ' + graphics(), 'Browser: ' + navigator.userAgent, 'Messages:',
-      ...lines.map(l => '  ' + new Date(l.at).toISOString().slice(11, 19) + ' ' + (l.kind === 'log' ? '' : l.kind.toUpperCase() + ' ') + l.text + (l.times > 1 ? ' (' + l.times + ' times)' : ''))].join('\n');
+      'Graphics: ' + graphics(), 'Browser: ' + navigator.userAgent + ', script memory ' + memory, 'Messages:',
+      ...lines.map(l => '  ' + clock(l.at) + ' ' + (l.kind === 'log' ? '' : l.kind.toUpperCase() + ' ') + l.text + (l.times > 1 ? ' (' + l.times + ' times)' : ''))].join('\n');
   }
   for (const kind of ['error', 'warn']) {
     const say = console[kind];
@@ -220,17 +260,19 @@ const watch = (() => {
 
   // A tab that dies tells nobody: the last report is kept, and offered by the next visit
   const beat = open => { if (running) store.set(SESSION, JSON.stringify({ open, text: report() })); };
-  let last = null;
-  try { last = JSON.parse(store.get(SESSION)); } catch (e) {}
+  let kept = null;
+  try { kept = JSON.parse(store.get(SESSION)); } catch (e) {}
   store.drop(SESSION);
   setInterval(() => { if (!document.hidden) beat(true); }, 5000);
-  document.addEventListener('visibilitychange', () => beat(!document.hidden));
+  document.addEventListener('visibilitychange', () => { counts = false; beat(!document.hidden); });
   addEventListener('pagehide', () => beat(false));
 
   let stopped = () => {};
   return {
-    line, report, lost: last && last.open ? last.text : '',
-    start() { running = true; graphics(); requestAnimationFrame(frame); },
+    line, report, lost: kept && kept.open ? kept.text : '', pace, work: () => work,
+    start() { running = true; graphics(); measure(); },
+    playing(on) { playing = on; },
+    picture(text) { if (!pictures.length || pictures[pictures.length - 1].text !== text) pictures.push({ at: Date.now(), text }); if (pictures.length > 6) pictures.shift(); },
     onStop(f) { stopped = why => { if (!running) return; running = false; store.drop(SESSION); f(why); }; },
     stop: why => stopped(why),
   };
@@ -250,6 +292,12 @@ window.longHome = (() => {
     get status() { return status; },
     set status(text) { status = String(text); first(); first = () => {}; },
     onFirstStatus(f) { first = f; },
+    // For the test report: whether frames belong to a descent being played, and how much is drawn
+    set playing(on) { watch.playing(on); },
+    set picture(text) { watch.picture(String(text)); },
+    get pace() { return watch.pace(); },
+    // How long the frame before this one kept the page busy (milliseconds)
+    get work() { return watch.work(); },
     leave,
     listen(onHidden, onShown) { hidden = onHidden; shown = onShown; },
     keepRun(text) { return store.set(RUN, text); },

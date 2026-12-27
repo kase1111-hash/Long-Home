@@ -12,7 +12,8 @@ extends Node
 ##   settings.set_value("volume_ambient", 0.5)     # applied and saved
 ##   settings.changed.connect(_on_setting_changed) # (key, value)
 ##
-## Sound levels and the display are applied here. Things that live in the
+## Sound levels and the display are applied here; what the picture is made of, by
+## PictureQuality, which also finds the automatic one. Things that live in the
 ## world (the climber's camera) read their settings themselves and follow
 ## the changed signal, because they come and go with each descent.
 ##
@@ -43,8 +44,11 @@ const DEFAULTS := {
 	# Display
 	"fullscreen": false,
 	"vsync": true,
+	"picture": 0,            # PictureQuality.Choice: 0 automatic, 1 low, 2 medium, 3 high, 4 own
+	# The parts of an own picture (PICTURE_PARTS), which count only with that choice
 	"antialiasing": 2,       # Viewport.MSAA: 0 off, 1 2x, 2 4x, 3 8x
 	"render_scale": 1.0,     # 3D resolution, 0.5-1
+	"picture_detail": 2,     # PictureQuality.Detail: 0 low, 1 medium, 2 high
 	"show_timer": false,     # The run timer on the HUD and the resolution screen
 	# Camera
 	"mouse_sensitivity": 1.0,  # multiplier, 0.25-3
@@ -60,12 +64,18 @@ const LIMITS := {
 	"volume_climber": Vector2(0.0, 1.0),
 	"volume_effects": Vector2(0.0, 1.0),
 	"volume_interface": Vector2(0.0, 1.0),
+	"picture": Vector2(0, 4),
 	"antialiasing": Vector2(0, 3),
 	"render_scale": Vector2(0.5, 1.0),
+	"picture_detail": Vector2(0, 2),
 	"mouse_sensitivity": Vector2(0.25, 3.0),
 	"stick_sensitivity": Vector2(0.25, 3.0),
 	"camera_sway": Vector2(0.0, 1.0),
 }
+
+## What a picture is made of. Changing one of them makes the picture the player's
+## own (PictureQuality.Choice.OWN)
+const PICTURE_PARTS: Array[String] = ["antialiasing", "render_scale", "picture_detail"]
 
 ## Which group of sounds each volume setting turns (AudioService.set_user_volume)
 const VOLUME_GROUPS := {
@@ -85,6 +95,11 @@ const SAVE_DELAY := 0.4
 ## touches the settings of whoever runs them.
 var settings_path: String = SETTINGS_PATH
 var persist: bool = true
+
+## What the automatic picture found out about this computer (PictureQuality): its
+## step, -1 before it has looked, and how many good descents until it tries more
+var picture_step: int = -1
+var picture_rest: int = 0
 
 var _values: Dictionary = {}
 var _save_in: float = -1.0
@@ -160,11 +175,17 @@ func set_value(key: String, value: Variant) -> void:
 		push_warning("[GameSettings] No such setting: %s" % key)
 		return
 	var cleaned: Variant = _clean(key, value)
-	if _values.get(key) == cleaned:
+	if key in PICTURE_PARTS or (key == "picture" and cleaned == PictureQuality.Choice.OWN):
+		_make_picture_own()
+	_put(key, cleaned)
+
+
+func _put(key: String, value: Variant) -> void:
+	if _values.get(key) == value:
 		return
-	_values[key] = cleaned
+	_values[key] = value
 	_apply(key)
-	changed.emit(key, cleaned)
+	changed.emit(key, value)
 	if persist:
 		_save_in = SAVE_DELAY
 
@@ -172,7 +193,34 @@ func set_value(key: String, value: Variant) -> void:
 ## Put settings back to their fresh-install values (all of them, or the keys given)
 func reset(keys: Array = []) -> void:
 	for key in (DEFAULTS.keys() if keys.is_empty() else keys):
-		set_value(str(key), DEFAULTS.get(str(key)))
+		_put(str(key), DEFAULTS.get(str(key)))
+	if keys.is_empty() or "picture" in keys:
+		keep_picture(-1, 0)
+		var quality := ServiceLocator.get_service("PictureQuality") as PictureQuality
+		if quality != null:
+			quality.forget()
+
+
+## An own picture begins as the one that is drawn now, so that changing one part
+## of it changes nothing else
+func _make_picture_own() -> void:
+	var quality := ServiceLocator.get_service("PictureQuality") as PictureQuality
+	if quality == null or int(get_value("picture")) == PictureQuality.Choice.OWN:
+		return
+	var now := quality.in_force()
+	for part in PICTURE_PARTS:
+		_put(part, _clean(part, now[part]))
+	_put("picture", PictureQuality.Choice.OWN)
+
+
+## Remember what the automatic picture found out
+func keep_picture(step: int, rest: int) -> void:
+	if step == picture_step and rest == picture_rest:
+		return
+	picture_step = step
+	picture_rest = rest
+	if persist:
+		_save_in = SAVE_DELAY
 
 
 func is_default(key: String) -> bool:
@@ -296,6 +344,8 @@ func _clean_bindings(saved: Variant) -> Dictionary:
 func load_settings() -> void:
 	_values = DEFAULTS.duplicate()
 	_bindings = ControlsMap.defaults()
+	picture_step = -1
+	picture_rest = 0
 	if not FileAccess.file_exists(settings_path):
 		return
 	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(settings_path))
@@ -308,6 +358,17 @@ func load_settings() -> void:
 		if (parsed as Dictionary).has(key):
 			_values[key] = _clean(key, parsed[key])
 	_bindings = _clean_bindings((parsed as Dictionary).get("bindings"))
+	var found: Variant = (parsed as Dictionary).get("picture_found")
+	if found is Dictionary:
+		picture_step = _whole(found.get("step"), -1, PictureQuality.STEPS.size() - 1, -1)
+		picture_rest = _whole(found.get("rest"), 0, PictureQuality.REST, 0)
+
+
+## A whole number out of a file, inside its range
+func _whole(value: Variant, from: int, to: int, fallback: int) -> int:
+	if not (value is int or value is float) or not is_finite(float(value)):
+		return fallback
+	return clampi(int(value), from, to)
 
 
 func save_settings() -> bool:
@@ -320,6 +381,8 @@ func save_settings() -> bool:
 		return false
 	var data := _values.duplicate()
 	data["bindings"] = _bindings
+	if picture_step >= 0:
+		data["picture_found"] = {"step": picture_step, "rest": picture_rest}
 	file.store_string(JSON.stringify(data, "\t"))
 	return true
 
@@ -346,10 +409,10 @@ func _apply(key: String) -> void:
 			if _has_window():
 				DisplayServer.window_set_vsync_mode(
 					DisplayServer.VSYNC_ENABLED if bool(get_value(key)) else DisplayServer.VSYNC_DISABLED)
-		"antialiasing":
-			get_tree().root.msaa_3d = int(get_value(key)) as Viewport.MSAA
-		"render_scale":
-			get_tree().root.scaling_3d_scale = float(get_value(key))
+		"picture", "antialiasing", "render_scale", "picture_detail":
+			var quality := ServiceLocator.get_service("PictureQuality") as PictureQuality
+			if quality != null:
+				quality.apply()
 
 
 ## Fullscreen on, or back to a window. Off leaves the window as the player has

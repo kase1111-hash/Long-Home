@@ -85,6 +85,7 @@ var voice_player: AudioStreamPlayer3D
 # =============================================================================
 
 func _ready() -> void:
+	DrawnMotion.moves_with_ticks(self)
 	_setup_audio()
 	_setup_visuals()
 
@@ -222,7 +223,7 @@ func demonstrate_slide() -> void:
 	var slide_end := slide_start + Vector3(0, -5, 15)
 
 	# Animate slide movement
-	var tween := create_tween()
+	var tween := create_tween().set_process_mode(Tween.TWEEN_PROCESS_PHYSICS)
 	tween.tween_property(self, "global_position", slide_end, slide_demo_duration)
 	tween.tween_callback(_complete_demonstration)
 
@@ -281,7 +282,7 @@ func trigger_accident() -> void:
 	var fall_direction := Vector3(randf_range(-1, 1), -1, randf_range(-1, 1)).normalized()
 	var fall_distance := 50.0
 
-	var fall_tween := create_tween()
+	var fall_tween := create_tween().set_process_mode(Tween.TWEEN_PROCESS_PHYSICS)
 	fall_tween.tween_property(
 		self,
 		"global_position",

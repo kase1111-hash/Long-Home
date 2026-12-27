@@ -161,7 +161,7 @@ static func describe(type: String, details: Dictionary, is_incident: bool) -> St
 		"probe":
 			return "Probed a hidden crevasse" if details.get("hollow", false) else ""
 		"obstacle_impact":
-			return "Hit a %s" % ("boulder" if str(details.get("object", "tree")) == "boulder" else "tree")
+			return "Hit a %s" % TerrainScatter.noun_for(str(details.get("object", "tree")))
 	# An incident nobody wrote a line for still happened; a decision without
 	# one (the camera director logs its own) says nothing to the climber
 	if is_incident and not type.is_empty():

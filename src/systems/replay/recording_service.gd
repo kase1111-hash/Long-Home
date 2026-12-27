@@ -455,9 +455,19 @@ func _now() -> float:
 	return run.real_time_elapsed if run != null else 0.0
 
 
+## Who moves with the physics ticks is, in any picture, where the last tick left
+## them: some time ago, now less, now more. Kept with the time of the picture, a
+## steady run would be a jerky one in the replay.
+func _time_of_last_tick() -> float:
+	var ago := clampf(Engine.get_physics_interpolation_fraction(), 0.0, 1.0) * get_physics_process_delta_time()
+	var frames := current_recording.frames
+	var earliest := current_recording.start_time if frames.is_empty() else frames[-1].timestamp + 0.001
+	return maxf(_now() - ago, earliest)
+
+
 func _record_frame(is_keyframe: bool) -> void:
 	var frame := RecordedFrame.new()
-	frame.timestamp = _now()
+	frame.timestamp = _time_of_last_tick()
 	frame.is_keyframe = is_keyframe
 
 	# Player state
