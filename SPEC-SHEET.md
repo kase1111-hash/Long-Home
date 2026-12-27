@@ -242,9 +242,9 @@ time for a given peak.
   a thick one nearly always holds. Afternoon warmth doubles it and cold eases it. Skis (x0.35)
   and lying in a glissade (x0.5) spread the load.
 - **The fall.** A collapse carves a 7 m stretch of the crevasse open, down to the debris below
-  (4-8.5 m), and the climber falls in under real physics. The landing is soft debris, but an
-  injury is likely. The walls hold whoever is down there: no slips or slides. It is a
-  `crevasse_fall` incident and costs style.
+  (4-8.5 m), and the climber falls in under real physics. The landing is the bridge's own soft
+  debris, but about half of the falls hurt. The walls hold whoever is down there: no slips or
+  slides. It is a `crevasse_fall` incident and costs style.
 - **Climbing out.** With an axe in hand and crampons on, pushing against a wall front-points out
   at about 0.22 m/s (real time), at a fatigue cost per metre. At the top the climber goes on over
   the rounded edge, faster the flatter it gets, to the first place 1.4-6 m from the slot where

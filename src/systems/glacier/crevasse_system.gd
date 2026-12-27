@@ -136,14 +136,18 @@ func _on_run_ended(_run: RunContext, _outcome: GameEnums.ResolutionType) -> void
 
 func _reset() -> void:
 	_release_climb()
-	in_crevasse = null
+	_out_of_the_slot()
 	probe_timer = -1.0
-	trapped_time = 0.0
-	_told_trapped = false
 	for hole in _probe_holes:
 		if is_instance_valid(hole):
 			hole.queue_free()
 	_probe_holes.clear()
+
+
+func _out_of_the_slot() -> void:
+	in_crevasse = null
+	trapped_time = 0.0
+	_told_trapped = false
 
 
 func _resolve() -> bool:
@@ -157,9 +161,13 @@ func _resolve() -> bool:
 func _physics_process(delta: float) -> void:
 	if GameStateManager.current_state != GameEnums.GameState.DESCENT or not GameStateManager.is_run_active():
 		return
-	if not _resolve() or terrain_service.glacier == null:
+	if not _resolve():
 		return
 	var glacier := terrain_service.glacier
+	if glacier == null:
+		# (they may have been down a slot of the mountain before this one)
+		_out_of_the_slot()
+		return
 
 	if climbing:
 		_update_climb(delta)
@@ -173,10 +181,7 @@ func _physics_process(delta: float) -> void:
 	if slot != null and not slot.is_bridged_at(flat) and pos.y < slot.lip_height_at(flat) - IN_SLOT_DEPTH:
 		_update_in_slot(slot, flat, delta)
 		return
-	if in_crevasse != null:
-		in_crevasse = null
-		trapped_time = 0.0
-		_told_trapped = false
+	_out_of_the_slot()
 
 	if slot != null and slot.is_bridged_at(flat) and player.is_on_floor():
 		_check_bridge(slot, flat, delta)
@@ -193,7 +198,7 @@ func collapse_hazard(slot: GlacierField.Crevasse) -> float:
 
 
 func _check_bridge(slot: GlacierField.Crevasse, flat: Vector2, delta: float) -> void:
-	if player.current_state == GameEnums.PlayerMovementState.ROPING:
+	if player.current_state == GameEnums.PlayerMovementState.ROPING or player.held_by != null:
 		return
 	var chance := 1.0 - exp(-collapse_hazard(slot) * delta)
 	if _rng.randf() < chance:
@@ -254,7 +259,8 @@ func _update_in_slot(slot: GlacierField.Crevasse, flat: Vector2, delta: float) -
 		trapped_time = 0.0
 		_told_trapped = false
 		EventBus.record_decision("in_crevasse", {"depth": slot.lip_height_at(flat) - player.global_position.y})
-	if player.current_state == GameEnums.PlayerMovementState.INCAPACITATED:
+	# Too badly hurt, or in the grip of an avalanche: there is nothing they can do
+	if player.current_state == GameEnums.PlayerMovementState.INCAPACITATED or player.held_by != null:
 		return
 	# Between the walls there is nothing to hold on to
 	if player.is_clinging() and player.get_height_above_terrain() > CLING_REACH \
@@ -470,6 +476,8 @@ func _skate_down(delta: float) -> void:
 	player.global_position = _place_on_the_way()
 	player.velocity = Vector3.ZERO
 	if climb_progress <= 0.0:
+		# (onto whatever an avalanche has left there meanwhile)
+		player.global_position.y = maxf(player.global_position.y, terrain_service.get_height_at(player.global_position) + CLEARANCE)
 		_release_climb()
 		player.change_state(GameEnums.PlayerMovementState.STANDING)
 

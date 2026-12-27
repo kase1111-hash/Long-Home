@@ -278,7 +278,10 @@ func _check_live(terrain: Object) -> void:
 
 	await _check_falls(terrain, system, player)
 	await _check_skating(system, player)
+	await _check_debris_in_the_slot(terrain, system, player)
 	await _check_steep_side(terrain, system, player)
+	await _check_held(system, player)
+	await _check_another_mountain(terrain, system, player)
 
 	# --- Without axe and crampons: trapped until rescued
 	var open = _gentle_crevasse(terrain, false)
@@ -380,6 +383,7 @@ func _push(system: Object, player: CharacterBody3D, side: Vector2) -> bool:
 func _check_falls(terrain: Object, system: Object, player: CharacterBody3D) -> void:
 	var falls := 0
 	var hung := 0
+	var on_ice := 0
 	var restless := 0
 	var refused := 0
 	for slot in terrain.glacier.crevasses:
@@ -395,6 +399,8 @@ func _check_falls(terrain: Object, system: Object, player: CharacterBody3D) -> v
 			await physics_frame
 		if player.get_height_above_terrain() > 1.3:
 			hung += 1
+		if player.current_cell == null or player.current_cell.surface_type == ICE:
+			on_ice += 1
 		for _f in range(60):
 			await physics_frame
 			if player.current_state in [_enums.PlayerMovementState["FALLING"], _enums.PlayerMovementState["SLIDING"]]:
@@ -406,6 +412,7 @@ func _check_falls(terrain: Object, system: Object, player: CharacterBody3D) -> v
 			refused += 1
 		system._release_climb()
 	_expect(falls == 6 and hung == 0, "a climber whose bridge gives way falls to the bottom (%d of %d hang in the air)" % [hung, falls])
+	_expect(on_ice == 0, "onto what is left of the bridge, not onto ice (%d on ice)" % on_ice)
 	_expect(restless == 0, "and lies where they land (%d go on sliding and falling)" % restless)
 	_expect(refused == 0, "pushing against a wall starts the climb (%d times it does not)" % refused)
 
@@ -445,6 +452,60 @@ func _check_skating(system: Object, player: CharacterBody3D) -> void:
 	_expect(up > 1.5 and absf(down) < 0.8 and seconds < 4.0 and player.is_grounded and player.body_state.injuries.is_empty(),
 		"a climber whose points skate is back at the bottom (from %.1f m up to %.1f m, in %.1f s)" % [up, down, seconds])
 	_expect(behind > 0.5 and behind < 1.5, "and their body with them (hips %.1f m over where they are at most)" % behind)
+
+
+## An avalanche fills the slot under a climber on the wall. Points that skate then
+## bring them down on top of the debris, and they can start again from there
+func _check_debris_in_the_slot(terrain: Object, system: Object, player: CharacterBody3D) -> void:
+	var slot: Object = system.in_crevasse
+	if slot == null:
+		_expect(false, "a climber at the bottom of a crevasse, for the debris")
+		return
+	var flat := Vector2(player.global_position.x, player.global_position.z)
+	var along: Vector2 = slot.direction_at(flat)
+	var side := Vector2(-along.y, along.x)
+	system.start_climb(slot, flat, side)
+	Input.action_press("move_forward")
+	for _f in range(1500):
+		await physics_frame
+		if system.climb_progress > 0.6:
+			break
+	Input.action_release("move_forward")
+	terrain.edit_heights(flat, 4.0, func(_at: Vector2) -> float: return 1.2)
+	system._slip_back()
+	for _f in range(300):
+		await physics_frame
+		if not system.climbing:
+			break
+	var lowest := INF
+	for _f in range(30):
+		await physics_frame
+		lowest = minf(lowest, player.global_position.y - terrain.get_height_at(player.global_position))
+	_expect(not system.climbing and lowest > -0.1, "debris in the slot: they come down on top of it (%.2f m over it at least)" % lowest)
+	_expect(await _push(system, player, side) or await _push(system, player, -side), "and can climb again from there")
+	system._release_climb()
+
+
+## Someone else has hold of the climber (an avalanche): no climbing out of its grip
+func _check_held(system: Object, player: CharacterBody3D) -> void:
+	_expect(system.in_crevasse != null, "a climber in a crevasse, for an avalanche to catch")
+	var along: Vector2 = system.in_crevasse.direction_at(Vector2(player.global_position.x, player.global_position.z)) if system.in_crevasse != null else Vector2.UP
+	var side := Vector2(-along.y, along.x)
+	player.held_by = self
+	_expect(not await _push(system, player, side) and not await _push(system, player, -side) and player.held_by == self,
+		"held by an avalanche, a climber does not climb the wall")
+	player.held_by = null
+
+
+## The next mountain has no glacier: nobody is in a crevasse there
+func _check_another_mountain(terrain: Object, system: Object, player: CharacterBody3D) -> void:
+	_expect(player.is_in_crevasse(), "a climber in a crevasse, to be put on another mountain")
+	var glacier: Object = terrain.glacier
+	terrain.glacier = null
+	for _f in range(2):
+		await physics_frame
+	_expect(not player.is_in_crevasse(), "on a mountain without a glacier they are not in it any more")
+	terrain.glacier = glacier
 
 
 ## Where only one wall leads to a place that can be held, the climber is told

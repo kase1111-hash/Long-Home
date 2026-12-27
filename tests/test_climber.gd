@@ -57,6 +57,7 @@ func _run() -> void:
 	_check_feet()
 	_check_turns()
 	_check_edge()
+	_check_ground_gone()
 	_check_random()
 	_check_pause()
 	_check_recording()
@@ -632,6 +633,34 @@ func _check_edge() -> void:
 		var name_of_it := "over an edge" if aslant == 0.0 else "over an edge aslant"
 		_expect(knee_hop < 0.45, "%s: no knee flies (%.2f m in a frame at most)" % [name_of_it, knee_hop])
 		_expect(foot_up < -0.1, "%s: no foot stays up beside the hips (%.2f m under them at least)" % [name_of_it, -foot_up])
+	_player.set("terrain_service", null)
+	terrain.free()
+
+
+## A replay runs on the mountain as the run left it. Where a snow bridge has gone
+## since, the climber still walks over it; a fall into the slot is one
+func _check_ground_gone() -> void:
+	var source := GDScript.new()
+	source.source_code = "extends TerrainService\n" \
+			+ "func has_terrain_at(_at: Vector3) -> bool: return true\n" \
+			+ "func get_height_at(at: Vector3) -> float: return -5.0 * smoothstep(0.0, 1.3, -at.z)\n"
+	source.reload()
+	var terrain: Node = source.new()
+	_stand_on(0.0)
+	_player.set("gear_state", _gear_script.call("create_standard_loadout"))
+	_player.set("terrain_service", terrain)
+	_player.global_position = Vector3(0.0, 0.0, 1.5)
+	_sense.call("reset")
+	var lowest := INF
+	var foot := INF
+	for i in 180:
+		_step(_activity("ON_FOOT"), 0.0, Vector3(0.0, 0.0, -1.2))
+		if _player.global_position.z < -1.0:
+			lowest = minf(lowest, (_rig.call("joint", &"Hips") as Vector3).y)
+			foot = minf(foot, minf((_rig.call("sole", 0) as Transform3D).origin.y, (_rig.call("sole", 1) as Transform3D).origin.y))
+	_expect(lowest > 0.7 and foot > -0.15, "over a bridge that has gone since, a replay shows them walking (hips %.2f, soles %.2f m at the lowest)" % [lowest, foot])
+	_step(_activity("FALL"), 0.1, Vector3(0.0, -2.0, 0.0))
+	_expect((_sense.get("height") as float) > 4.0, "and falling into the slot that is there (%.1f m to the bottom)" % (_sense.get("height") as float))
 	_player.set("terrain_service", null)
 	terrain.free()
 

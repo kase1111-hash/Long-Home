@@ -103,10 +103,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   says so.
 - **Into a crevasse, for real.** At about half of the bridges the climber did not fall when the
   snow gave way, but hung in the air and sank for up to ten seconds; at the bottom many went on
-  sliding and falling on the spot. They now drop, and lie where they land. (So more of the falls
-  hurt.) Pushing against a wall always starts the climb: at about one fall in seven it did not.
+  sliding and falling on the spot. They now drop, and lie where they land, on the soft debris of the
+  bridge: most of the bottom counted as bare ice. (Half of the falls hurt, as before.) Pushing
+  against a wall always starts the climb: at about one fall in seven it did not.
 - **A climber whose points skate** on a crevasse's wall is back at the bottom in a moment, instead
-  of hanging in the air.
+  of hanging in the air, and on top of the snow if an avalanche has filled the slot meanwhile.
+- A climber an avalanche had caught in a crevasse could climb out of its grip, and be buried while
+  walking about on the snow.
+- In a browser, a run that ended in a crevasse could leave the next one, on a mountain without a
+  glacier, unable to slip or to be saved.
+- A replay showed the climber at the bottom of a crevasse before its bridge had broken.
 - **Out of an avalanche and through the mountain.** When a slide came to rest where a climber
   stood who had got out of it, its debris raised the ground over them, and they fell under it to
   their death. They are now lifted onto the debris.

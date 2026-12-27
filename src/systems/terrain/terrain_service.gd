@@ -102,6 +102,10 @@ const MAX_RESTORED_DELTA := 200.0
 ## How far round an opened crevasse the cliff distances are refreshed (metres)
 const CLIFF_UPDATE_RADIUS := 45.0
 
+## In a slot whose bridge has fallen: from this far below the lip (metres) it is
+## the bridge's debris, above it the walls. Bridges fall at least 4 m.
+const BRIDGE_DEBRIS_DEPTH := 2.5
+
 ## Current mountain manifest (loaded from DEM files)
 var current_manifest: Dictionary = {}
 
@@ -633,8 +637,9 @@ func _apply_glacier_surface(cell: TerrainCell) -> void:
 		return
 	var crevasse := glacier.crevasse_at(p, 1.2)
 	if crevasse != null and not crevasse.is_bridged_at(p):
-		# A slot: blue ice walls; a fallen bridge leaves soft debris at the bottom
-		var debris := crevasse.bridged and cell.slope_angle < 35.0
+		# A slot: blue ice walls; a fallen bridge leaves soft debris at the bottom.
+		# (By the depth: the slope of a cell down there takes in the walls beside it)
+		var debris := crevasse.bridged and crevasse.lip_height_at(p) - cell.elevation > BRIDGE_DEBRIS_DEPTH
 		cell.surface_type = GameEnums.SurfaceType.SNOW_SOFT if debris else GameEnums.SurfaceType.ICE
 	elif cell.elevation < glacier.ela_elevation or cell.slope_angle > 40.0:
 		cell.surface_type = GameEnums.SurfaceType.ICE

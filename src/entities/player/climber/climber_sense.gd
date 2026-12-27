@@ -53,6 +53,9 @@ const JAMMED := 128
 const TAKING_OFF := 256
 const ONTO_SKIS := 512
 
+## With both feet on the ground, or as good as
+const ON_THE_GROUND := [Activity.ON_FOOT, Activity.REST, Activity.GEAR, Activity.DIG_PIT]
+
 ## ANCHOR's amount up to here: the anchor is set; and up to here: it is tested.
 ## After that the rope is threaded.
 const ANCHOR_MADE := 0.55
@@ -117,6 +120,9 @@ var downhill := Vector3.ZERO
 var surface: GameEnums.SurfaceType = GameEnums.SurfaceType.SNOW_FIRM
 ## Metres the origin (which is where the soles would be) is above the ground
 var height := 0.0
+## In a replay: the ground they stood on then is gone or buried by now (a snow
+## bridge that broke later, an avalanche's debris)
+var ground_changed := false
 
 var footwear: GameEnums.Footwear = GameEnums.Footwear.BOOTS
 ## What is carried and not broken: one bit for every GameEnums.GearType, see
@@ -215,9 +221,9 @@ func to_world(model: Vector3) -> Vector3:
 func ground_at(model: Vector3) -> float:
 	var world := place * model
 	var terrain := player.terrain_service
-	if is_instance_valid(terrain) and terrain.has_terrain_at(world):
+	if not ground_changed and is_instance_valid(terrain) and terrain.has_terrain_at(world):
 		return terrain.get_height_at(world) - place.origin.y
-	# No mountain here (a test, a picture): the slope as it was last seen
+	# No such ground here (any more; or a test, a picture): the slope as last seen
 	return -height - (normal.x * model.x + normal.z * model.z) / maxf(normal.y, 0.1)
 
 
@@ -273,9 +279,19 @@ func _moving_at() -> Vector3:
 
 
 func _read_ground() -> void:
+	var terrain := player.terrain_service
+	height = 0.0
+	if is_instance_valid(terrain) and terrain.has_terrain_at(place.origin):
+		height = place.origin.y - terrain.get_height_at(place.origin)
+	# A replay runs on the mountain as the run left it
+	ground_changed = puppet and has_record and (recorded.x & 0xFF) in ON_THE_GROUND and absf(height) > 0.5
+	if ground_changed:
+		height = 0.0
 	var cell := player.current_cell
 	var up := Vector3.UP
-	if cell != null:
+	if ground_changed:
+		up = Vector3.UP if jumped else _cell_normal
+	elif cell != null:
 		surface = cell.surface_type
 		if cell.normal.y > 0.05:
 			up = cell.normal.normalized()
@@ -285,10 +301,6 @@ func _read_ground() -> void:
 	slope = acos(clampf(_cell_normal.y, -1.0, 1.0))
 	downhill = Vector3(normal.x, 0.0, normal.z)
 	downhill = downhill.normalized() if downhill.length_squared() > 0.0004 else Vector3.ZERO
-	var terrain := player.terrain_service
-	height = 0.0
-	if is_instance_valid(terrain) and terrain.has_terrain_at(place.origin):
-		height = place.origin.y - terrain.get_height_at(place.origin)
 
 
 func _read_condition() -> void:
