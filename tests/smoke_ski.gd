@@ -78,12 +78,20 @@ func _run() -> void:
 		var clear := true
 		var at: Vector3 = cell.position
 		var below: Object = cell
-		for _step in range(8):
-			at += below.slope_direction * 6.0
+		# The skis come round to within 15 degrees of the fall line, so the skier
+		# may end up a good way to either side of it
+		for step in range(1, 25):
+			at += below.slope_direction * 2.0
 			below = terrain.get_cell_at(at)
-			if below == null or below.slope_angle < 12.0 or below.slope_angle > 33.0 or not int(below.surface_type) in snow \
-					or _is_something_in_the_way(terrain, at):
+			if below == null or _is_something_in_the_way(terrain, at):
 				clear = false
+				break
+			var aside: Vector3 = Vector3.UP.cross(below.slope_direction) * (2.0 + 0.6 * float(step))
+			for out: float in [-1.0, -0.5, 0.0, 0.5, 1.0]:
+				var ground: Object = terrain.get_cell_at(at + aside * out)
+				if ground == null or ground.slope_angle < 12.0 or ground.slope_angle > 33.0 or not int(ground.surface_type) in snow:
+					clear = false
+			if not clear:
 				break
 		if clear:
 			best = cell
@@ -169,7 +177,7 @@ func _run() -> void:
 
 
 ## Does a tree or a boulder stand within reach of a place on the run? The run
-## is looked at every 6 m
+## is looked at every 2 m
 func _is_something_in_the_way(terrain: Object, at: Vector3) -> bool:
 	for obj in terrain.scatter.get_objects_near(at, 10.0):
 		if obj.collider_radius > 0.0 and obj.distance_to(Vector2(at.x, at.z)) < obj.collider_radius + 4.0:

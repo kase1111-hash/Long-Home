@@ -99,11 +99,12 @@ func _run() -> void:
 	var best: Object = null
 	for cell in cells:
 		var clear := true
-		# (down the fall line, which bends round ribs and knolls)
+		# (down the fall line, which bends round ribs and knolls, and clear of
+		# trees and boulders)
 		var below: Vector3 = cell.position
-		for _step in range(6):
+		for _step in range(8):
 			below += terrain.get_slope_direction_at(below) * 5.0
-			if terrain.get_slope_at(below) < 29.0:
+			if terrain.get_slope_at(below) < (29.0 if _step < 6 else 20.0) or _is_something_in_the_way(terrain, below):
 				clear = false
 				break
 		if clear:
@@ -172,6 +173,15 @@ func _run() -> void:
 	_expect(_state_manager.current_state == int(states["DESCENT"]), "the run carries on")
 	print("[smoke_slide] movement states: %s" % str(_states))
 	_finish("")
+
+
+## Does a tree or a boulder stand within reach of a place on the run? The run
+## is looked at every 5 m
+func _is_something_in_the_way(terrain: Object, at: Vector3) -> bool:
+	for obj in terrain.scatter.get_objects_near(at, 9.0):
+		if obj.collider_radius > 0.0 and obj.distance_to(Vector2(at.x, at.z)) < obj.collider_radius + 3.5:
+			return true
+	return false
 
 
 func _tap(action: String) -> void:

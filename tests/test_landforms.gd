@@ -4,8 +4,11 @@ extends SceneTree
 ## summit plateau, base camp and the glacier are exactly as they are without
 ## them (the generator can leave them out); that every mountain has rock on both
 ## sides of the route all the way down, none of it cliff near the route, with
-## open slopes between; that the surfaces say what the ground is; and that
-## avalanches and saved runs treat bare rock as rock and the snow on it as snow.
+## open slopes between; that the ground close to the route is broken up by
+## outcrops, patches blown clear and drifts, all of it low enough to walk over,
+## while the safe line keeps its snow and there is room left to slide; that the
+## surfaces say what the ground is; and that avalanches and saved runs treat
+## bare rock as rock and the snow on it as snow.
 ##
 ##   godot --headless --audio-driver Dummy --path . -s res://tests/test_landforms.gd
 ##
@@ -19,11 +22,23 @@ const RIB := 0
 const CRAG := 1
 const GULLY := 2
 const KNOLL := 3
+const OUTCROP := 4
 
-## The ground either side of the route's centre line that must not change
-## (metres), and how far out rock still counts as beside the route
+## The ground either side of the route's centre line that must not change its
+## height, the part of it whose slope must not either (a slope is measured over
+## the samples 2 m to each side) and the part that keeps its snow (metres); and
+## how far out rock still counts as beside the route
 const UNTOUCHED := 8.0
+const SLOPE_UNTOUCHED := 6.0
+const SNOW_UNTOUCHED := 4.5
 const BESIDE := 45.0
+## Out to here nothing that was built is higher over the ground beside it than
+## one steps up without hands (metres)
+const LOW := 14.0
+const LOW_STEP := 1.2
+## What is seen round the climber: the ring in which there must be rock (metres)
+const RING_FROM := 5.0
+const RING_TO := 30.0
 ## Ground a rib or crag has raised by this much belongs to it (metres), and so
 ## do the stones below it
 const RAISED := 0.3
@@ -36,6 +51,8 @@ var _enums: Node
 var _locator: Node
 var _main: Node
 var _generator_script: GDScript
+## A SurfaceClassifier for the slopes at which snow and stones hold
+var _classifier: Object
 var _surfaces: Dictionary
 var _failures: Array[String] = []
 var _checks := 0
@@ -53,6 +70,7 @@ func _run() -> void:
 		return
 	_surfaces = _enums.SurfaceType
 	_generator_script = load("res://src/systems/terrain/procedural_mountain_generator.gd")
+	_classifier = (load("res://src/systems/terrain/surface_classifier.gd") as GDScript).new()
 	_main = (load("res://src/scenes/main.tscn") as PackedScene).instantiate()
 	root.add_child(_main)
 	for _i in range(4):
@@ -61,25 +79,33 @@ func _run() -> void:
 	for id in MOUNTAINS:
 		var with: Object = _generate(id, true)
 		var without: Object = _generate(id, false)
+		var plain: Object = _generate(id, true, false)
 		_check_same_again(id, with)
 		var distances := _route_distances(with)
 		_check_untouched(id, with, without, distances)
 		_check_layout(id, with, without, distances)
 		_check_shapes(id, with, without)
-		_check_open_ground(id, with, without)
+		_check_open_ground(id, plain, without)
+		_check_outcrops(id, with, plain, distances)
+		_check_steps(id, with, without, distances)
+		_check_patches(id, with, plain, distances)
+		_check_drifts(id, with, plain, distances)
 		_main._ensure_terrain_loaded(id)
 		await process_frame
 		_check_surfaces(id, _locator.get_service("TerrainService"), with)
 		_check_edges(id, _locator.get_service("TerrainService"), with, without)
+		_check_view(id, _locator.get_service("TerrainService"), distances)
 		_check_lines(id, _locator.get_service("TerrainService"))
 		if id == "north_face":
 			_check_edits(_locator.get_service("TerrainService"))
 	_finish("")
 
 
-func _generate(id: String, landforms: bool) -> Object:
+## landforms: with any of them at all; near_ground: with outcrops, patches and drifts
+func _generate(id: String, landforms: bool, near_ground: bool = true) -> Object:
 	var generator: Object = _generator_script.new()
 	generator.with_landforms = landforms
+	generator.with_near_ground = near_ground
 	var mountain: Object = _locator.get_service("MountainDatabase").get_mountain(id)
 	return generator.generate(id, mountain, 10, 64.0, 32)
 
@@ -152,17 +178,19 @@ func _check_untouched(id: String, with: Object, without: Object, distances: Pack
 			var change := absf(with.heights[i] - without.heights[i])
 			if distances[i] <= UNTOUCHED:
 				route = maxf(route, change)
+			if distances[i] <= SLOPE_UNTOUCHED:
 				route_slope = maxf(route_slope, absf(_slope(with.heights, grid, with.cell_size, i) - _slope(without.heights, grid, with.cell_size, i)))
-				if with.bareness[i] > 0.0 or with.rubble[i] > 0.0:
-					strewn += 1
+			# (a little bareness keeps the ice off and is snow)
+			if distances[i] <= SNOW_UNTOUCHED and (with.bareness[i] > 0.06 or with.rubble[i] > 0.0):
+				strewn += 1
 			var p: Vector2 = with.world_min + Vector2(x, z) * with.cell_size
 			if p.distance_to(with.start_xz) < 20.0 or p.distance_to(with.goal_xz) < 26.0:
 				plateaus = maxf(plateaus, change)
 			if with.glacier != null and (with.glacier.weights[i] > 0.0 or with.glacier.moraine[i] > 0.4):
 				ice = maxf(ice, change)
 	_expect(route < 0.01, "%s: no height within %d m of the route's centre line has changed (%.4f m at most)" % [id, int(UNTOUCHED), route])
-	_expect(route_slope < 0.1, "%s: nor any slope (%.3f deg at most)" % [id, route_slope])
-	_expect(strewn == 0, "%s: no rock or stones on it (%d samples)" % [id, strewn])
+	_expect(route_slope < 0.1, "%s: nor any slope within %d m (%.3f deg at most)" % [id, int(SLOPE_UNTOUCHED), route_slope])
+	_expect(strewn == 0, "%s: no rock or stones within %.1f m (%d samples)" % [id, SNOW_UNTOUCHED, strewn])
 	_expect(plateaus < 0.01, "%s: the summit and base camp are as level as they were (%.4f m)" % [id, plateaus])
 	_expect(absf(highest - highest_before) < 0.01 and absf(lowest - lowest_before) < 0.01,
 		"%s: the summit is still the highest point and the foot of the mountain the lowest (%.2f to %.2f m, were %.2f to %.2f)" % [id, lowest, highest, lowest_before, highest_before])
@@ -178,7 +206,7 @@ func _check_untouched(id: String, with: Object, without: Object, distances: Pack
 
 ## What is on the list, where it stands, and how steep it is near the route
 func _check_layout(id: String, with: Object, without: Object, distances: PackedFloat32Array) -> void:
-	var counts := {RIB: 0, CRAG: 0, GULLY: 0, KNOLL: 0}
+	var counts := {RIB: 0, CRAG: 0, GULLY: 0, KNOLL: 0, OUTCROP: 0}
 	var sound := true
 	for form in with.landforms:
 		counts[form.kind] += 1
@@ -194,6 +222,8 @@ func _check_layout(id: String, with: Object, without: Object, distances: PackedF
 				fits = fits and form.height <= -2.0 and form.height >= -4.0
 			KNOLL:
 				fits = fits and form.height >= 0.5 and form.height <= 2.5
+			OUTCROP:
+				fits = fits and minf(length, width) >= 3.0 and maxf(length, width) <= 14.0 and form.height >= 0.7 and form.height <= 4.0
 		if not fits:
 			sound = false
 			print("[test_landforms] %s: kind %d, %.1f x %.1f m, %.1f high" % [id, form.kind, length, width, form.height])
@@ -247,8 +277,8 @@ func _check_layout(id: String, with: Object, without: Object, distances: PackedF
 ## without needles one sample wide
 func _check_shapes(id: String, with: Object, without: Object) -> void:
 	var grid: int = with.grid_size
-	var there := {RIB: 0, CRAG: 0, GULLY: 0, KNOLL: 0}
-	var counts := {RIB: 0, CRAG: 0, GULLY: 0, KNOLL: 0}
+	var there := {RIB: 0, CRAG: 0, GULLY: 0, KNOLL: 0, OUTCROP: 0}
+	var counts := {RIB: 0, CRAG: 0, GULLY: 0, KNOLL: 0, OUTCROP: 0}
 	var strewn := {RIB: 0, CRAG: 0}
 	var down := 0
 	var across := 0
@@ -274,7 +304,7 @@ func _check_shapes(id: String, with: Object, without: Object) -> void:
 			else:
 				across += 1
 	for kind in there:
-		_expect(there[kind] >= 0.8 * counts[kind], "%s: %d of %d %s are to be found in the ground" % [id, there[kind], counts[kind], ["ribs", "crags", "gullies", "knolls"][kind]])
+		_expect(there[kind] >= 0.8 * counts[kind], "%s: %d of %d %s are to be found in the ground" % [id, there[kind], counts[kind], ["ribs", "crags", "gullies", "knolls", "outcrops"][kind]])
 	_expect(strewn[RIB] > 0.7 * counts[RIB] and strewn[CRAG] > 0.7 * counts[CRAG],
 		"%s: stones lie below most ribs and crags (%d of %d, %d of %d)" % [id, strewn[RIB], counts[RIB], strewn[CRAG], counts[CRAG]])
 	_expect(down > 9 * across, "%s: ribs and gullies run down the mountain (%d of %d)" % [id, down, down + across])
@@ -391,6 +421,411 @@ func _check_open_ground(id: String, with: Object, without: Object) -> void:
 
 
 # =============================================================================
+# CLOSE TO THE ROUTE
+# =============================================================================
+
+## Outcrops stand on both sides of the route all the way down, of several
+## shapes and sizes, some close and some further off, and not in a row
+func _check_outcrops(id: String, with: Object, plain: Object, distances: PackedFloat32Array) -> void:
+	var corridor: PackedVector2Array = with.corridor
+	var grid: int = with.grid_size
+	var along_route: Array[PackedInt32Array] = [PackedInt32Array(), PackedInt32Array()]
+	var shapes := {}
+	var close := 0
+	var nearest := INF
+	var tallest := 0.0
+	var smallest := INF
+	var largest := 0.0
+	var on_ice := 0
+	for form in with.landforms:
+		if form.kind != OUTCROP:
+			continue
+		var i := _index_near(with, form.center)
+		if with.glacier != null and with.glacier.weights[i] > 0.0:
+			on_ice += 1
+		if distances[i] > 35.0:
+			continue
+		close += 1
+		shapes[form.shape] = shapes.get(form.shape, 0) + 1
+		nearest = minf(nearest, distances[i])
+		tallest = maxf(tallest, form.height)
+		var length: float = 2.0 * maxf(form.half_length, form.half_width)
+		smallest = minf(smallest, length)
+		largest = maxf(largest, length)
+		var at := _nearest(corridor, form.center)
+		var ahead := corridor[mini(at + 1, corridor.size() - 1)] - corridor[maxi(at - 1, 0)]
+		along_route[0 if ahead.cross(form.center - corridor[at]) > 0.0 else 1].append(at)
+	var listed_without: int = plain.landforms.filter(func(form: Object) -> bool: return form.kind == OUTCROP).size()
+	_expect(close >= 24 and listed_without == 0, "%s: %d outcrops within 35 m of the route" % [id, close])
+	_expect(shapes.size() == 5, "%s: of every shape (%s)" % [id, str(shapes.values())])
+	_expect(nearest < 13.0 and tallest >= 1.9 and largest - smallest > 5.0,
+		"%s: some close, some tall, none like the next (from %.1f m off, up to %.1f m high, %.0f to %.0f m long)" % [id, nearest, tallest, smallest, largest])
+	_expect(on_ice == 0, "%s: none on the glacier (%d)" % [id, on_ice])
+	# How far it is from one to the next on the same side
+	var longest := 0
+	var gaps := PackedFloat32Array()
+	for side in along_route:
+		side.sort()
+		for k in range(1, side.size()):
+			gaps.append(side[k] - side[k - 1])
+			longest = maxi(longest, side[k] - side[k - 1])
+	var mean := 0.0
+	for gap in gaps:
+		mean += gap / gaps.size()
+	var spread := 0.0
+	for gap in gaps:
+		spread += (gap - mean) * (gap - mean) / gaps.size()
+	_expect(mini(along_route[0].size(), along_route[1].size()) >= 7, "%s: on both sides (%d and %d)" % [id, along_route[0].size(), along_route[1].size()])
+	_expect(sqrt(spread) > 0.45 * mean, "%s: never evenly spaced (%.0f m from one to the next, give or take %.0f)" % [id, mean, sqrt(spread)])
+	# Nor on the marks of a ruler, with some of them left out: how well a side
+	# keeps to any one beat, 0 not at all, 1 to the metre
+	var beat := 0.0
+	var steadiest := 0.0
+	for tenths in range(60, 251, 2):
+		var keeps := 0.0
+		for side in along_route:
+			var sum := Vector2.ZERO
+			for at in side:
+				sum += Vector2.from_angle(TAU * at / (tenths * 0.1))
+			keeps += 0.5 * sum.length() / maxi(side.size(), 1)
+		if keeps > steadiest:
+			steadiest = keeps
+			beat = tenths * 0.1
+	_expect(steadiest < 0.75, "%s: nor in time with any beat (%.2f at %.1f m)" % [id, steadiest, beat])
+
+
+## Close to the route one can step over everything that was built
+func _check_steps(id: String, with: Object, without: Object, distances: PackedFloat32Array) -> void:
+	var grid: int = with.grid_size
+	var highest := 0.0
+	var steps := 0
+	for i in range(grid, grid * (grid - 1)):
+		var x := i % grid
+		if x == 0 or x == grid - 1:
+			continue
+		for other: int in [i + 1, i + grid, i + grid + 1, i + grid - 1]:
+			if minf(distances[i], distances[other]) > LOW:
+				continue
+			var step := absf((with.heights[i] - without.heights[i]) - (with.heights[other] - without.heights[other]))
+			highest = maxf(highest, step)
+			if step > 0.5:
+				steps += 1
+	_expect(steps > 60 and highest <= LOW_STEP, "%s: no step higher than %.1f m within %d m of the line (%d over half a metre, %.2f m at most)" % [id, LOW_STEP, int(LOW), steps, highest])
+
+
+## Samples that an outcrop covers, with a rim for the stones along its foot
+func _outcrop_ground(with: Object) -> PackedByteArray:
+	var grid: int = with.grid_size
+	var out := PackedByteArray()
+	out.resize(grid * grid)
+	for form in with.landforms:
+		if form.kind != OUTCROP:
+			continue
+		var reach: float = maxf(form.half_length, form.half_width) * 1.7 + 3.0
+		var at: Vector2 = (form.center - with.world_min) / with.cell_size
+		var cells := int(ceil(reach / with.cell_size))
+		for z in range(maxi(0, int(at.y) - cells), mini(grid, int(at.y) + cells + 2)):
+			for x in range(maxi(0, int(at.x) - cells), mini(grid, int(at.x) + cells + 2)):
+				if (with.world_min + Vector2(x, z) * with.cell_size).distance_to(form.center) <= reach:
+					out[z * grid + x] = 1
+	return out
+
+
+func _shows(result: Object, i: int) -> bool:
+	return result.bareness[i] >= 0.5 or result.rubble[i] >= 0.5
+
+
+## Patches blown clear: rock and stones where there was snow, at the height it
+## had, from the edge of the safe line outwards, most of them on ground that
+## stands out in the wind
+func _check_patches(id: String, with: Object, plain: Object, distances: PackedFloat32Array) -> void:
+	var grid: int = with.grid_size
+	var outcrops := _outcrop_ground(with)
+	var fresh := PackedByteArray()
+	fresh.resize(grid * grid)
+	var samples := 0
+	var moved := 0
+	var beside_line := 0
+	var rock := 0
+	var hidden := 0
+	var stones_max: float = _classifier.scree_max_slope
+	var exposure := 0.0
+	var exposure_around := 0.0
+	var around := 0
+	for z in range(4, grid - 4):
+		for x in range(4, grid - 4):
+			var i := z * grid + x
+			if distances[i] > 32.0 or outcrops[i] == 1 or _shows(plain, i):
+				continue
+			var stands_out: float = plain.heights[i] - 0.25 * (plain.heights[i - 4] + plain.heights[i + 4] + plain.heights[i - 4 * grid] + plain.heights[i + 4 * grid])
+			if distances[i] > SNOW_UNTOUCHED:
+				around += 1
+				exposure_around += stands_out
+			if not _shows(with, i):
+				continue
+			fresh[i] = 1
+			samples += 1
+			exposure += stands_out
+			if with.bareness[i] >= 0.5:
+				rock += 1
+			elif _slope(with.heights, grid, with.cell_size, i) > stones_max:
+				hidden += 1
+			if distances[i] < 7.0:
+				beside_line += 1
+			if absf(with.heights[i] - plain.heights[i]) > 0.02:
+				moved += 1
+	_expect(samples >= 130 and rock > 0.25 * samples and rock < 0.85 * samples,
+		"%s: patches of rock and of stones along the route (%d and %d samples)" % [id, rock, samples - rock])
+	_expect(moved <= 0.04 * samples, "%s: blown clear at the height it had (%d samples have moved)" % [id, moved])
+	_expect(hidden <= 0.15 * (samples - rock), "%s: stones only where they can rest (%d of %d lie too steep and do not show)" % [id, hidden, samples - rock])
+	_expect(beside_line >= 15, "%s: they begin at the edge of the safe line (%d samples less than 7 m from it)" % [id, beside_line])
+	exposure /= maxf(samples, 1.0)
+	exposure_around /= maxf(around, 1.0)
+	_expect(exposure > exposure_around + 0.05, "%s: where the ground stands out (%.2f m over what is round it, %.2f m everywhere)" % [id, exposure, exposure_around])
+	# Each for itself: how many there are, and how far across
+	var sizes: Array[float] = []
+	for start in range(fresh.size()):
+		if fresh[start] != 1:
+			continue
+		var stack: Array[int] = [start]
+		fresh[start] = 2
+		var from := Vector2i(start % grid, start / grid)
+		var to := from
+		var size := 0
+		while not stack.is_empty():
+			var i: int = stack.pop_back()
+			size += 1
+			var here := Vector2i(i % grid, i / grid)
+			from = Vector2i(mini(from.x, here.x), mini(from.y, here.y))
+			to = Vector2i(maxi(to.x, here.x), maxi(to.y, here.y))
+			for next: int in [i - 1, i + 1, i - grid, i + grid]:
+				if fresh[next] == 1:
+					fresh[next] = 2
+					stack.append(next)
+		if size >= 3:
+			sizes.append(float(maxi(to.x - from.x, to.y - from.y) + 1) * with.cell_size)
+	sizes.sort()
+	_expect(sizes.size() >= 18 and sizes[sizes.size() / 2] >= 4.0 and sizes[int(sizes.size() * 0.95)] <= 18.0,
+		"%s: %d of them, from %.0f to %.0f m across" % [id, sizes.size(), sizes[0] if sizes else 0.0, sizes[-1] if sizes else 0.0])
+
+
+## Drifts: waves in the open snow, of the height of a knee to a hip, lying
+## across the wind that the ripples in the snow are drawn along
+func _check_drifts(id: String, with: Object, plain: Object, distances: PackedFloat32Array) -> void:
+	var grid: int = with.grid_size
+	var outcrops := _outcrop_ground(with)
+	var turn := float(absi(id.hash()) % 1000) / 1000.0 - 0.5
+	var wind := Vector2.RIGHT.rotated(turn)
+	var open := 0
+	var raised := 0
+	var highest := 0.0
+	var on_ice := 0
+	var along_crest := 0.0
+	var windward := 0.0
+	var lee := 0.0
+	var drifted := 0
+	var not_snow := 0
+	var holds: float = _classifier.rock_slope_threshold
+	for z in range(4, grid - 4):
+		for x in range(4, grid - 4):
+			var i := z * grid + x
+			if outcrops[i] == 1 or _shows(with, i) or _shows(plain, i):
+				continue
+			var rise: float = with.heights[i] - plain.heights[i]
+			if with.glacier != null and with.glacier.weights[i] > 0.0:
+				if absf(rise) > ROUNDING:
+					on_ice += 1
+				continue
+			highest = maxf(highest, rise)
+			if rise > 0.2:
+				drifted += 1
+			# (on a face, or so steep in its lee that the snow turns to rock)
+			var now := _slope(with.heights, grid, with.cell_size, i)
+			var before := _slope(plain.heights, grid, with.cell_size, i)
+			if (rise > 0.2 and before > holds) or (now > holds and before <= holds):
+				not_snow += 1
+			if distances[i] >= UNTOUCHED and distances[i] < 45.0:
+				open += 1
+				if rise > 0.25:
+					raised += 1
+			# How far it runs on from its crest: along that, into the wind and with it
+			if rise > 0.45:
+				var p: Vector2 = with.world_min + Vector2(x, z) * with.cell_size
+				if maxf(_rise_near(with, plain, p - wind * 2.0), _rise_near(with, plain, p + wind * 2.0)) > rise:
+					continue
+				var aside := Vector2(-wind.y, wind.x) * 4.0
+				along_crest += _rise_near(with, plain, p + aside) + _rise_near(with, plain, p - aside)
+				windward += _rise_near(with, plain, p - wind * 4.0)
+				lee += _rise_near(with, plain, p + wind * 4.0)
+	var share := float(raised) / float(maxi(open, 1))
+	_expect(share > 0.12 and share < 0.5, "%s: drifts on %.0f%% of the open snow beside the route" % [id, share * 100.0])
+	_expect(highest > 0.6 and highest <= 0.95, "%s: none higher than one steps over (%.2f m)" % [id, highest])
+	_expect(on_ice == 0, "%s: none on the glacier (%d samples)" % [id, on_ice])
+	_expect(not_snow <= 0.025 * drifted, "%s: they lie where snow holds, and are snow all over (%d of %d samples are not)" % [id, not_snow, drifted])
+	_expect(along_crest > 1.6 * (windward + lee), "%s: they lie across the wind (%.1f times as high 4 m along the crest as before and behind it)" % [id, along_crest / maxf(windward + lee, 0.01)])
+	_expect(windward > 1.4 * lee, "%s: rising gently into it and falling off in its lee (%.1f times as high in front of the crest as behind it)" % [id, windward / maxf(lee, 0.01)])
+
+
+## How much higher the ground is than without the drifts, at the sample nearest a point
+func _rise_near(with: Object, plain: Object, p: Vector2) -> float:
+	var i := _index_near(with, p)
+	return maxf(with.heights[i] - plain.heights[i], 0.0)
+
+
+## What the climber sees round them on the loaded mountain: enough ground that
+## is not snow, on every stretch, separate pieces of rock at every point, and
+## slopes that are still long and open
+func _check_view(id: String, terrain: Object, distances: PackedFloat32Array) -> void:
+	var result: Object = terrain.procedural_result
+	var grid: int = result.grid_size
+	var ice: int = _surfaces["ICE"]
+	# 0 snow, 1 ice, 2 rock or stones, 3 the glacier and the edge of the world
+	var kind := PackedByteArray()
+	kind.resize(grid * grid)
+	kind.fill(3)
+	var slopes := PackedFloat32Array()
+	slopes.resize(grid * grid)
+	for chunk in terrain.chunks.values():
+		for column in chunk.cells:
+			for cell in column:
+				var i := _index_near(result, Vector2(cell.position.x, cell.position.z))
+				slopes[i] = cell.slope_angle
+				if not cell.is_glacier:
+					kind[i] = 0 if _is_snow(cell.surface_type) else (1 if cell.surface_type == ice else 2)
+
+	var seen := 0
+	var clear := 0
+	for i in range(kind.size()):
+		if kind[i] != 3 and distances[i] <= RING_TO:
+			seen += 1
+			if kind[i] != 0:
+				clear += 1
+	var share := float(clear) / float(seen)
+	_expect(share >= 0.25 and share <= 0.42, "%s: %.0f%% of the ground within %d m of the route is not snow" % [id, share * 100.0, int(RING_TO)])
+
+	# Either side of every 40 m
+	var corridor: PackedVector2Array = result.corridor
+	var barest := INF
+	var where := 0
+	for from in range(0, corridor.size() - 20, 40):
+		var to := mini(from + 39, corridor.size() - 1)
+		var ahead := (corridor[to] - corridor[from]).normalized()
+		var length := corridor[from].distance_to(corridor[to])
+		var counts := [0, 0, 0, 0]
+		var middle: Vector2 = (corridor[from] + corridor[to]) * 0.5
+		var reach := int((length * 0.5 + RING_TO) / result.cell_size) + 1
+		var centre: Vector2 = (middle - result.world_min) / result.cell_size
+		for z in range(maxi(1, int(centre.y) - reach), mini(grid - 1, int(centre.y) + reach)):
+			for x in range(maxi(1, int(centre.x) - reach), mini(grid - 1, int(centre.x) + reach)):
+				var i := z * grid + x
+				var out: Vector2 = result.world_min + Vector2(x, z) * result.cell_size - corridor[from]
+				if kind[i] == 3 or distances[i] > RING_TO or out.dot(ahead) < 0.0 or out.dot(ahead) > length:
+					continue
+				var side := 0 if ahead.cross(out) > 0.0 else 2
+				counts[side] += 1
+				if kind[i] != 0:
+					counts[side + 1] += 1
+		for side: int in [0, 2]:
+			var part: float = float(counts[side + 1]) / float(maxi(counts[side], 1))
+			if part < barest:
+				barest = part
+				where = from
+	_expect(barest >= 0.09, "%s: on either side of every stretch of 40 m (%.0f%% where it is least, %d m down)" % [id, barest * 100.0, where])
+
+	# Where water gathers beside the route, ice in sheets and not all along it
+	var wet := 0
+	var iced := 0
+	for chunk in terrain.chunks.values():
+		for column in chunk.cells:
+			for cell in column:
+				var away := distances[_index_near(result, Vector2(cell.position.x, cell.position.z))]
+				if away < RING_FROM or away > 18.0 or cell.is_glacier or cell.drainage < 0.6 \
+						or cell.slope_angle > terrain.surface_classifier.rock_slope_threshold or cell.elevation < terrain.surface_classifier.snow_line:
+					continue
+				wet += 1
+				if cell.surface_type == ice:
+					iced += 1
+	_expect(wet > 100 and iced <= 0.1 * wet, "%s: beyond the first %.0f m the hollow beside the route is no ribbon of ice (%d of %d places)" % [id, RING_FROM, iced, wet])
+
+	var fewest := 1000
+	var lacking := PackedInt32Array()
+	for k in range(0, corridor.size(), 5):
+		var pieces := _pieces_of_rock(result, kind, corridor[k])
+		# (ground that is rock all over is one piece, and anything but bare)
+		if pieces.y > 0.6:
+			continue
+		fewest = mini(fewest, int(pieces.x))
+		if pieces.x < 3.0:
+			lacking.append(k)
+	_expect(lacking.is_empty(), "%s: from every point of the route there are pieces of rock %d to %d m away (%d at least)%s" % [
+		id, int(RING_FROM), int(RING_TO), fewest, "" if lacking.is_empty() else ", too few at " + str(lacking)])
+
+	# Slides and ski runs: straight down from everywhere it is steep enough
+	var runs := 0
+	var open := 0
+	for z in range(4, grid - 4, 3):
+		for x in range(4, grid - 4, 3):
+			var i := z * grid + x
+			if kind[i] != 0 or slopes[i] < 28.0 or slopes[i] > 38.0:
+				continue
+			runs += 1
+			var p := Vector3(result.world_min.x + x * result.cell_size, 0.0, result.world_min.y + z * result.cell_size)
+			var free := true
+			for _step in range(20):
+				var cell: Object = terrain.get_cell_at(p)
+				if cell == null or cell.slope_direction.length_squared() < 0.01:
+					break
+				if kind[_index_near(result, Vector2(cell.position.x, cell.position.z))] == 2:
+					free = false
+					break
+				p += Vector3(cell.slope_direction.x, 0.0, cell.slope_direction.z).normalized() * 2.0
+			if free:
+				open += 1
+	_expect(runs > 1000 and float(open) > 0.55 * float(runs), "%s: %.0f%% of the lines straight down steep snow are clear of rock for 40 m (%d lines)" % [id, 100.0 * open / maxf(runs, 1.0), runs])
+
+
+## The separate pieces of rock in the ring round a point (of three samples or
+## more), and the share of the ring that is rock
+func _pieces_of_rock(result: Object, kind: PackedByteArray, p: Vector2) -> Vector2:
+	var grid: int = result.grid_size
+	var at: Vector2 = (p - result.world_min) / result.cell_size
+	var reach := int(RING_TO / result.cell_size) + 1
+	var rock := {}
+	var ring := 0
+	for z in range(maxi(0, int(at.y) - reach), mini(grid, int(at.y) + reach + 2)):
+		for x in range(maxi(0, int(at.x) - reach), mini(grid, int(at.x) + reach + 2)):
+			var away: float = (result.world_min + Vector2(x, z) * result.cell_size).distance_to(p)
+			if away < RING_FROM or away > RING_TO:
+				continue
+			ring += 1
+			if kind[z * grid + x] == 2:
+				rock[z * grid + x] = true
+	var share := float(rock.size()) / float(ring)
+	var pieces := 0
+	for start: int in rock.keys():
+		if not rock.has(start):
+			continue
+		rock.erase(start)
+		var stack: Array[int] = [start]
+		var size := 0
+		while not stack.is_empty():
+			var i: int = stack.pop_back()
+			size += 1
+			for next: int in [i - 1, i + 1, i - grid, i + grid]:
+				if rock.erase(next):
+					stack.append(next)
+		if size >= 3:
+			pieces += 1
+	return Vector2(pieces, share)
+
+
+func _index_near(result: Object, p: Vector2) -> int:
+	var grid: int = result.grid_size
+	var at: Vector2 = (p - result.world_min) / result.cell_size
+	return clampi(roundi(at.y), 0, grid - 1) * grid + clampi(roundi(at.x), 0, grid - 1)
+
+
+# =============================================================================
 # THE LOADED MOUNTAIN
 # =============================================================================
 
@@ -454,12 +889,12 @@ func _check_surfaces(id: String, terrain: Object, result: Object) -> void:
 ## ice there (a few of these samples belong to a rough face behind the rock)
 func _check_edges(id: String, terrain: Object, with: Object, without: Object) -> void:
 	var grid: int = with.grid_size
-	var edges := {RIB: 0, CRAG: 0, KNOLL: 0}
-	var iced := {RIB: 0, CRAG: 0, KNOLL: 0}
+	var edges := {RIB: 0, CRAG: 0, KNOLL: 0, OUTCROP: 0}
+	var iced := {RIB: 0, CRAG: 0, KNOLL: 0, OUTCROP: 0}
 	for form in with.landforms:
 		if form.kind == GULLY:
 			continue
-		var least := 0.4 if form.kind == KNOLL else 1.0
+		var least := 0.4 if form.kind == KNOLL or form.kind == OUTCROP else 1.0
 		var reach: float = form.half_length * 0.8
 		for t in range(-int(reach / 2.0), int(reach / 2.0) + 1):
 			for u in range(-int(form.half_width / 2.0), int(form.half_width / 2.0) + 1):
@@ -476,7 +911,7 @@ func _check_edges(id: String, terrain: Object, with: Object, without: Object) ->
 	for kind in edges:
 		if edges[kind] < 100 or iced[kind] > 0.05 * edges[kind]:
 			dry = false
-	_expect(dry, "%s: no ice on the edges of ribs, crags and knolls, where no water gathers (%s of %s places)" % [id, str(iced.values()), str(edges.values())])
+	_expect(dry, "%s: no ice on the edges of ribs, crags, knolls and outcrops, where no water gathers (%s of %s places)" % [id, str(iced.values()), str(edges.values())])
 
 
 ## The guidebook still has its lines: rock beside the straight way down must

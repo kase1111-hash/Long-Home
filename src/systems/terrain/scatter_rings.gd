@@ -32,16 +32,17 @@ const RING_FRAMES := 4
 
 ## Out to where the full mesh of a tree and a boulder is drawn, and how far off
 ## small things can be seen (metres)
-const NEAR_TREES := 78.0
-const NEAR_BOULDERS := 75.0
-const SHRUB_RANGE := 170.0
+const NEAR_TREES := 70.0
+const NEAR_BOULDERS := 62.0
+const SNAG_RANGE := 300.0
+const SHRUB_RANGE := 115.0
 const LOG_RANGE := 120.0
 const ROCK_RANGE := 62.0
 const TUFT_RANGE := 40.0
 ## A boulder smaller than this is a few pixels wide at that distance, and not
 ## drawn beyond it (metres). It is most of them
 const SMALL_BOULDER := 1.4
-const SMALL_BOULDER_RANGE := 230.0
+const SMALL_BOULDER_RANGE := 135.0
 ## Trees throw shadows out to here: with the Compatibility renderer the sun's
 ## shadow map ends at 180 m, with Forward+ at 420 m
 const SHADOW_RANGE_COMPATIBILITY := 150.0
@@ -53,6 +54,11 @@ const SMALL_TILES := 1 << 22
 ## What a ring draws: the full mesh, the cheap one, or the cheap one in the
 ## shadow map only
 enum Look { NEAR, FAR, SHADOW }
+
+## A camera this close to the climber (metres) follows them: trees between the
+## two make way (scatter_foliage.gdshader). The line ends at their chest
+const FOLLOWS_WITHIN := 14.0
+const CHEST := 1.1
 
 ## The shadow of a tree is thrown by its cheap mesh, drawn in by this much, so
 ## that it lies inside the tree and does not darken its sunny side
@@ -74,6 +80,8 @@ const BOULDER_STYLES: Array[int] = [
 class Ring:
 	var look: int = ScatterRings.Look.NEAR
 	var instance: MultiMeshInstance3D = null
+	## What brings the mesh to unit size, standing on the ground
+	var fit: Transform3D = Transform3D.IDENTITY
 	## Placement of every instance of the set, 12 floats each
 	var transforms: PackedFloat32Array = PackedFloat32Array()
 	var inner: float = 0.0
@@ -88,6 +96,8 @@ class DrawSet:
 	var kind: int = 0
 	var variant: int = 0
 	var tiles: PackedInt32Array = PackedInt32Array()
+	## Which object each instance is (index into TerrainScatter.objects)
+	var members: PackedInt32Array = PackedInt32Array()
 	var rings: Array[Ring] = []
 
 
@@ -139,6 +149,7 @@ func _process(_delta: float) -> void:
 	var camera := get_viewport().get_camera_3d()
 	if camera != null:
 		var eye := camera.global_position
+		_make_way(eye)
 		var moved := eye.distance_to(_focus) if _focus.is_finite() else INF
 		if moved > RING_JUMP:
 			focus_on(eye)
@@ -149,6 +160,16 @@ func _process(_delta: float) -> void:
 	while _next_set < last:
 		_fill_rings(draw_sets[_next_set])
 		_next_set += 1
+
+
+## Tell the trees where the climber is whom a camera at eye follows
+func _make_way(eye: Vector3) -> void:
+	var climber := ServiceLocator.get_service("PlayerController") as Node3D
+	var between := Vector4.ZERO
+	if climber != null and climber.is_inside_tree():
+		var chest := climber.global_position + Vector3.UP * CHEST
+		between = Vector4(chest.x, chest.y, chest.z, 1.0 if eye.distance_to(chest) < FOLLOWS_WITHIN else 0.0)
+	_foliage_material.set_shader_parameter("climber", between)
 
 
 ## How hard the trees sway (0-1) and which way (unit, xz)
@@ -286,8 +307,10 @@ func _rings_for(kind: int, authored: bool) -> Array[Array]:
 		TerrainScatter.Kind.BOULDER:
 			return [[Look.NEAR, 0.0, NEAR_BOULDERS, on], [Look.FAR, NEAR_BOULDERS, INF, off]]
 		# Of these there are so few that a second ring costs more than it saves
-		TerrainScatter.Kind.SNAG, TerrainScatter.Kind.SERAC:
+		TerrainScatter.Kind.SERAC:
 			return [[Look.NEAR, 0.0, INF, on]]
+		TerrainScatter.Kind.SNAG:
+			return [[Look.NEAR, 0.0, SNAG_RANGE, on]]
 		TerrainScatter.Kind.SHRUB:
 			return [[Look.NEAR, 0.0, SHRUB_RANGE, on]]
 		TerrainScatter.Kind.LOG:
@@ -326,8 +349,10 @@ func _add_set(kind: int, variant: int, objects: Array[TerrainScatter.ScatterObje
 	draw_set.kind = kind
 	draw_set.variant = variant
 	draw_set.tiles.resize(members.size())
+	draw_set.members.resize(members.size())
 	for n in range(members.size()):
 		draw_set.tiles[n] = (members[n] >> 24) & 0xFFFFFF
+		draw_set.members[n] = members[n] & 0xFFFFFF
 	# Always in view: a ring lies round the camera, and the far ones go right
 	# round the mountain
 	var everywhere := _world.grow(20.0)
@@ -341,6 +366,7 @@ func _add_set(kind: int, variant: int, objects: Array[TerrainScatter.ScatterObje
 		ring.look = spec[0]
 		ring.inner = spec[1]
 		ring.outer = spec[2]
+		ring.fit = fit
 		ring.transforms = buffers[fit]
 		var multimesh := MultiMesh.new()
 		multimesh.transform_format = MultiMesh.TRANSFORM_3D
@@ -385,6 +411,28 @@ func _transform_buffer(objects: Array[TerrainScatter.ScatterObject], members: Pa
 		buffer[o + 11] = placed.origin.z
 		o += 12
 	return buffer
+
+
+## Objects that have come down with the ground under them (index -> metres added
+## to their height) are drawn where they are now
+func lower(moved: Dictionary) -> void:
+	for draw_set in draw_sets:
+		var places := PackedInt32Array()
+		for n in range(draw_set.members.size()):
+			if moved.has(draw_set.members[n]):
+				places.append(n)
+		if places.is_empty():
+			continue
+		# Rings whose meshes fit alike share one buffer
+		var lowered := {}
+		for ring in draw_set.rings:
+			if not lowered.has(ring.fit):
+				for n in places:
+					ring.transforms[n * 12 + 7] += moved[draw_set.members[n]]
+				lowered[ring.fit] = ring.transforms
+			ring.transforms = lowered[ring.fit]
+			ring.cuts.clear()
+		_fill_rings(draw_set)
 
 
 # =============================================================================

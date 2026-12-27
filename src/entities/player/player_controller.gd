@@ -79,6 +79,14 @@ const OBSTACLE_SEVERE := 11.0
 ## A contact normal pointing up more than this is the top of a thing, not its side
 const OBSTACLE_TOP_NORMAL := 0.7
 
+## The ground ends at the edge of the map, although the view goes on. The
+## climber keeps this far from it (metres), and may move towards that line only
+## so fast for every metre left (1/s): they are slowed down, not stopped dead.
+## Within EDGE_SEEN of it they are told
+const EDGE_ROOM := 3.0
+const EDGE_EASE := 1.5
+const EDGE_SEEN := 4.0
+
 ## Seconds incapacitated before rescuers carry the climber down
 const RESCUE_DELAY := 5.0
 
@@ -342,6 +350,7 @@ func _apply_physics(delta: float) -> void:
 
 	floor_snap_length = MOTOR_SNAP_LENGTH if motor else WALK_SNAP_LENGTH
 
+	_keep_off_the_edge()
 	var pre_velocity := velocity
 	move_and_slide()
 	_recover_from_ground_underside(pre_velocity)
@@ -486,6 +495,23 @@ func _apply_impact_injury(severity: float, impact: float, kind: String, serious:
 		"type": GameEnums.InjuryType.keys()[injury_type],
 		"location": GameEnums.BodyPart.keys()[location]
 	})
+
+
+## Nobody walks, slides or skis off the edge of the map. Along it and back the
+## climber moves freely
+func _keep_off_the_edge() -> void:
+	var low := terrain_service.terrain_bounds_min
+	var high := terrain_service.terrain_bounds_max
+	if high.x - low.x < 4.0 * EDGE_ROOM or high.z - low.z < 4.0 * EDGE_ROOM:
+		return
+	var before := velocity
+	velocity.x = clampf(velocity.x, (low.x + EDGE_ROOM - global_position.x) * EDGE_EASE, (high.x - EDGE_ROOM - global_position.x) * EDGE_EASE)
+	velocity.z = clampf(velocity.z, (low.z + EDGE_ROOM - global_position.z) * EDGE_EASE, (high.z - EDGE_ROOM - global_position.z) * EDGE_EASE)
+	if velocity == before:
+		return
+	var left := minf(minf(global_position.x - low.x, high.x - global_position.x), minf(global_position.z - low.z, high.z - global_position.z))
+	if left < EDGE_ROOM + EDGE_SEEN:
+		say("No way down over this side. Turn back to the route.", 3.0)
 
 
 ## The terrain is a heightfield: it has no overhangs, so touching a "ceiling"

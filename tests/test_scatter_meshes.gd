@@ -729,7 +729,7 @@ func _check_materials() -> void:
 	_expect(foliage != null and foliage.shader != null and rock != null and rock.shader != null and ice != null and ice.shader != null,
 		"foliage, rock and ice have their shaders")
 	var missing := ""
-	for pair: Array in [[foliage, "wind_strength"], [foliage, "wind_direction"], [foliage, "roughness_value"], [foliage, "grain_texture"],
+	for pair: Array in [[foliage, "wind_strength"], [foliage, "wind_direction"], [foliage, "roughness_value"], [foliage, "grain_texture"], [foliage, "climber"],
 			[rock, "snow"], [rock, "grain_texture"], [rock, "crack_color"], [rock, "lichen_color"]]:
 		if not _has_uniform(pair[0].shader, pair[1]):
 			missing = pair[1]

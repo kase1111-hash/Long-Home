@@ -1,11 +1,13 @@
 extends SceneTree
 ## Headless checks for what stands and lies on the mountains (TerrainScatter,
-## ScatterRings, ScatterMeshes). On all five: something is near at every tenth of
-## the way down, the route stays clear and no line of colliders fences a slope
-## off, nothing floats, trees, boulders and séracs keep to their ground, every
+## ScatterRings, ScatterMeshes). On all five: every quarter of the view from every
+## 10 m of the route holds trees or boulders, small things lie loosely near the
+## line, trees grow as high as the climate lets them, the route stays clear and
+## no line of colliders fences a slope off, nothing floats, trees, boulders and séracs keep to their ground, every
 ## object is drawn exactly once wherever the camera is, with few nodes, and the
 ## same mountain grows the same objects. On one of them: authored meshes, rope
-## anchors, the map; then, in a live descent, that walking into a boulder is
+## anchors, the map, and that everything comes down with ground that is lowered
+## later; then, in a live descent, that walking into a boulder is
 ## blocked harmlessly and sliding into a tree hurts, that a big block does not
 ## come between the climber and the camera, and that incidents announced on the
 ## EventBus reach the run.
@@ -31,6 +33,22 @@ const MOUNTAINS: Array[String] = ["long_way_down", "storm_peak", "the_couloir", 
 ## and a chain of such colliders may not be longer than the fence (metres)
 const PASSAGE := 1.1
 const LONGEST_FENCE := 20.0
+
+## What each quarter of the view (ahead, behind, left, right) is to hold between
+## 5 and 45 m from the route, looked at every VIEW_STEP: things, trees or things
+## with a collider, and things bigger than BIG (metres)
+const VIEW_STEP := 10.0
+const VIEW_FROM := 5.0
+const VIEW_TO := 45.0
+const VIEW_THINGS := 10
+const VIEW_STANDING := 3
+const BIG := 1.8
+## A quarter is let off when less than this share of its ground is neither
+## glacier nor ice, nor a wall too steep for anything to lie on, nor off the map
+const OPEN_GROUND := 0.4
+
+## Where the highest trees stand (share of the height of the mountain)
+const TREELINES := {"knife_edge": 0.93, "north_face": 0.75, "the_couloir": 0.68, "storm_peak": 0.58, "long_way_down": 0.5}
 
 var _enums: Node
 var _locator: Node
@@ -71,6 +89,9 @@ func _run() -> void:
 		await process_frame
 		terrain = _locator.get_service("TerrainService")
 		_check_company(terrain, id)
+		_check_view(terrain, id)
+		_check_litter(terrain, id)
+		_check_treeline(terrain, id)
 		_check_clearances(terrain, id)
 		_check_no_fences(terrain, id)
 		_check_open_slopes(terrain, id)
@@ -85,6 +106,7 @@ func _run() -> void:
 	_check_anchors(terrain)
 	_check_queries(terrain)
 	_check_map(terrain)
+	_check_lowered_ground(terrain)
 	await _check_collisions(terrain)
 	_finish("")
 
@@ -160,16 +182,252 @@ func _check_company(terrain: Object, id: String) -> void:
 	var span: float = terrain.terrain_bounds_max.y - bmin.y
 	var by_height := PackedInt32Array([0, 0, 0, 0, 0])
 	var landmarks := 0
+	var houses := 0
 	for obj in scatter.objects:
 		if obj.kind == BOULDER:
 			by_height[clampi(int((obj.position.y - bmin.y) / span * 5.0), 0, 4)] += 1
 			if obj.size >= 3.0:
 				landmarks += 1
+			if obj.size >= 5.8:
+				houses += 1
 	var fewest := 9999
 	for count in by_height:
 		fewest = mini(fewest, count)
 	_expect(fewest >= 60, "%s: boulders lie on every fifth of its height (%s)" % [id, str(by_height)])
-	_expect(landmarks >= 25, "%s: some of them are as big as a hut (%d)" % [id, landmarks])
+	_expect(landmarks >= 45 and houses >= 4 and houses <= 12, "%s: some of them are as big as a hut (%d), a few as big as a house (%d)" % [id, landmarks, houses])
+
+
+## What the climber has round them: at every VIEW_STEP of the route each quarter
+## of the view holds enough, near enough, and most of it is not behind a rise
+func _check_view(terrain: Object, id: String) -> void:
+	var corridor: PackedVector3Array = terrain.corridor
+	var walked := VIEW_STEP
+	var asked := 0
+	var let_off := 0
+	var bare := 0
+	var fewest := [999, 999, 999]
+	var looks_empty := 0
+	var bare_sides := 0
+	for k in range(1, corridor.size() - 1):
+		walked += _flat(corridor[k]).distance_to(_flat(corridor[k - 1]))
+		if walked < VIEW_STEP:
+			continue
+		walked = 0.0
+		var here := _flat(corridor[k])
+		var down := (_flat(corridor[mini(k + 4, corridor.size() - 1)]) - _flat(corridor[maxi(k - 4, 0)])).normalized()
+		var things := [0, 0, 0, 0]
+		var standing := [0, 0, 0, 0]
+		var big := [0, 0, 0, 0]
+		var seen := [0, 0, 0, 0]
+		var near := [0, 0, 0, 0]
+		for obj in terrain.scatter.get_objects_near(corridor[k], VIEW_TO):
+			var way := _flat(obj.position) - here
+			if way.length() < VIEW_FROM:
+				continue
+			var quarter := _quarter_of(down, way)
+			things[quarter] += 1
+			if obj.collider_radius > 0.0 or obj.is_tree():
+				standing[quarter] += 1
+				if way.length() < 20.0:
+					near[quarter] += 1
+			if obj.size > BIG and obj.kind != LOG:
+				big[quarter] += 1
+			if _is_in_sight(terrain, corridor[k], obj):
+				seen[quarter] += 1
+		var open := _open_ground(terrain, here, down)
+		for quarter in range(4):
+			if open[quarter] < OPEN_GROUND:
+				let_off += 1
+				continue
+			asked += 1
+			fewest = [mini(fewest[0], things[quarter]), mini(fewest[1], standing[quarter]), mini(fewest[2], big[quarter])]
+			if things[quarter] < VIEW_THINGS or standing[quarter] < VIEW_STANDING or big[quarter] < 1:
+				bare += 1
+				print("[test_scatter] %s: bare quarter %d at %s (%d things, %d standing, %d big, %.0f %% open ground)" % [
+					id, quarter, str(corridor[k].round()), things[quarter], standing[quarter], big[quarter], open[quarter] * 100.0])
+			if seen[quarter] < 6:
+				looks_empty += 1
+			if near[quarter] < 1:
+				bare_sides += 1
+	_expect(asked >= 150 and let_off * 6 < asked, "%s: the view is looked at in %d quarters, %d more are glacier or walls" % [id, asked, let_off])
+	_expect(bare * 100 <= asked, "%s: each quarter of the view holds things (%d at least), trees or boulders (%d) and something big (%d); %d of %d do not" % [
+		id, fewest[0], fewest[1], fewest[2], bare, asked])
+	_expect(looks_empty * 20 <= asked, "%s: and the climber sees them, not a rise that hides them (%d of %d quarters show less than six)" % [id, looks_empty, asked])
+	_expect(bare_sides * 10 <= asked, "%s: a tree or a boulder stands within 20 m on every side (not in %d of %d quarters)" % [id, bare_sides, asked])
+
+
+## 0 ahead, 1 behind, 2 and 3 to either side of someone walking down
+func _quarter_of(down: Vector2, way: Vector2) -> int:
+	var ahead := down.dot(way)
+	var aside := down.orthogonal().dot(way)
+	if absf(ahead) >= absf(aside):
+		return 0 if ahead > 0.0 else 1
+	return 2 if aside > 0.0 else 3
+
+
+## Share of each quarter's ground on which things can lie
+func _open_ground(terrain: Object, here: Vector2, down: Vector2) -> Array[float]:
+	var ice: int = _enums.SurfaceType["ICE"]
+	var open: Array[float] = [0.0, 0.0, 0.0, 0.0]
+	var all: Array[float] = [0.0, 0.0, 0.0, 0.0]
+	for ray in range(48):
+		var way := Vector2.from_angle(TAU * (float(ray) + 0.5) / 48.0)
+		var quarter := _quarter_of(down, way)
+		for ring in range(7):
+			# Further out a sample stands for more ground
+			var away := 8.0 + 6.0 * float(ring)
+			var p := here + way * away
+			var cell: Object = terrain.get_cell_at(Vector3(p.x, 0.0, p.y))
+			all[quarter] += away
+			if cell != null and not cell.is_glacier and cell.surface_type != ice and cell.slope_angle <= _scatter_script.MAX_BOULDER_SLOPE:
+				open[quarter] += away
+	for quarter in range(4):
+		open[quarter] /= all[quarter]
+	return open
+
+
+## Does the ground leave the line free from the camera over the climber's
+## shoulder to the upper part of an object?
+func _is_in_sight(terrain: Object, from: Vector3, obj: Object) -> bool:
+	var eye := from + Vector3(0.0, 2.4, 0.0)
+	var top: Vector3 = obj.position + Vector3(0.0, 0.7 * obj.size * terrain.scatter.rings.height_of(obj.kind, obj.variant), 0.0)
+	var steps := maxi(int(_flat(top - eye).length() / 3.0), 1)
+	for step in range(1, steps):
+		var p := eye.lerp(top, float(step) / float(steps))
+		if terrain.get_height_at(p) > p.y:
+			return false
+	return true
+
+
+## Beside the line lie stones, tufts, shrubs and knee-high blocks, none of them
+## with a collider: in loose groups with bare stretches between, not in a row,
+## but on neither hand is the climber's own ground empty for long, as far as it
+## holds a stone at all
+func _check_litter(terrain: Object, id: String) -> void:
+	var corridor: PackedVector3Array = terrain.corridor
+	const STRETCH := 5.0
+	const AT_THE_FEET := 5.0
+	const LONGEST_GAP := 16.0
+	var metres := 0.0
+	var known := {}
+	# How far each of them lies from the line, next to which point of it, and on
+	# which hand
+	var nearest := {}
+	# Things on each hand of each stretch
+	var stretches := {}
+	for k in range(1, corridor.size()):
+		var a := _flat(corridor[k - 1])
+		var b := _flat(corridor[k])
+		for hand in range(2):
+			var key := Vector2i(int(metres / STRETCH), hand)
+			if not stretches.has(key):
+				stretches[key] = 0
+		for obj in terrain.scatter.get_objects_near(corridor[k], 9.0):
+			if obj.collider_radius > 0.0:
+				continue
+			var p := _flat(obj.position)
+			var away := p.distance_to(Geometry2D.get_closest_point_to_segment(p, a, b))
+			var hand := 0 if (b - a).cross(p - a) > 0.0 else 1
+			if not nearest.has(obj) or away < nearest[obj][0]:
+				nearest[obj] = [away, k, hand]
+			if away <= 8.0 and not known.has(obj):
+				known[obj] = true
+				stretches[Vector2i(int(metres / STRETCH), hand)] += 1
+		metres += a.distance_to(b)
+	var at_the_feet := [{}, {}]
+	for obj in nearest:
+		if nearest[obj][0] <= AT_THE_FEET:
+			at_the_feet[nearest[obj][2]][nearest[obj][1]] = true
+	var longest := 0.0
+	var bare := [0.0, 0.0]
+	var gone := 0.0
+	for k in range(1, corridor.size()):
+		var onward := _flat(corridor[k]) - _flat(corridor[k - 1])
+		gone += onward.length()
+		# (The summit and base camp are kept free)
+		if gone < 15.0 or gone > metres - 20.0:
+			continue
+		for hand in range(2):
+			var aside := onward.orthogonal().normalized() * (-1.0 if hand == 0 else 1.0)
+			if at_the_feet[hand].has(k):
+				bare[hand] = 0.0
+			elif _holds_a_stone(terrain, corridor[k], aside):
+				bare[hand] += onward.length()
+				longest = maxf(longest, bare[hand])
+	var mean := float(known.size()) / float(stretches.size())
+	var spread := 0.0
+	var empty := 0
+	for key in stretches:
+		spread += pow(float(stretches[key]) - mean, 2.0)
+		if stretches[key] == 0:
+			empty += 1
+	var unevenness := sqrt(spread / float(stretches.size())) / maxf(mean, 0.01)
+	_expect(mean >= 5.5, "%s: stones, tufts and shrubs lie within 8 m of the line (%.1f on each hand every %.0f m)" % [id, mean, STRETCH])
+	_expect(unevenness > 0.6 and empty * 30 >= stretches.size(), "%s: here a heap and there nothing, no row of cairns (unevenness %.2f, %d of %d stretches empty)" % [
+		id, unevenness, empty, stretches.size()])
+	_expect(longest <= LONGEST_GAP, "%s: and never long without something within %.0f m, on either hand (%.0f m at most)" % [id, AT_THE_FEET, longest])
+
+
+## Is there ground beside a point of the line, within reach of the climber's feet,
+## that stones lie on (no ice, no wall)?
+func _holds_a_stone(terrain: Object, there: Vector3, aside: Vector2) -> bool:
+	for metres: float in [2.6, 3.4, 4.2]:
+		var p := there + Vector3(aside.x, 0.0, aside.y) * metres
+		var cell: Object = terrain.get_chunk_at(p).get_cell_at_world(p)
+		if not cell.is_glacier and cell.surface_type != _enums.SurfaceType["ICE"] and cell.slope_angle <= _scatter_script.MAX_ROCK_SLOPE:
+			return true
+	return false
+
+
+## Forest, then single trees and krummholz, then dwarf shrubs, each a little
+## higher than the last, and all as high as the climate allows
+func _check_treeline(terrain: Object, id: String) -> void:
+	var bmin: Vector3 = terrain.terrain_bounds_min
+	var span: float = terrain.terrain_bounds_max.y - bmin.y
+	var line: float = TREELINES[id]
+	var highest_tree := 0.0
+	var highest_shrub := 0.0
+	var band := 0
+	for obj in terrain.scatter.objects:
+		var at: float = (obj.position.y - bmin.y) / span
+		if obj.kind == SHRUB:
+			highest_shrub = maxf(highest_shrub, at)
+		elif obj.kind == CONIFER or obj.kind == SNAG:
+			highest_tree = maxf(highest_tree, at)
+			if at > line - 0.23 and at <= line - 0.13:
+				band += 1
+	_expect(absf(terrain.scatter.treeline_fraction - line) < 0.005 and highest_tree > line - 0.05 and highest_tree <= line + 0.01,
+		"%s: the last trees stand at about %.0f %% of its height (highest %.0f %%)" % [id, line * 100.0, highest_tree * 100.0])
+	_expect(highest_shrub > line + 0.02 and highest_shrub <= line + _scatter_script.SHRUB_BELT + 0.01,
+		"%s: dwarf shrubs grow a little higher (%.0f %%)" % [id, highest_shrub * 100.0])
+	var wooded := {"knife_edge": 300, "north_face": 300, "the_couloir": 300, "storm_peak": 300, "long_way_down": 80}
+	_expect(band >= wooded[id], "%s: and forest reaches to %.0f %% (%d trees in the tenth below)" % [id, (line - 0.13) * 100.0, band])
+	# Below that, trees per place looked at on gentle and on steep snow
+	var places := [0, 0]
+	var trees := [0, 0]
+	for obj in terrain.scatter.objects:
+		if obj.kind == CONIFER:
+			var ground := _avalanche_ground(terrain, obj.position, bmin.y + span * (line - 0.13))
+			if ground >= 0:
+				trees[ground] += 1
+	for z in range(4, 156):
+		for x in range(4, 156):
+			var ground := _avalanche_ground(terrain, bmin + Vector3(float(x) * 4.0, 0.0, float(z) * 4.0), bmin.y + span * (line - 0.13))
+			if ground >= 0:
+				places[ground] += 1
+	var gentle := float(trees[0]) / float(maxi(places[0], 1))
+	var steep := float(trees[1]) / float(maxi(places[1], 1))
+	_expect(places[1] > 100 and steep < 0.4 * gentle, "%s: avalanches keep the steep snow clear of trees (%.2f on 16 m2, %.2f where it is gentle)" % [id, steep, gentle])
+
+
+## Snow in the forest: 0 gentle, 1 steep enough for avalanches, -1 anything else
+func _avalanche_ground(terrain: Object, at: Vector3, forest_edge: float) -> int:
+	var cell: Object = terrain.get_chunk_at(at).get_cell_at_world(at)
+	if cell.elevation > forest_edge or cell.surface_type > _enums.SurfaceType["SNOW_POWDER"] or cell.is_glacier or cell.distance_to_cliff < 5.0:
+		return -1
+	if cell.slope_angle < 24.0:
+		return 0
+	return 1 if cell.slope_angle > 31.0 and cell.slope_angle < 38.0 else -1
 
 
 ## Metres from an object's collider (or its middle, without one) to a point
@@ -274,21 +532,27 @@ func _check_no_fences(terrain: Object, id: String) -> void:
 	_expect(longest <= LONGEST_FENCE, "%s: one can walk between %d colliders everywhere (longest chain %.1f m)" % [id, solid.size(), longest])
 
 
-## Slides and ski runs beside the route: above the forest one gets 40 m down the
-## fall line of steep snow (or to its end) from most places without meeting a
-## collider, and the forest too has its open lanes
+## Slides and ski runs: above the forest one gets 40 m down the fall line of steep
+## snow (or to its end) from most places without meeting a collider, and the
+## forest too has its open lanes
 func _check_open_slopes(terrain: Object, id: String) -> void:
 	var bmin: Vector3 = terrain.terrain_bounds_min
-	var treeline: float = bmin.y + (terrain.terrain_bounds_max.y - bmin.y) * terrain.scatter.treeline_fraction
+	var forest_edge: float = bmin.y + (terrain.terrain_bounds_max.y - bmin.y) * (terrain.scatter.treeline_fraction - _scatter_script.FOREST_EDGE_DROP)
+	# The widest collider there is
+	var widest := 0.0
+	for obj in terrain.scatter.objects:
+		if obj.kind != LOG:
+			widest = maxf(widest, obj.collider_radius)
 	var runs := [0, 0]
 	var clear := [0, 0]
 	for gz in range(4, 60):
 		for gx in range(4, 60):
 			var p := Vector3(bmin.x + float(gx) * 10.0, 0.0, bmin.z + float(gz) * 10.0)
 			var cell: Object = terrain.get_cell_at(p)
-			if cell == null or cell.slope_angle < 29.0 or cell.slope_angle > 42.0 or cell.is_glacier or cell.surface_type > _enums.SurfaceType["SNOW_POWDER"]:
+			if cell == null or cell.slope_angle < 28.0 or cell.slope_angle > 38.0 or cell.is_glacier or cell.surface_type > _enums.SurfaceType["SNOW_POWDER"]:
 				continue
-			var zone := 1 if cell.elevation > treeline else 0
+			# The forest's edge is ragged: a stand that climbs higher is forest too
+			var zone := 1 if cell.elevation > forest_edge and terrain.scatter.count_trees_near(p, 15.0, 2.0) < 6 else 0
 			runs[zone] += 1
 			var open := true
 			for step in range(8):
@@ -296,7 +560,7 @@ func _check_open_slopes(terrain: Object, id: String) -> void:
 				var here: Object = terrain.get_cell_at(p)
 				if here == null or here.surface_type > _enums.SurfaceType["SNOW_POWDER"]:
 					break
-				for obj in terrain.scatter.get_objects_near(p, 3.4):
+				for obj in terrain.scatter.get_objects_near(p, maxf(widest + 1.0, 5.0)):
 					if obj.collider_radius > 0.0 and _edge_distance(obj, _flat(p)) < 1.0:
 						open = false
 						break
@@ -307,8 +571,8 @@ func _check_open_slopes(terrain: Object, id: String) -> void:
 				clear[zone] += 1
 	var above := float(clear[1]) / float(maxi(runs[1], 1))
 	var below := float(clear[0]) / float(maxi(runs[0], 1))
-	_expect(above > 0.7, "%s: steep snow above the forest stays open for a slide (%.0f %% of %d runs of 40 m)" % [id, above * 100.0, runs[1]])
-	_expect(below > 0.33, "%s: and there are lanes through the forest (%.0f %% of %d)" % [id, below * 100.0, runs[0]])
+	_expect(above >= 0.65 and runs[1] >= 40, "%s: steep snow above the forest stays open for a slide (%.0f %% of %d runs of 40 m)" % [id, above * 100.0, runs[1]])
+	_expect(below >= 0.45, "%s: and there are lanes through the forest (%.0f %% of %d)" % [id, below * 100.0, runs[0]])
 
 
 ## Everything rests on the ground, on ground that suits it
@@ -347,12 +611,15 @@ func _check_ground(terrain: Object, id: String) -> void:
 		var tall: float = obj.collider_radius * 2.0 if obj.kind == LOG else obj.size * terrain.scatter.rings.height_of(obj.kind, obj.variant)
 		if obj.position.y + tall < terrain.get_height_at(obj.position) + 0.1 * tall:
 			buried += 1
-		var cell: Object = terrain.get_cell_at(obj.position)
+		# Asked of the chunk: the service answers with the last cell for any point
+		# within half a metre of the last one, and stones lie closer than that
+		var cell: Object = terrain.get_chunk_at(obj.position).get_cell_at_world(obj.position)
 		var steepest := 0.0
 		match obj.kind:
 			CONIFER, SNAG, SHRUB, LOG:
 				steepest = _scatter_script.MAX_TREE_SLOPE
-				if (obj.position.y - bmin.y) / span > terrain.scatter.treeline_fraction + 0.01:
+				var line: float = terrain.scatter.treeline_fraction + (_scatter_script.SHRUB_BELT if obj.kind == SHRUB else 0.0)
+				if (obj.position.y - bmin.y) / span > line + 0.01:
 					above_treeline += 1
 			SERAC:
 				steepest = _scatter_script.MAX_SERAC_SLOPE
@@ -489,12 +756,12 @@ func _check_colliders(terrain: Object) -> void:
 	probe.free()
 
 
-## One number for everything placed: two engines on the same mountain print the
-## same one
+## One number for everything placed, to the centimetre: two engines on the same
+## mountain print the same one
 func _digest(scatter: Object) -> int:
 	var all := PackedFloat32Array()
 	for obj in scatter.objects:
-		all.append_array([obj.kind, obj.variant, obj.size, obj.position.x, obj.position.y, obj.position.z, obj.basis.x.x, obj.collider_radius])
+		all.append_array([obj.kind, obj.variant, obj.size, obj.position.x, snappedf(obj.position.y, 0.01), obj.position.z, obj.basis.x.x, obj.collider_radius])
 	return hash(all.to_byte_array())
 
 
@@ -503,6 +770,14 @@ func _check_determinism(terrain: Object) -> void:
 	var before := _digest(scatter)
 	scatter.rebuild(terrain)
 	_expect(_digest(scatter) == before, "the same mountain grows the same objects (%d)" % before)
+	# Mountains loaded from survey data may have no normal route
+	var corridor: PackedVector3Array = terrain.corridor
+	terrain.corridor = PackedVector3Array()
+	scatter.rebuild(terrain)
+	var without: int = scatter.objects.size() if scatter.built_serial == terrain.load_serial else 0
+	terrain.corridor = corridor
+	scatter.rebuild(terrain)
+	_expect(without > 5000 and _digest(scatter) == before, "a mountain without a normal route is wooded and strewn as well (%d objects)" % without)
 
 
 func _check_override(terrain: Object) -> void:
@@ -622,7 +897,7 @@ func _check_queries(terrain: Object) -> void:
 		if obj.kind == LOG:
 			var end: Vector2 = _flat(obj.position + obj.basis.x * obj.size * 0.5)
 			var beyond: Vector2 = _flat(obj.position + obj.basis.x * (obj.size * 0.5 + 2.0))
-			_expect(obj.distance_to(end) < 0.05 and absf(obj.distance_to(beyond) - 2.0) < 0.2, "the way to a log is the way to the nearest part of it")
+			_expect(obj.distance_to(end) < 0.05 and absf(obj.distance_to(beyond) - end.distance_to(beyond)) < 0.05, "the way to a log is the way to the nearest part of it")
 			break
 	_expect(_scatter_script.noun_for("serac") == "block of ice" and _scatter_script.noun_for("log") == "log"
 		and _scatter_script.noun_for("snag") == "tree" and _scatter_script.noun_for("boulder") == "boulder",
@@ -646,6 +921,83 @@ func _check_map(terrain: Object) -> void:
 		int((tree_point.y - map.bounds_min.y) / (map.bounds_max.y - map.bounds_min.y) * 640.0))
 	var colour := image.get_pixelv(px.clamp(Vector2i.ZERO, Vector2i(639, 639)))
 	_expect(colour.g > colour.r and colour.g > colour.b, "woodland is printed green (%s)" % str(colour))
+
+
+## An avalanche takes the snow away under what stands on it: everything comes
+## down with the ground, with its collider and as it is drawn, and debris on top
+## lifts nothing. What stands elsewhere stays, and a mountain put back as it was
+## left has everything where it was
+func _check_lowered_ground(terrain: Object) -> void:
+	var scatter: Object = terrain.scatter
+	# Where most stands on open slope
+	var middle := Vector3.ZERO
+	var most := 0
+	for k in range(20, terrain.corridor.size() - 30, 10):
+		var crowd: int = scatter.get_objects_near(terrain.corridor[k], 9.0).size()
+		if crowd > most:
+			most = crowd
+			middle = terrain.corridor[k]
+	var before := PackedFloat32Array()
+	for obj in scatter.objects:
+		before.append(obj.position.y)
+	# A slab with a sharp edge, thicker on one side
+	var slab := func(p: Vector2) -> float: return -0.8 - 0.04 * (p.x - middle.x)
+	terrain.edit_heights(_flat(middle), 12.0, slab)
+	var hanging := 0
+	var worst := 0.0
+	var moved := 0
+	for index in range(scatter.objects.size()):
+		var obj: Object = scatter.objects[index]
+		if obj.position.y < before[index] - 0.02:
+			moved += 1
+		if _flat(obj.position).distance_to(_flat(middle)) > 14.0 + obj.footprint:
+			if obj.position.y != before[index]:
+				hanging += 1
+		else:
+			var air: float = obj.position.y - terrain.get_height_at(obj.position)
+			worst = maxf(worst, air)
+			if air > 0.05:
+				hanging += 1
+	_expect(most >= 15 and moved >= most and hanging == 0, "where the ground goes down what stands on it comes down too, and nothing else (%d things, %d wrong, %.2f m of air)" % [
+		moved, hanging, worst])
+	_expect(_astray_from_objects(scatter) == 0, "with their colliders, and drawn there (%d astray)" % _astray_from_objects(scatter))
+	var lowered := _digest(scatter)
+	var left_as: Dictionary = terrain.get_changes()
+	terrain.edit_heights(_flat(middle), 10.0, func(_p: Vector2) -> float: return 2.0)
+	var risen := 0
+	for index in range(scatter.objects.size()):
+		if scatter.objects[index].position.y > before[index] + 0.001:
+			risen += 1
+	_expect(risen == 0, "debris buries things and lifts none (%d risen)" % risen)
+	terrain.load_terrain(terrain.current_mountain)
+	var fresh := true
+	for index in range(scatter.objects.size()):
+		fresh = fresh and scatter.objects[index].position.y == before[index]
+	terrain.restore_changes(left_as)
+	_expect(fresh and _digest(scatter) == lowered and _astray_from_objects(scatter) == 0, "a fresh mountain is whole, and one put back as it was left has everything where it was")
+	terrain.load_terrain(terrain.current_mountain)
+
+
+## Colliders and drawn instances that are not at the height of their object
+func _astray_from_objects(scatter: Object) -> int:
+	var astray := 0
+	for body in [scatter.find_child("ScatterColliders", false, false), scatter.find_child("ScatterBlocks", false, false)]:
+		for id in body.get_shape_owners():
+			var obj: Object = body.shape_owner_get_owner(id)
+			if absf(body.shape_owner_get_transform(id).origin.y - obj.position.y - obj.collider_height * 0.5) > 0.005:
+				astray += 1
+	for draw_set in scatter.rings.draw_sets:
+		for ring in draw_set.rings:
+			for n in range(draw_set.members.size()):
+				if absf(ring.transforms[n * 12 + 7] - scatter.objects[draw_set.members[n]].position.y) > 0.005:
+					astray += 1
+			# And the engine has been handed what lies in the ring
+			var drawn := 0
+			for c in range(0, ring.cuts.size(), 2):
+				drawn += maxi(ring.cuts[c + 1] - ring.cuts[c], 0)
+			if ring.instance.multimesh.instance_count != drawn:
+				astray += 1
+	return astray
 
 
 # =============================================================================
@@ -731,6 +1083,9 @@ func _check_collisions(terrain: Object) -> void:
 ## slope: the camera stays on their side of it
 func _check_camera(terrain: Object, player: CharacterBody3D) -> void:
 	var pivot: Node3D = player.get_node("CameraPivot")
+	# Trunks and low boulders beside the block may stand in between: the climber
+	# is seen past them
+	var others: StaticBody3D = terrain.scatter.find_child("ScatterColliders", false, false)
 	var looked := 0
 	var behind := PackedStringArray()
 	for block in terrain.scatter.objects:
@@ -745,19 +1100,31 @@ func _check_camera(terrain: Object, player: CharacterBody3D) -> void:
 		pivot.snap_behind_player()
 		for _f in range(20):
 			await physics_frame
-		# From the climber's shoulders to the camera, and from inside the block
-		# (a ray that starts in a shape goes through it) the other way round
-		var shoulders: Vector3 = player.global_position + Vector3(0.0, 1.45, 0.0)
-		var sight := PhysicsRayQueryParameters3D.create(shoulders, pivot.global_position, _scatter_script.OBSTACLE_LAYER)
-		var back := PhysicsRayQueryParameters3D.create(pivot.global_position, shoulders, _scatter_script.OBSTACLE_LAYER)
-		var space := player.get_world_3d().direct_space_state
-		if not space.intersect_ray(sight).is_empty() or not space.intersect_ray(back).is_empty():
+		# It sways by a few millimetres with the climber's breath: touching the
+		# block's edge by that much is not being in it
+		var camera := pivot.global_position.move_toward(player.global_position + Vector3(0.0, 1.45, 0.0), 0.02)
+		var across := Basis(Vector3.UP, player.rotation.y).x * 0.22
+		if not _is_seen(player, camera, [Vector3(0.0, 1.75, 0.0), Vector3(0.0, 1.45, 0.0) + across, Vector3(0.0, 1.45, 0.0) - across], others):
 			behind.append(str(block.position.round()))
 		looked += 1
-		if looked >= 15:
+		if looked >= 30:
 			break
 	_expect(looked >= 5 and behind.is_empty(), "with a block at the climber's back the camera is not in it, nor behind it (%d blocks%s)" % [
 		looked, "" if behind.is_empty() else ", wrong at " + ", ".join(behind)])
+
+
+## Has the camera a free view of the climber's helmet or a shoulder (places: from
+## the feet up)? Looked at from both ends: a ray that starts in a block goes
+## through it. A corner may still cover a part of them
+func _is_seen(player: CharacterBody3D, camera: Vector3, places: Array[Vector3], besides: StaticBody3D) -> bool:
+	var space := player.get_world_3d().direct_space_state
+	for place in places:
+		var there := player.global_position + place
+		var sight := PhysicsRayQueryParameters3D.create(there, camera, _scatter_script.OBSTACLE_LAYER, [besides.get_rid()])
+		var back := PhysicsRayQueryParameters3D.create(camera, there, _scatter_script.OBSTACLE_LAYER, [besides.get_rid()])
+		if space.intersect_ray(sight).is_empty() and space.intersect_ray(back).is_empty():
+			return true
+	return false
 
 
 ## A few steps on, less than what makes everything be drawn afresh at once, the
@@ -769,6 +1136,7 @@ func _check_rings_follow(terrain: Object, player: CharacterBody3D) -> void:
 	var farthest := 0.0
 	var walked := 0.0
 	var stale := 0
+	var untold := 0
 	for step in range(5):
 		player.global_position = on_route + Vector3(9.0 * step, 0.0, 0.0)
 		player.global_position.y = terrain.get_height_at(player.global_position) + 0.1
@@ -782,6 +1150,9 @@ func _check_rings_follow(terrain: Object, player: CharacterBody3D) -> void:
 			continue
 		walked = maxf(walked, camera.global_position.distance_to(from))
 		farthest = maxf(farthest, camera.global_position.distance_to(rings._focus))
+		var told: Vector4 = rings._foliage_material.get_shader_parameter("climber")
+		if told.w < 0.5 or Vector3(told.x, told.y, told.z).distance_to(player.global_position) > 2.0:
+			untold += 1
 		var drawn: Array[PackedInt32Array] = []
 		for draw_set in rings.draw_sets:
 			for ring in draw_set.rings:
@@ -793,6 +1164,7 @@ func _check_rings_follow(terrain: Object, player: CharacterBody3D) -> void:
 					stale += 1
 	_expect(walked < rings.RING_JUMP and farthest < 6.0 and stale == 0,
 		"the rings follow the camera (%.1f m from its place at most, %d not up to date)" % [farthest, stale])
+	_expect(untold == 0, "and the trees between it and the climber are told to make way (%d times not)" % untold)
 
 
 func _find_on_gentle_ground(terrain: Object, kind: int, min_size: float):

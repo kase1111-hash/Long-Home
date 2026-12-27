@@ -15,8 +15,12 @@ extends Node3D
 ##     snow they come in groups with open slope between them: a landmark block
 ##     with its splinters round it, a field, a train running down the fall line
 ##   - séracs stand on the steep ice of the glacier, clear of every crevasse
-##   - along the normal route the gaps are filled, so that there is always
-##     something close by; what has a collider keeps CORRIDOR_CLEARANCE from it
+##   - a few blocks as big as a house and clusters of big ones stand where the
+##     route passes: the marks one sees from afar
+##   - the view from the normal route is filled: where a quarter of it lacks
+##     something, near by or further off, clumps of trees or blocks are added,
+##     and stones, heather and knee-high blocks lie in loose groups near the
+##     line. What has a collider keeps CORRIDOR_CLEARANCE from it
 ##   - two colliders always leave room to walk between them, unless they belong
 ##     to the same block
 ##
@@ -30,7 +34,8 @@ extends Node3D
 ## this side of them, and the drone flies round them.
 ##
 ## Built by TerrainService after each terrain load, before terrain_loaded is
-## emitted, so maps and anchors can use it straight away.
+## emitted, so maps and anchors can use it straight away. Where the ground is
+## lowered later (the bed of an avalanche) things come down with it.
 
 # =============================================================================
 # CONSTANTS
@@ -124,6 +129,9 @@ const MAX_LANDMARK_SLOPE := 33.0
 const MAX_ROCK_SLOPE := 54.0
 const MAX_SERAC_SLOPE := 46.0
 
+## A slab or a wedge of rock is at most so big (metres)
+const FLAT_BOULDER := 3.5
+
 ## Boulders at least this big (metres) get a collider
 const MIN_COLLIDER_BOULDER := 0.9
 
@@ -136,17 +144,22 @@ const SERAC_GAP := 3.0
 
 ## Caps (performance). When there is more ground than they cover, everything
 ## thins out evenly
-const MAX_TREES := 4800
+const MAX_TREES := 5600
 const MAX_BOULDERS := 1300
 const MAX_ROCKS := 3600
 const MAX_TUFTS := 2200
 const MAX_LOGS := 160
 const MAX_SERACS := 170
 
+## How high the last single trees stand (fraction of the elevation range), from
+## the coldest climate to the mildest in even steps
+const TREELINES: Array[float] = [0.5, 0.58, 0.68, 0.75, 0.93]
+## Dwarf shrubs and mats of krummholz grow so much higher than the trees
+const SHRUB_BELT := 0.05
 ## The forest's upper edge lies this far under the treeline, give or take the
 ## raggedness (fractions of the elevation range)
-const FOREST_EDGE_DROP := 0.1
-const FOREST_EDGE_RAGGED := 0.09
+const FOREST_EDGE_DROP := 0.13
+const FOREST_EDGE_RAGGED := 0.08
 ## Below that edge the trees are storm-beaten for this much further
 const STORM_BELT := 0.025
 
@@ -154,10 +167,38 @@ const STORM_BELT := 0.025
 ## groups the slope stays open for a slide or a ski run
 const GROUP_SPACING := 23.0
 
-## Along the route something stands within ROUTE_REACH, looked at every
-## ROUTE_STEP (metres)
-const ROUTE_REACH := 12.0
-const ROUTE_STEP := 9.0
+## Blocks as big as a house and clusters of big blocks on a mountain, and how far
+## from the route's line they stand (metres)
+const LANDMARKS := 7
+const LANDMARK_CLUSTERS := 9
+const LANDMARK_NEAREST := 11.0
+const LANDMARK_FARTHEST := 40.0
+
+## The view from the route, looked at every VIEW_STEP and each quarter of it
+## (ahead, behind, either side) for itself: how far it reaches, and what the
+## climber is to see in it from VIEW_NEAREST on. Things: everything placed.
+## Standing: trees and what has a collider. Big: at least BIG across or high
+const VIEW_STEP := 10.0
+## Which way each quarter lies, from the way down (radians)
+const QUARTERS: Array[float] = [0.0, PI, PI * 0.5, -PI * 0.5]
+const VIEW_NEAREST := 5.0
+const VIEW_REACH := 45.0
+const VIEW_THINGS := 18
+const VIEW_STANDING := 5
+const VIEW_BIG := 2
+const BIG := 1.8
+## Of these so many lie within VIEW_CLOSE
+const VIEW_CLOSE := 15.0
+const VIEW_CLOSE_THINGS := 9
+const VIEW_CLOSE_STANDING := 3
+## Spots tried for each quarter that lacks something
+const VIEW_ATTEMPTS := 16
+## No tree stands on the very edge of a step higher than this
+const MAX_STEP_UNDER_TRUNK := 0.5
+## Spots tried for each group of small things near the line, and after how many
+## metres with none at the climber's feet the next one lies close by
+const STREW_ATTEMPTS := 4
+const STREW_GAP := 7.0
 ## Boulders strewn round the edge of the summit plateau and of base camp
 const EDGE_BOULDERS := 7
 
@@ -201,6 +242,10 @@ class ScatterObject:
 	var collider_height: float = 0.0
 	## Radius covered on the ground: a tree's lowest branches, a boulder's outline
 	var footprint: float = 1.0
+	## Height it was placed at, whatever has become of the ground since
+	var placed_height: float = 0.0
+	## Its shape's owner id in the static body it belongs to (-1 = no collider)
+	var shape_owner: int = -1
 
 	func is_tree() -> bool:
 		return kind == TerrainScatter.Kind.CONIFER or kind == TerrainScatter.Kind.SNAG or kind == TerrainScatter.Kind.SHRUB
@@ -219,6 +264,40 @@ class ScatterObject:
 			return point.distance_to(centre)
 		var half := Vector2(basis.x.x, basis.x.z) * size * 0.5
 		return point.distance_to(Geometry2D.get_closest_point_to_segment(point, centre - half, centre + half))
+
+
+## What stands in one quarter of the view from a place on the route (see
+## VIEW_THINGS)
+class Quarter:
+	var things: int = 0
+	var standing: int = 0
+	var big: int = 0
+	var close: int = 0
+	var close_standing: int = 0
+
+	## away: metres from the place
+	func add(obj: ScatterObject, away: float) -> void:
+		var stands := obj.collider_radius > 0.0 or obj.is_tree()
+		things += 1
+		if stands:
+			standing += 1
+		if obj.size >= TerrainScatter.BIG and obj.kind != TerrainScatter.Kind.LOG:
+			big += 1
+		if away <= TerrainScatter.VIEW_CLOSE:
+			close += 1
+			if stands:
+				close_standing += 1
+
+	func is_bare() -> bool:
+		return things < TerrainScatter.VIEW_THINGS or lacks_standing(false)
+
+	func is_bare_near() -> bool:
+		return close < TerrainScatter.VIEW_CLOSE_THINGS or lacks_standing(true)
+
+	func lacks_standing(near: bool) -> bool:
+		if near:
+			return close_standing < TerrainScatter.VIEW_CLOSE_STANDING
+		return standing < TerrainScatter.VIEW_STANDING or big < TerrainScatter.VIEW_BIG
 
 
 # =============================================================================
@@ -266,8 +345,10 @@ var _span: float = 1.0
 var _stands: PackedByteArray = PackedByteArray()
 var _fields: PackedByteArray = PackedByteArray()
 
-## Nearest corridor point (index + 1) for the cells close to the route
+## The normal route: its points, how far down it each of them lies (metres), and
+## the nearest of them (index + 1) for the cells close to it
 var _route: PackedVector2Array = PackedVector2Array()
+var _route_metres: PackedFloat32Array = PackedFloat32Array()
 var _route_index: PackedInt32Array = PackedInt32Array()
 
 ## Colliders by terrain cell: first entry per cell, then chained
@@ -348,12 +429,14 @@ func rebuild(service: TerrainService) -> void:
 	var read := Time.get_ticks_msec()
 
 	# Each step has its own random numbers: more of one thing does not move
-	# another. Groups first: they need the most room
+	# another. The biggest first: they need the most room
+	_place_landmarks(_new_rng(7))
 	_place_boulder_groups(_new_rng(1))
 	_place_scattered(_new_rng(2), _new_rng(3))
 	_dress_edge(service.start_position, SUMMIT_CLEARANCE, _new_rng(5))
 	_dress_edge(service.goal_position, BASE_CAMP_CLEARANCE, _new_rng(6))
-	_dress_route(_new_rng(4))
+	_fill_view(_new_rng(4))
+	_strew_route(_new_rng(8))
 	var placed := Time.get_ticks_msec()
 
 	_build_colliders()
@@ -361,9 +444,11 @@ func rebuild(service: TerrainService) -> void:
 		Vector3(_origin.x, _low, _origin.y), Vector3(float(_width) * _cell, _span, float(_depth) * _cell)))
 	rings.focus_on(service.start_position)
 	built_serial = service.load_serial
+	if not service.terrain_updated.is_connected(_on_terrain_updated):
+		service.terrain_updated.connect(_on_terrain_updated)
 
 	# Only placement needs these
-	for grid in [_slope, _cliff, _surface, _glacier, _stands, _fields, _heights, _route_index, _blocked, _entry_object, _entry_next, _blocks]:
+	for grid in [_slope, _cliff, _surface, _glacier, _stands, _fields, _heights, _route_index, _route_metres, _blocked, _entry_object, _entry_next, _blocks]:
 		grid.clear()
 
 	var counts := count_by_kind()
@@ -411,7 +496,9 @@ func _read_climate(mountain_id: String) -> void:
 		if mountain != null:
 			temperature = mountain.typical_temperature
 	warmth = clampf((temperature + 25.0) / 20.0, 0.0, 1.0)
-	treeline_fraction = lerpf(0.35, 0.68, warmth)
+	var step := warmth * float(TREELINES.size() - 1)
+	var below := mini(int(step), TREELINES.size() - 2)
+	treeline_fraction = lerpf(TREELINES[below], TREELINES[below + 1], step - float(below))
 	snow_amount = clampf(0.35 + 0.65 * (1.0 - warmth), 0.3, 1.0)
 
 
@@ -470,11 +557,18 @@ func _noise_grid(seed_value: int, frequency: float, octaves: int) -> PackedByteA
 	return noise.get_image(_width, _depth, false, false, false).get_data()
 
 
-## Which corridor point is nearest to each cell within 12 m of the route
+## The route's points, the way walked to each of them, and which of them is
+## nearest to each cell within 12 m of the line
 func _read_route(corridor: PackedVector3Array) -> void:
 	_route.clear()
+	_route_metres.clear()
+	var walked := 0.0
 	for point in corridor:
-		_route.append(Vector2(point.x, point.z))
+		var at := Vector2(point.x, point.z)
+		if not _route.is_empty():
+			walked += at.distance_to(_route[_route.size() - 1])
+		_route.append(at)
+		_route_metres.append(walked)
 	_route_index.resize(_width * _depth)
 	_route_index.fill(0)
 	var reach := ceili(12.0 / _cell)
@@ -559,6 +653,22 @@ func _route_distance(p: Vector2) -> float:
 	return sqrt(best)
 
 
+## How long the route is (metres; 0 = none)
+func _route_length() -> float:
+	return _route_metres[_route_metres.size() - 1] if _route.size() > 1 else 0.0
+
+
+## The place so many metres down the route: its x axis points along the way down,
+## its y axis across it
+func _route_place(metres: float) -> Transform2D:
+	var last := _route.size() - 1
+	var k := clampi(_route_metres.bsearch(metres), 1, last)
+	var share := clampf(inverse_lerp(_route_metres[k - 1], _route_metres[k], metres), 0.0, 1.0)
+	# The way it takes over a few metres, not from one point to the next
+	var along := (_route[mini(k + 3, last)] - _route[maxi(k - 4, 0)]).normalized()
+	return Transform2D(along, along.orthogonal(), _route[k - 1].lerp(_route[k], share))
+
+
 func _is_snow(surface: int) -> bool:
 	return surface <= GameEnums.SurfaceType.SNOW_POWDER
 
@@ -629,7 +739,7 @@ func _place_scattered(rng: RandomNumberGenerator, detail: RandomNumberGenerator)
 				continue
 			var fraction := (heights[i] - _low) / _span
 			var chance := 0.0
-			if fraction < treeline_fraction and steep <= MAX_TREE_SLOPE and cliffs[i] >= 4.0:
+			if fraction < treeline_fraction + SHRUB_BELT and steep <= MAX_TREE_SLOPE and cliffs[i] >= 4.0:
 				var stand := _stand_at(i)
 				if fraction < _forest_edge_at(i):
 					chance = lerpf(CLEARING_CHANCE, STAND_CHANCE, stand)
@@ -638,7 +748,7 @@ func _place_scattered(rng: RandomNumberGenerator, detail: RandomNumberGenerator)
 				chance *= TREE_GROUND[surface]
 				if surface <= GameEnums.SurfaceType.SNOW_POWDER:
 					# Avalanches keep the steep snow clear of trees
-					chance *= 1.0 - 0.88 * smoothstep(29.0, 34.0, steep)
+					chance *= 1.0 - 0.92 * smoothstep(25.5, 31.0, steep)
 				if roll < chance:
 					trees.append(i)
 					continue
@@ -719,12 +829,12 @@ func _place_boulder_groups(rng: RandomNumberGenerator) -> void:
 				continue
 			# Where one group lies there are others: whole slopes stay open
 			# between the big fields
-			var chance := lerpf(0.13, 0.85, smoothstep(112.0, 156.0, float(_fields[i]))) * lerpf(1.0, 0.85, warmth)
+			var chance := lerpf(0.22, 0.9, smoothstep(112.0, 156.0, float(_fields[i]))) * lerpf(1.0, 0.75, warmth)
 			if _cliff[i] < 70.0 and _is_talus(i):
 				chance = maxf(chance, 0.75)
-			if _slope[i] > 29.0 and _is_snow(_surface[i]):
+			if _slope[i] > 26.0 and _is_snow(_surface[i]):
 				# Steep snow is for sliding, on foot or on skis
-				chance *= 0.65
+				chance *= 0.35
 			var fraction := (_heights[i] - _low) / _span
 			if fraction < _forest_edge_at(i) and _stand_at(i) > 0.5:
 				chance *= 0.4
@@ -746,10 +856,12 @@ func _put_block(p: Vector2, size: float, rng: RandomNumberGenerator) -> ScatterO
 	if big == null:
 		return null
 	var downhill := -_gradient(_cell_index(p)).normalized()
+	# Close about a very big one: the whole heap is soon walked round
+	var strewn := lerpf(1.15, 0.8, smoothstep(5.0, 9.0, size))
 	for n in range(rng.randi_range(4, 8)):
 		var out := Vector2.from_angle(rng.randf() * TAU)
 		# More of them have rolled below it than lie above
-		out = (out + downhill * 0.6).normalized() * size * rng.randf_range(0.5, 1.15)
+		out = (out + downhill * 0.6).normalized() * size * rng.randf_range(0.5, strewn)
 		_put(Kind.BOULDER, p + out, size * rng.randf_range(0.14, 0.42), rng, block)
 	_put_stones(p + downhill * size * 0.7, size * 1.6, rng.randi_range(3, 6), rng)
 	return big
@@ -814,12 +926,15 @@ func _place_seracs(ice: PackedInt32Array, rng: RandomNumberGenerator) -> void:
 
 ## A tree for a cell: tall in the heart of a low stand, short at its margin and
 ## towards the forest's upper edge; above that edge krummholz, snags and single
-## storm-beaten trees
+## storm-beaten trees, and above those dwarf shrubs only
 func _grow_tree(i: int, rng: RandomNumberGenerator) -> void:
 	var p := _somewhere_in(i, rng)
 	var fraction := (_heights[i] - _low) / _span
 	var below_edge := _forest_edge_at(i) - fraction
 	var pick := rng.randf()
+	if fraction > treeline_fraction:
+		_put(Kind.SHRUB, p, rng.randf_range(0.45, 1.0), rng)
+		return
 	if below_edge <= 0.0:
 		if pick < 0.58:
 			_put(Kind.SHRUB, p, rng.randf_range(0.6, 1.6), rng)
@@ -840,35 +955,101 @@ func _grow_tree(i: int, rng: RandomNumberGenerator) -> void:
 	_put(Kind.CONIFER, p, maxf(size, 1.8), rng)
 
 
-## Along the route there is always something close by, on either hand: where a
-## stretch has nothing, a few trees or a group of boulders are put beside it,
-## and stones or tufts lie nearer the line
-func _dress_route(rng: RandomNumberGenerator) -> void:
-	var walked := 0.0
-	var hand := 1.0
-	for k in range(1, _route.size() - 1):
-		walked += _route[k].distance_to(_route[k - 1])
-		if walked < ROUTE_STEP:
-			continue
-		walked = 0.0
-		hand = -hand
-		var along := (_route[k + 1] - _route[k - 1]).normalized()
-		var across := along.orthogonal() * hand
-		for n in range(2):
-			if rng.randf() < 0.55:
-				_put_small(_route[k] + across * rng.randf_range(1.8, 5.5) * (1.0 if n == 0 else -1.0) + along * rng.randf_range(-4.0, 4.0), rng)
-		if _is_something_near(_route[k] + across * ROUTE_REACH * 0.75, ROUTE_REACH * 0.75):
-			continue
-		for attempt in range(8):
-			if _put_company(_route[k] + across * rng.randf_range(5.0, 8.0 + 0.5 * float(attempt)) + along * rng.randf_range(-3.5, 3.5), rng):
-				break
-		if _is_something_near(_route[k], ROUTE_REACH):
-			continue
-		# In a trench whose walls hold nothing, knee-high blocks lie on its floor
-		for attempt in range(8):
-			var aside := rng.randf_range(1.8, 4.5) * (1.0 if attempt % 2 == 0 else -1.0)
-			if _put(Kind.BOULDER, _route[k] + across * aside + along * rng.randf_range(-4.0, 4.0), rng.randf_range(0.7, MIN_COLLIDER_BOULDER - 0.01), rng) != null:
-				break
+## Blocks as big as a house and clusters of big ones, at uneven distances down the
+## route and on either hand of it: from most places one of them stands in view
+func _place_landmarks(rng: RandomNumberGenerator) -> void:
+	var total := LANDMARKS + LANDMARK_CLUSTERS
+	if _route_length() <= 0.0:
+		return
+	for n in range(total):
+		var metres := (float(n) + rng.randf()) / float(total) * _route_length()
+		# Every other one a single block, the rest clusters
+		var single := n % 2 == 0 and n / 2 < LANDMARKS
+		var size := rng.randf_range(6.0, 9.0) if single else rng.randf_range(3.0, 5.2)
+		for attempt in range(16):
+			var aside := rng.randf_range(LANDMARK_NEAREST, LANDMARK_FARTHEST) * (1.0 if rng.randf() < 0.5 else -1.0)
+			var p := _route_place(metres) * Vector2(rng.randf_range(-12.0, 12.0), aside)
+			var big := _put_block(p, size * (1.0 - 0.02 * float(attempt)), rng)
+			if big == null:
+				continue
+			if not single:
+				_put_cluster(p, size, rng)
+			break
+
+
+## Big blocks round one that stands already, with room to walk between them
+func _put_cluster(p: Vector2, size: float, rng: RandomNumberGenerator) -> void:
+	var turn := rng.randf() * TAU
+	for n in range(rng.randi_range(2, 4)):
+		turn += rng.randf_range(1.1, 2.2)
+		var other := size * rng.randf_range(0.5, 1.0)
+		_put_block(p + Vector2.from_angle(turn) * ((size + other) * 0.45 + rng.randf_range(1.5, 4.0)), other, rng)
+
+
+# =============================================================================
+# PLACEMENT: THE VIEW FROM THE ROUTE
+# =============================================================================
+
+## Look round at every VIEW_STEP of the route, and where a quarter of the view
+## holds too little put more there
+func _fill_view(rng: RandomNumberGenerator) -> void:
+	if _route_length() <= 0.0:
+		return
+	for step in range(int(_route_length() / VIEW_STEP) + 1):
+		var place := _route_place(float(step) * VIEW_STEP)
+		var view: Array[Quarter] = [Quarter.new(), Quarter.new(), Quarter.new(), Quarter.new()]
+		for obj in _objects_around(place.origin, VIEW_REACH):
+			_count_in(view, place, obj)
+		for quarter in range(4):
+			var there := view[quarter]
+			for attempt in range(VIEW_ATTEMPTS):
+				if not there.is_bare_near() and not there.is_bare():
+					break
+				# By turns when it is bare both near and far: next to the summit
+				# and base camp nothing may stand close by
+				var near := there.is_bare_near() and (attempt % 2 == 0 or not there.is_bare())
+				var out := rng.randf_range(5.5, VIEW_CLOSE - 1.0) if near else rng.randf_range(12.0, VIEW_REACH - 5.0)
+				var p := place * (Vector2.from_angle(QUARTERS[quarter] + rng.randf_range(-0.7, 0.7)) * out)
+				var before := objects.size()
+				if there.lacks_standing(near):
+					_put_company(p, rng)
+				else:
+					_put_litter(p, rng)
+				for index in range(before, objects.size()):
+					_count_in(view, place, objects[index])
+
+
+## Add an object to the quarter of the view it is in
+func _count_in(view: Array[Quarter], place: Transform2D, obj: ScatterObject) -> void:
+	var out := place.basis_xform_inv(Vector2(obj.position.x, obj.position.z) - place.origin)
+	var away := out.length()
+	if away < VIEW_NEAREST or away > VIEW_REACH:
+		return
+	var quarter := (0 if out.x > 0.0 else 1) if absf(out.x) >= absf(out.y) else (2 if out.y > 0.0 else 3)
+	view[quarter].add(obj, away)
+
+
+## Loose groups of small things near the line on either hand, here a few, there
+## many, and stretches with none: the ground's own litter, which marks no way
+func _strew_route(rng: RandomNumberGenerator) -> void:
+	for hand: float in [-1.0, 1.0]:
+		var metres := rng.randf_range(0.0, 8.0)
+		var last_close := 0.0
+		while metres < _route_length():
+			var overdue := metres - last_close > STREW_GAP
+			var reach := 2.2 if overdue else 5.2
+			# Where a band of ice runs beside the line there is snow on either
+			# side of it that holds a stone
+			var try_first := rng.randf()
+			for attempt in range(STREW_ATTEMPTS):
+				var aside := 2.2 + reach * fposmod(try_first + float(attempt) / float(STREW_ATTEMPTS), 1.0)
+				if _put_litter(_route_place(metres) * Vector2(0.0, hand * aside), rng):
+					if aside < 4.4:
+						last_close = metres
+					break
+			var on := 1.5 + 12.0 * pow(rng.randf(), 1.6)
+			# (still nothing: the next try follows soon)
+			metres += minf(on, 2.5) if overdue and last_close < metres else on
 
 
 ## A few boulders round the edge of the summit plateau, or of base camp
@@ -879,48 +1060,76 @@ func _dress_edge(middle: Vector3, clearance: float, rng: RandomNumberGenerator) 
 		_put(Kind.BOULDER, Vector2(middle.x, middle.z) + out * (clearance + size + rng.randf_range(0.0, 11.0)), size, rng)
 
 
-## Is there anything knee-high or more within reach of a point?
-func _is_something_near(p: Vector2, reach: float) -> bool:
-	for obj in _objects_around(p, reach):
-		if obj.size >= 0.9 and obj.kind != Kind.TUFT and obj.kind != Kind.ROCK:
-			return true
-	return false
-
-
-## A stone, or on earth and scree a tuft
-func _put_small(p: Vector2, rng: RandomNumberGenerator) -> void:
+## A handful of small things without a collider, strewn along a line of any
+## direction: stones and knee-high blocks, or, up to a little above the trees,
+## dwarf shrubs, heather and grass with a stone or two between them. False when
+## nothing lies on the ground there
+func _put_litter(p: Vector2, rng: RandomNumberGenerator) -> bool:
 	var i := _cell_index(p)
-	if i < 0:
-		return
-	if TUFT_CHANCE[_surface[i]] > 0.0 and rng.randf() < 0.6 * smoothstep(0.1, 0.7, warmth):
-		_put(Kind.TUFT, p, rng.randf_range(0.5, 1.0), rng)
-	else:
-		_put(Kind.ROCK, p, rng.randf_range(0.4, 0.95), rng)
+	if i < 0 or not _ground_suits(i, Kind.ROCK, 0.5):
+		return false
+	var before := objects.size()
+	var grows := (_heights[i] - _low) / _span < treeline_fraction + SHRUB_BELT and rng.randf() < lerpf(0.2, 0.6, warmth)
+	var spread := Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(0.8, 2.8)
+	var across := spread.orthogonal() * rng.randf_range(0.25, 0.8)
+	for n in range(rng.randi_range(3, 9)):
+		var at := p + spread * (rng.randf() - rng.randf()) * 1.5 + across * (rng.randf() - rng.randf()) * 1.5
+		var pick := rng.randf()
+		if grows and pick < 0.42:
+			_put(Kind.SHRUB, at, rng.randf_range(0.35, 0.95), rng)
+		elif grows and pick < 0.42 + 0.4 * warmth:
+			_put(Kind.TUFT, at, rng.randf_range(0.5, 1.1), rng)
+		elif pick < 0.72:
+			_put(Kind.ROCK, at, 0.45 + 0.9 * pow(rng.randf(), 1.5), rng)
+		else:
+			_put(Kind.BOULDER, at, rng.randf_range(0.45, MIN_COLLIDER_BOULDER - 0.01), rng)
+	return objects.size() > before
 
 
-## Company for the walker beside a bare stretch of the route: below the forest's
-## edge a few trees, elsewhere boulders
+## Company for the walker beside the route: in the forest a clump of trees, some
+## with a fallen one beside them, up to the treeline krummholz with a bent tree or
+## a dead one among it, higher up blocks. False when nothing found room
 func _put_company(p: Vector2, rng: RandomNumberGenerator) -> bool:
 	var i := _cell_index(p)
 	if i < 0:
 		return false
 	var fraction := (_heights[i] - _low) / _span
-	if fraction < _forest_edge_at(i) and rng.randf() < 0.7:
-		var tree := _put(Kind.CONIFER, p, rng.randf_range(3.0, 7.5), rng)
-		for n in range(rng.randi_range(1, 4)):
-			var beside := p + Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(2.2, 5.0)
-			if rng.randf() < 0.3:
-				_put(Kind.SHRUB, beside, rng.randf_range(0.7, 1.4), rng)
+	# Steep open snow is for sliding: little there that one could run into
+	var steep := _slope[i] > 28.0 and _is_snow(_surface[i])
+	var before := objects.size()
+	var pick := rng.randf()
+	if fraction < _forest_edge_at(i) and pick < 0.78:
+		_put(Kind.CONIFER, p, rng.randf_range(4.5, 9.5) * lerpf(0.68, 1.0, warmth), rng)
+		for n in range(rng.randi_range(2, 6)):
+			var beside := p + Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(1.8, 6.0)
+			var other := rng.randf()
+			if other < 0.2:
+				_put(Kind.SHRUB, beside, rng.randf_range(0.6, 1.4), rng)
+			elif other < 0.27:
+				_put(Kind.SNAG, beside, rng.randf_range(3.0, 7.0), rng)
 			else:
-				_put(Kind.CONIFER, beside, rng.randf_range(2.0, 6.0), rng)
-		return tree != null
-	var size := rng.randf_range(1.1, 2.4)
-	if rng.randf() < 0.25:
-		size = rng.randf_range(2.6, 3.8)
-	if _put_block(p, size, rng) != null:
-		return true
-	# Too steep or too tight for a block: something smaller still marks the place
-	return _put(Kind.BOULDER, p, rng.randf_range(0.9, 1.3), rng) != null
+				_put(Kind.CONIFER, beside, rng.randf_range(2.0, 7.5) * lerpf(0.68, 1.0, warmth), rng)
+		if rng.randf() < 0.3:
+			_put_log(p + Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(3.0, 6.0), rng)
+	elif fraction < treeline_fraction and pick < 0.7:
+		_put(Kind.SNAG if rng.randf() < 0.3 else Kind.CONIFER, p, rng.randf_range(2.2, 4.8), rng)
+		for n in range(rng.randi_range(2, 6)):
+			var beside := p + Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(1.0, 4.5)
+			var other := rng.randf()
+			if other < 0.6 or steep:
+				_put(Kind.SHRUB, beside, rng.randf_range(0.6, 1.6), rng)
+			elif other < 0.8:
+				_put(Kind.CONIFER, beside, rng.randf_range(1.8, 3.6), rng)
+			else:
+				_put(Kind.BOULDER, beside, rng.randf_range(0.6, 1.7), rng)
+	else:
+		var size := 1.4 + 2.4 * pow(rng.randf(), 1.5)
+		if _put_block(p, size, rng) != null and rng.randf() < 0.3 and not steep:
+			_put_cluster(p, size, rng)
+	if objects.size() == before:
+		# Too steep or too tight for any of it: something smaller still fits
+		_put(Kind.BOULDER, p, rng.randf_range(0.9, 1.3), rng)
+	return objects.size() > before
 
 
 # =============================================================================
@@ -997,9 +1206,19 @@ func _put(kind: int, p: Vector2, size: float, rng: RandomNumberGenerator, block:
 	var y := ground.x - sink
 	if tilt > 0.0:
 		var hollow := _hollow_under(p, basis, ground.x, footprint * 0.8)
-		if hollow > height * 0.45:
+		# A big one can bridge a dip its outermost edge does not reach
+		if size > 1.1:
+			hollow = maxf(hollow, _hollow_under(p, basis, ground.x, footprint * 0.55))
+		# A big block stands firm, or it looks about to fall
+		if hollow > height * (0.45 if size < 2.6 else 0.22):
 			return null
 		y -= hollow
+	elif kind == Kind.CONIFER or kind == Kind.SNAG:
+		# On the edge of a step the foot reaches down over it
+		var hollow := _hollow_under(p, basis, ground.x, 0.04 * size)
+		if hollow > MAX_STEP_UNDER_TRUNK:
+			return null
+		y = minf(y, ground.x - hollow - 0.05)
 
 	var obj := ScatterObject.new()
 	obj.kind = kind
@@ -1027,7 +1246,11 @@ func _pick_variant(i: int, kind: int, size: float, on_snow: bool, rng: RandomNum
 	match kind:
 		Kind.BOULDER, Kind.ROCK:
 			var bare := int(BARE_VARIANTS[kind])
-			return rng.randi_range(bare, count - 1) if on_snow else rng.randi_range(0, bare - 1)
+			var picked := rng.randi_range(bare, count - 1) if on_snow else rng.randi_range(0, bare - 1)
+			# As big as a house a slab or a wedge is a white board
+			if kind == Kind.BOULDER and size >= FLAT_BOULDER and ScatterRings.BOULDER_STYLES[picked] in [ScatterMeshes.Boulder.SLAB, ScatterMeshes.Boulder.WEDGE]:
+				return bare if on_snow else 0
+			return picked
 		Kind.CONIFER:
 			var trees: Array[int] = FOREST_TREES
 			if (_heights[i] - _low) / _span > _forest_edge_at(i) - STORM_BELT:
@@ -1088,7 +1311,7 @@ func _ground_suits(i: int, kind: int, size: float) -> bool:
 			return steep <= MAX_BOULDER_SLOPE
 	if steep > MAX_TREE_SLOPE or _cliff[i] < 4.0:
 		return false
-	return (_heights[i] - _low) / _span <= treeline_fraction
+	return (_heights[i] - _low) / _span <= treeline_fraction + (SHRUB_BELT if kind == Kind.SHRUB else 0.0)
 
 
 ## Clear of the corridor, the summit, base camp and the world's edge?
@@ -1166,6 +1389,7 @@ func _hollow_under(p: Vector2, basis: Basis, height: float, radius: float) -> fl
 
 func _add(obj: ScatterObject, block: int) -> void:
 	var index := objects.size()
+	obj.placed_height = obj.position.y
 	objects.append(obj)
 	_blocks.append(block)
 	var at := Vector2(obj.position.x, obj.position.z)
@@ -1223,13 +1447,19 @@ func _build_colliders() -> void:
 				shape = cylinder
 			shapes[key] = shape
 		var body := _block_body if obj.hides_climber() else _collision_body
-		var owner_id := body.create_shape_owner(obj)
-		body.shape_owner_set_transform(owner_id, Transform3D(
-			obj.basis if is_log else Basis.IDENTITY, obj.position + Vector3(0.0, obj.collider_height * 0.5, 0.0)))
-		body.shape_owner_add_shape(owner_id, shape)
+		obj.shape_owner = body.create_shape_owner(obj)
+		_seat_collider(obj)
+		body.shape_owner_add_shape(obj.shape_owner, shape)
 		_collider_count += 1
 	add_child(_collision_body)
 	add_child(_block_body)
+
+
+## Put an object's collider where the object is
+func _seat_collider(obj: ScatterObject) -> void:
+	var body := _block_body if obj.hides_climber() else _collision_body
+	body.shape_owner_set_transform(obj.shape_owner, Transform3D(
+		obj.basis if obj.kind == Kind.LOG else Basis.IDENTITY, obj.position + Vector3(0.0, obj.collider_height * 0.5, 0.0)))
 
 
 func _new_body(body_name: String, layer: int) -> StaticBody3D:
@@ -1239,6 +1469,78 @@ func _new_body(body_name: String, layer: int) -> StaticBody3D:
 	body.collision_mask = 0
 	body.add_to_group("scatter_obstacle")
 	return body
+
+
+# =============================================================================
+# WHEN THE GROUND CHANGES
+# =============================================================================
+
+## The slab that slides off takes the snow away under everything that stood on
+## it: whatever stands there comes down with the ground. Debris rises round the
+## foot of things and lifts none of them. Reckoned from the height each was placed
+## at and all that has changed since, so that a mountain put back as it was left
+## looks as it did
+func _on_terrain_updated() -> void:
+	if terrain_service == null or not terrain_service.modified or built_serial != terrain_service.load_serial:
+		return
+	var changes: Dictionary = terrain_service.get_changes()["heights"]
+	# What reaches into the ground that changed stands there or next to it
+	var changed := {}
+	for key: Vector2i in changes:
+		changed[_bucket_of(terrain_service.vertex_position(key))] = true
+	var round_it := {}
+	for bucket: int in changed:
+		for dz in range(-1, 2):
+			for dx in range(-1, 2):
+				round_it[bucket + dz * _bucket_width + dx] = true
+	var moved := {}
+	for bucket: int in round_it:
+		if bucket < 0 or bucket >= _bucket_first.size():
+			continue
+		var index := _bucket_first[bucket]
+		while index != EMPTY:
+			var obj := objects[index]
+			var height := obj.placed_height + _lowered_under(obj, changes)
+			if absf(height - obj.position.y) > 0.01:
+				moved[index] = height - obj.position.y
+				obj.position.y = height
+				if obj.shape_owner >= 0:
+					_seat_collider(obj)
+			index = _bucket_next[index]
+	if not moved.is_empty():
+		rings.lower(moved)
+
+
+## How far the ground has gone down under an object (metres, 0 or less): under
+## the foot of a trunk, under the lowest edge of anything that lies broad
+func _lowered_under(obj: ScatterObject, changes: Dictionary) -> float:
+	var middle := Vector2(obj.position.x, obj.position.z)
+	var lowered := _lowered_at(middle, changes)
+	if obj.kind == Kind.CONIFER or obj.kind == Kind.SNAG:
+		return lowered
+	var reach := obj.footprint * 0.7
+	for side: Vector3 in [obj.basis.x, obj.basis.z]:
+		var out := Vector2(side.x, side.z) * reach
+		lowered = minf(lowered, minf(_lowered_at(middle + out, changes), _lowered_at(middle - out, changes)))
+		if obj.kind == Kind.LOG:
+			break
+	return lowered
+
+
+## The same for a point: on the triangle of the ground it lies on (see _ground).
+## changes: metres added by the terrain service's vertex keys
+func _lowered_at(p: Vector2, changes: Dictionary) -> float:
+	var at := (p - _origin) / _cell
+	var corner := Vector2i(at.floor())
+	at -= Vector2(corner)
+	corner += terrain_service.vertex_key(_origin)
+	var along_x: float = changes.get(corner + Vector2i(1, 0), 0.0)
+	var along_z: float = changes.get(corner + Vector2i(0, 1), 0.0)
+	if at.x + at.y <= 1.0:
+		var near: float = changes.get(corner, 0.0)
+		return minf(near + (along_x - near) * at.x + (along_z - near) * at.y, 0.0)
+	var far: float = changes.get(corner + Vector2i.ONE, 0.0)
+	return minf(far + (along_z - far) * (1.0 - at.x) + (along_x - far) * (1.0 - at.y), 0.0)
 
 
 # =============================================================================

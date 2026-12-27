@@ -51,14 +51,24 @@ const MOON_COLOR := Color(0.50, 0.60, 0.92)
 ## Fog density at full visibility (faint alpine haze: the distant ranges
 ## recede into blue while the far end of the playable terrain stays crisp)
 const FOG_DENSITY_CLEAR := 0.0005
+## On a day as clear as this the air holds less haze still: the ranges two and
+## three kilometres away stand out like those in a photograph from a high pass.
+## The first haze of worse weather (visibility below this) brings it back
+const FOG_DENSITY_CRISP := 0.00017
+const CRISP_ABOVE_VISIBILITY := 0.7
+const CRISP_HAZE_TINT := Color(0.87, 0.955, 1.03)
+## Forward+ mixes the haze in linear light, where the same share of it veils
+## dark forest and rock far more: it takes this part of the haze of a clear day
+const LINEAR_HAZE := 0.55
 ## Fog density in a whiteout (a few tens of metres of near-white murk)
 const FOG_DENSITY_WHITEOUT := 0.06
 
 ## Valley haze: a thin layer pooling below the lowest playable terrain, so
 ## the valley floor and the feet of the distant ranges sit in mist while the
 ## upper mountain stays crisp. Height fog only ever adds fog below this line
-const VALLEY_HAZE_ABOVE_FLOOR := 50.0
-const VALLEY_HAZE_DENSITY := 0.006
+## (metres above the floor of the valley)
+const VALLEY_HAZE_ABOVE_FLOOR := 150.0
+const VALLEY_HAZE_DENSITY := 0.0022
 
 ## Volumetric fog (Forward+ only) fades in once visibility drops below this
 const VOLUMETRIC_FROM_VISIBILITY := 0.7
@@ -621,22 +631,28 @@ func _on_terrain_service_ready(service: Object) -> void:
 		return
 	if not terrain_service.terrain_loaded.is_connected(_on_terrain_loaded):
 		terrain_service.terrain_loaded.connect(_on_terrain_loaded)
+		terrain_service.terrain_updated.connect(_on_terrain_updated)
 	# The mountain is usually loaded before this node exists
 	if not terrain_service.is_loading and not terrain_service.chunks.is_empty():
 		_on_terrain_loaded(terrain_service.current_mountain)
 
 
-func _on_terrain_loaded(mountain_id: String) -> void:
+func _on_terrain_loaded(_mountain_id: String) -> void:
 	if terrain_service == null or horizon == null:
 		return
 	var bounds_min := terrain_service.terrain_bounds_min
 	var bounds_max := terrain_service.terrain_bounds_max
 	if not is_finite(bounds_min.y) or not is_finite(bounds_max.y):
 		return
-	var center := (bounds_min + bounds_max) * 0.5
-	horizon.build(center, bounds_min.y, bounds_max.y, mountain_id.hash())
+	horizon.build(terrain_service)
 	_cloud_altitude = bounds_max.y + CLOUD_ALTITUDE_ABOVE_SUMMIT
 	_request_refresh()
+
+
+## Avalanches and falling bridges can change the ground at the rim
+func _on_terrain_updated() -> void:
+	if terrain_service != null and horizon != null and not terrain_service.is_loading:
+		horizon.follow_rim(terrain_service)
 
 
 func _on_weather_changed(_old: GameEnums.WeatherState, _new: GameEnums.WeatherState) -> void:
@@ -830,6 +846,8 @@ func _update_sky_and_fog(elevation: float, cloud: float, visibility: float, weat
 	# Exponential mapping: 1.0 -> faint haze, 0.05 -> whiteout
 	var t_vis := clampf(1.0 - visibility, 0.0, 1.0)
 	var target_density := FOG_DENSITY_CLEAR * pow(FOG_DENSITY_WHITEOUT / FOG_DENSITY_CLEAR, t_vis)
+	var haze_part := LINEAR_HAZE if _is_forward_plus else 1.0
+	target_density -= (FOG_DENSITY_CLEAR - FOG_DENSITY_CRISP * haze_part) * smoothstep(CRISP_ABOVE_VISIBILITY, 1.0, visibility)
 	if _first_refresh:
 		_fog_density = target_density
 	else:
@@ -837,19 +855,20 @@ func _update_sky_and_fog(elevation: float, cloud: float, visibility: float, weat
 		_fog_density = lerpf(_fog_density, target_density, 1.0 - exp(-elapsed / 3.0))
 
 	environment.fog_density = _fog_density
-	environment.fog_light_color = fog_color
+	# Clear air scatters blue: far slopes in the shade go blue, not grey
+	environment.fog_light_color = fog_color * Color.WHITE.lerp(CRISP_HAZE_TINT, smoothstep(CRISP_ABOVE_VISIBILITY, 1.0, visibility))
 	environment.fog_sun_scatter = 0.08 * visibility
 	environment.fog_aerial_perspective = 0.35 * visibility
 	# The sky takes the fog fully a little before a true whiteout, or the
 	# darker ground half of the sky shows as a band below the horizon
 	environment.fog_sky_affect = lerpf(0.2, 1.0, clampf(t_vis * t_vis * 1.3, 0.0, 1.0))
 
-	# Valley haze below the playable terrain (see VALLEY_HAZE_*). The depth
-	# fog takes over as visibility drops, so the haze thins with it
-	var floor_y := _get_terrain_floor()
+	# Haze lies in the valley below the playable terrain (see VALLEY_HAZE_*).
+	# The depth fog takes over as visibility drops, so the haze thins with it
+	var floor_y := _get_terrain_floor() - HorizonRange.VALLEY_DEPTH
 	if is_finite(floor_y):
 		environment.fog_height = floor_y + VALLEY_HAZE_ABOVE_FLOOR
-		environment.fog_height_density = VALLEY_HAZE_DENSITY * visibility
+		environment.fog_height_density = VALLEY_HAZE_DENSITY * haze_part * visibility
 	else:
 		environment.fog_height_density = 0.0
 
@@ -865,11 +884,11 @@ func _update_sky_and_fog(elevation: float, cloud: float, visibility: float, weat
 
 	if horizon != null:
 		horizon.set_haze_color(fog_color)
-		# Fade the ranges with the fog's transmittance out to the near ring:
-		# a faint haze leaves them crisp, a storm dissolves them, a whiteout
-		# hides them completely
-		var transmittance := exp(-_fog_density * HorizonRange.NEAR_RADIUS)
-		horizon.set_fade(clampf(transmittance / 0.08, 0.0, 1.0))
+		horizon.set_wind(clampf(_wind_speed / 30.0, 0.05, 1.0), Vector2(_wind_dir.x, _wind_dir.z))
+		# Fade the land with what the fog lets through from the nearest massifs:
+		# a faint haze leaves them whole, snowfall and storm dissolve them
+		var transmittance := exp(-_fog_density * HorizonRange.FADE_DISTANCE)
+		horizon.set_fade(smoothstep(0.004, 0.06, transmittance))
 
 	return {
 		"top": top,

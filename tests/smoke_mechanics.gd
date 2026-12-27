@@ -6,6 +6,8 @@ extends SceneTree
 ##      footing loses grip, F puts them back on
 ##   3. landings: a 1 m hop is nothing, a 3 m drop is a hard landing, a 6 m
 ##      drop breaks something
+##   4. the edge of the map: walking out or thrown at it, the climber is slowed
+##      down, told, and stays on the ground
 ##
 ##   godot --headless --audio-driver Dummy --path . -s res://tests/smoke_mechanics.gd
 ##
@@ -17,6 +19,8 @@ const MOUNTAIN := "knife_edge"
 const SPEED_UP := 4.0
 const SEARCH_RADIUS := 260.0
 const DOWNCLIMB_SECONDS := 20.0
+## How fast the climber is thrown at the edge of the map (m/s)
+const EDGE_THROW := 18.0
 
 var _state_manager: Node = null
 var _enums: Node = null
@@ -62,6 +66,7 @@ func _run() -> void:
 	await _check_downclimb(player, terrain)
 	await _check_crampons(player)
 	await _check_landings(player, terrain)
+	await _check_edge(player, terrain)
 
 	Engine.time_scale = 1.0
 	Engine.physics_ticks_per_second = 60
@@ -209,6 +214,68 @@ func _drop(player: Node3D, terrain: Object, at: Vector3, height: float) -> void:
 	player.global_position = spot
 	player.velocity = Vector3.ZERO
 	await _physics_seconds(maxf(sqrt(2.0 * height / 9.8) + 1.5, 2.0))
+
+
+# =============================================================================
+# THE EDGE OF THE MAP
+# =============================================================================
+
+func _check_edge(player: Node3D, terrain: Object) -> void:
+	var low: Vector3 = terrain.terrain_bounds_min
+	var high: Vector3 = terrain.terrain_bounds_max
+	var middle: Vector3 = (low + high) * 0.5
+	var said: Array[String] = []
+	var listen := func(message: String, _duration: float) -> void: said.append(message)
+	_event_bus.diegetic_message.connect(listen)
+	var pivot: Node = player.get_node_or_null("CameraPivot")
+
+	for out: Vector3 in [Vector3.LEFT, Vector3.RIGHT, Vector3.FORWARD, Vector3.BACK]:
+		var side: String = {Vector3.LEFT: "west", Vector3.RIGHT: "east", Vector3.FORWARD: "north", Vector3.BACK: "south"}[out]
+		var along := Vector3(out.z, 0.0, -out.x)
+		var half := absf(out.x) * (high.x - low.x) * 0.5 + absf(out.z) * (high.z - low.z) * 0.5
+		# The gentlest ground 7 m from the edge, with nothing standing by
+		var from := Vector3.INF
+		var gentlest := 40.0
+		for step in range(-55, 56):
+			var at := middle + out * (half - 7.0) + along * float(step) * 5.0
+			var slope: float = maxf(terrain.get_slope_at(at), terrain.get_slope_at(at + out * 4.0))
+			if slope < gentlest and terrain.scatter.get_objects_near(at, 9.0).is_empty():
+				gentlest = slope
+				from = at
+		if not from.is_finite():
+			_expect(false, "%s: found a place at the edge" % side)
+			continue
+
+		# On foot, straight out
+		# (sound again: hard landings leave a limp)
+		player.body_state.injuries.clear()
+		said.clear()
+		player._last_message = ""
+		player.global_position = Vector3(from.x, terrain.get_height_at(from) + 0.3, from.z)
+		player.velocity = Vector3.ZERO
+		pivot.yaw = atan2(-out.x, -out.z)
+		await _physics_seconds(0.5)
+		Input.action_press("move_forward")
+		await _physics_seconds(12.0)
+		Input.action_release("move_forward")
+		var left: float = half - (player.global_position - middle).dot(out)
+		_expect(left > 1.0 and terrain.has_terrain_at(player.global_position) and player.get_height_above_terrain() < 1.5,
+			"%s: walking out, the climber stays on the ground (%.1f m from the edge, slope %.0f deg)" % [side, left, gentlest])
+		_expect(left > 6.0 or said.any(func(message: String) -> bool: return message.contains("Turn back")),
+			"%s: and is told to turn back %s" % [side, str(said)])
+
+		# Thrown at it
+		var inside := from - out * 25.0
+		player.global_position = Vector3(inside.x, terrain.get_height_at(inside) + 3.0, inside.z)
+		player.velocity = out * EDGE_THROW + Vector3.UP * 3.0
+		var nearest := INF
+		for _tick in range(int(6.0 * Engine.physics_ticks_per_second / Engine.time_scale)):
+			await physics_frame
+			nearest = minf(nearest, half - (player.global_position - middle).dot(out))
+		_expect(nearest > 1.0 and terrain.has_terrain_at(player.global_position) and player.global_position.y > terrain.get_height_at(player.global_position) - 0.5,
+			"%s: thrown at it at %.0f m/s, the climber stays on the mountain (%.1f m from the edge at the nearest)" % [side, EDGE_THROW, nearest])
+		_expect(_state_manager.current_state == int(_enums.GameState["DESCENT"]), "%s: and the descent goes on" % side)
+	_event_bus.diegetic_message.disconnect(listen)
 
 
 # =============================================================================

@@ -75,11 +75,13 @@ var avalanche_bed: bool = false
 var exit_zone_quality: float = 0.0
 
 ## How bare the wind keeps this ground: 1 = always clear rock (the crests and
-## shoulders of ribs and crags; see ProceduralMountainGenerator), a little = it
-## stands in the wind but snow lies on it, 0 = it does not stand out at all
+## shoulders of ribs and crags, outcrops, patches blown clear beside the route;
+## see ProceduralMountainGenerator), a little = the wind keeps it dry, so that
+## no water freezes on it, but snow lies there, 0 = neither
 var bareness: float = 0.0
 
-## Loose stones off the rock above lying here (0-1)
+## Loose stones lying here (0-1): off the rock above, or broken by the frost
+## where the wind keeps the snow away
 var rubble: float = 0.0
 
 ## The ground was changed here (an avalanche, an opened crevasse) while snow lay

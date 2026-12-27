@@ -21,6 +21,12 @@ uniform vec3 snow_color = vec3(0.86, 0.87, 0.89);
 uniform float grain_contrast = 0.9;
 // How far trees differ from one another
 uniform float variation = 0.16;
+// How far a tree's lowest branches reach, and the room a camera needs beside them
+// (shares of its height)
+const float BRANCHES = 0.3;
+const float EYE_ROOM = 0.02;
+// Where the climber is whom the camera follows (w: 1 while it is close behind)
+uniform vec4 climber = vec4(0.0);
 
 varying flat vec3 tint;
 varying flat vec3 up_view;
@@ -52,6 +58,26 @@ void vertex() {
 	// All trees bend the same way, whichever way each one was turned
 	vec3 push = vec3(wind_direction.x, 0.0, wind_direction.y) * mat3(MODEL_MATRIX) / max(size, 0.0001);
 	VERTEX.xz += push.xz * bend;
+
+	// A camera that comes in among the branches would see nothing but the inside
+	// of one or two sheets: the tree draws in to its trunk to let it through, and
+	// is gone while the camera is inside. (A log has nothing to draw in)
+	vec3 eye = (CAMERA_POSITION_WORLD - origin) / max(size, 0.0001);
+	float branches = EYE_ROOM + BRANCHES * (1.0 - clamp(eye.y, 0.0, 1.0));
+	float spread = eye.y > 1.0 ? 1.0 : smoothstep(branches, branches * 1.35, length(eye.xz));
+	// The same for a tree between the camera and the climber, measured from its
+	// trunk to the line from one to the other. (Not in the sun's shadow map, which
+	// is drawn without perspective: there the tree stays as it is)
+	if (climber.w > 0.5 && PROJECTION_MATRIX[3][3] < 0.5) {
+		vec3 line = (climber.xyz - CAMERA_POSITION_WORLD) / max(size, 0.0001);
+		float at = clamp(-dot(eye.xz, line.xz) / max(dot(line.xz, line.xz), 0.0001), 0.0, 1.0);
+		float height = eye.y + line.y * at;
+		branches = EYE_ROOM + BRANCHES * (1.0 - clamp(height, 0.0, 1.0));
+		float beside = height > 1.0 ? 1.0 : smoothstep(branches * 0.7, branches * 1.2, length(eye.xz + line.xz * at));
+		// (one beside the climber or behind them hides nobody)
+		spread = min(spread, mix(beside, 1.0, smoothstep(0.75, 0.95, at)));
+	}
+	VERTEX.xz *= UV.x > 0.5 ? 1.0 : spread;
 
 	// Lighter or darker, and a little towards yellow or blue
 	float pale = fract(sin(dot(floor(origin.xz * 4.0), vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
