@@ -266,19 +266,19 @@ func _check_live(terrain: Object) -> void:
 	# --- Climbing out with axe and crampons
 	if system.in_crevasse == bridge and player.current_state != _enums.PlayerMovementState["INCAPACITATED"]:
 		player.footwear = _enums.Footwear["CRAMPONS"]
-		var flat := Vector2(player.global_position.x, player.global_position.z)
-		system.start_climb(bridge, flat, across)
-		Input.action_press("move_forward")
-		for _f in range(1200):
-			await physics_frame
-			if not system.climbing:
-				break
-		Input.action_release("move_forward")
-		var out := Vector2(player.global_position.x, player.global_position.z)
-		_expect(not system.climbing and bridge.distance_to(out) > bridge.width * 0.5,
-			"axe and crampons: the climber climbs out over the lip (%.1f m from the slot)" % bridge.distance_to(out))
-		_expect(player.global_position.y > bridge.lip_height_at(out) - 1.0, "and stands on the surface again")
+		var bottom: Vector3 = player.global_position
+		for side: float in [1.0, -1.0]:
+			player.global_position = bottom
+			player.velocity = Vector3.ZERO
+			await _check_climb_out(terrain, system, player, bridge, across * side)
+		player.global_position = bottom
+		player.velocity = Vector3.ZERO
+		await _check_debris_on_the_lip(terrain, system, player, bridge, across)
 		_expect(not run.get_decisions_by_type("crevasse_climbed_out").is_empty(), "the climb out is in the run's history")
+
+	await _check_falls(terrain, system, player)
+	await _check_skating(system, player)
+	await _check_steep_side(terrain, system, player)
 
 	# --- Without axe and crampons: trapped until rescued
 	var open = _gentle_crevasse(terrain, false)
@@ -298,6 +298,199 @@ func _check_live(terrain: Object) -> void:
 		_expect(run.is_complete and run.outcome == _enums.ResolutionType["RESCUE"] and run.end_cause.contains("crevasse"),
 			"with nothing to climb with, the climber waits for a rescue (%s)" % run.end_cause)
 	Engine.time_scale = 1.0
+
+
+## Up the wall on that side, over the rounded edge and on to where one can stand
+## and walk away
+func _check_climb_out(terrain: Object, system: Object, player: CharacterBody3D, slot: Object, side: Vector2) -> void:
+	var camera := Camera3D.new()
+	root.add_child(camera)
+	var above := player.global_position + Vector3.UP * 10.0
+	camera.look_at_from_position(above, above + Vector3(side.x, 0.0, side.y))
+	camera.make_current()
+	system.start_climb(slot, Vector2(player.global_position.x, player.global_position.z), side)
+	var fastest := 0.0
+	var deepest := 0.0
+	var last: Vector3 = player.global_position
+	Input.action_press("move_forward")
+	for _f in range(1500):
+		await physics_frame
+		if not system.climbing:
+			break
+		fastest = maxf(fastest, player.global_position.distance_to(last) * Engine.physics_ticks_per_second / Engine.time_scale)
+		deepest = maxf(deepest, terrain.get_height_at(player.global_position) - player.global_position.y)
+		last = player.global_position
+	Input.action_release("move_forward")
+	var out := Vector2(player.global_position.x, player.global_position.z)
+	_expect(not system.climbing and slot.distance_to(out) > slot.width * 0.5,
+		"axe and crampons: the climber climbs out over the lip (%.1f m from the slot)" % slot.distance_to(out))
+	_expect(player.global_position.y > slot.lip_height_at(out) - 1.0, "and stands on the surface again")
+	_expect(fastest < 0.8, "at the pace of climbing all the way (%.2f m/s at most)" % fastest)
+	_expect(deepest < 0.3, "over the snow, not through it (%.2f m under it at most)" % deepest)
+	var faces_in := 0
+	for _f in range(60):
+		await physics_frame
+		if player.current_state == _enums.PlayerMovementState["DOWNCLIMBING"]:
+			faces_in += 1
+	var stood := Vector2(player.global_position.x, player.global_position.z)
+	_expect(faces_in == 0 and stood.distance_to(out) < 0.3,
+		"they stay where they were set down (%d frames on a face, %.1f m gone)" % [faces_in, stood.distance_to(out)])
+	Input.action_press("move_forward")
+	for _f in range(60):
+		await physics_frame
+	Input.action_release("move_forward")
+	var gone := Vector2(player.global_position.x, player.global_position.z) - stood
+	_expect(gone.dot(side) > 0.5 and system.in_crevasse == null, "and walk away from the slot (%.1f m)" % gone.dot(side))
+	camera.free()
+
+
+## Stand on the bridge there and have it give way (not so deep that the fall
+## leaves them unable to climb)
+func _fall_in(terrain: Object, system: Object, player: CharacterBody3D, slot: Object, at: Vector2) -> void:
+	slot.depth = minf(slot.depth, 4.5)
+	slot.bridge_strength = 5.0
+	player.global_position = Vector3(at.x, terrain.get_height_at(Vector3(at.x, 0, at.y)) + 0.05, at.y)
+	player.velocity = Vector3.ZERO
+	player.footwear = _enums.Footwear["CRAMPONS"]
+	player.change_state(_enums.PlayerMovementState["STANDING"])
+	for _f in range(3):
+		await physics_frame
+	system.collapse_bridge(slot, at)
+
+
+## Push against the wall on that side, as a player does. True when the climb starts
+func _push(system: Object, player: CharacterBody3D, side: Vector2) -> bool:
+	var camera := Camera3D.new()
+	root.add_child(camera)
+	var above := player.global_position + Vector3.UP * 10.0
+	camera.look_at_from_position(above, above + Vector3(side.x, 0.0, side.y))
+	camera.make_current()
+	Input.action_press("move_forward")
+	for _f in range(15):
+		await physics_frame
+		if system.climbing:
+			break
+	Input.action_release("move_forward")
+	camera.free()
+	return system.climbing
+
+
+## However steep the ground reads down there, the climber falls all the way, lies
+## where they land, and climbs when they push against a wall
+func _check_falls(terrain: Object, system: Object, player: CharacterBody3D) -> void:
+	var falls := 0
+	var hung := 0
+	var restless := 0
+	var refused := 0
+	for slot in terrain.glacier.crevasses:
+		if falls == 6:
+			break
+		var at: Vector2 = slot.points[0].lerp(slot.points[1], 0.5)
+		if not slot.is_bridged_at(at) or slot.width < 1.4:
+			continue
+		falls += 1
+		await _fall_in(terrain, system, player, slot, at)
+		# (two seconds: it takes one)
+		for _f in range(roundi(2.0 * Engine.physics_ticks_per_second / Engine.time_scale)):
+			await physics_frame
+		if player.get_height_above_terrain() > 1.3:
+			hung += 1
+		for _f in range(60):
+			await physics_frame
+			if player.current_state in [_enums.PlayerMovementState["FALLING"], _enums.PlayerMovementState["SLIDING"]]:
+				restless += 1
+				break
+		var along: Vector2 = slot.direction_at(at)
+		var side := Vector2(-along.y, along.x)
+		if not await _push(system, player, side) and not await _push(system, player, -side):
+			refused += 1
+		system._release_climb()
+	_expect(falls == 6 and hung == 0, "a climber whose bridge gives way falls to the bottom (%d of %d hang in the air)" % [hung, falls])
+	_expect(restless == 0, "and lies where they land (%d go on sliding and falling)" % restless)
+	_expect(refused == 0, "pushing against a wall starts the climb (%d times it does not)" % refused)
+
+
+## A spent climber's points skate: they are back at the bottom in a moment, unhurt
+func _check_skating(system: Object, player: CharacterBody3D) -> void:
+	var slot: Object = system.in_crevasse
+	_expect(slot != null, "a climber at the bottom of a crevasse")
+	if slot == null:
+		return
+	var flat := Vector2(player.global_position.x, player.global_position.z)
+	var along: Vector2 = slot.direction_at(flat)
+	var floor_height: float = player.global_position.y
+	system.start_climb(slot, flat, Vector2(-along.y, along.x))
+	player.body_state.injuries.clear()
+	Input.action_press("move_forward")
+	for _f in range(1500):
+		await physics_frame
+		if system.climb_progress > 0.6:
+			break
+	Input.action_release("move_forward")
+	var up: float = player.global_position.y - floor_height
+	system._slip_back()
+	var frames := 0
+	var model: Node3D = player.get_node("AnimationController").model
+	var behind := 0.0
+	while system.climbing and frames < 300:
+		await physics_frame
+		await process_frame
+		frames += 1
+		var hips: Vector3 = model.global_transform * model.rig.joint(&"Hips")
+		behind = maxf(behind, hips.y - player.global_position.y)
+	for _f in range(10):
+		await physics_frame
+	var down: float = player.global_position.y - floor_height
+	var seconds := frames * Engine.time_scale / Engine.physics_ticks_per_second
+	_expect(up > 1.5 and absf(down) < 0.8 and seconds < 4.0 and player.is_grounded and player.body_state.injuries.is_empty(),
+		"a climber whose points skate is back at the bottom (from %.1f m up to %.1f m, in %.1f s)" % [up, down, seconds])
+	_expect(behind > 0.5 and behind < 1.5, "and their body with them (hips %.1f m over where they are at most)" % behind)
+
+
+## Where only one wall leads to a place that can be held, the climber is told
+func _check_steep_side(terrain: Object, system: Object, player: CharacterBody3D) -> void:
+	for slot in terrain.glacier.crevasses:
+		for i in range(slot.points.size() - 1):
+			var at: Vector2 = slot.points[i].lerp(slot.points[i + 1], 0.5)
+			var along: Vector2 = slot.direction_at(at)
+			for side: Vector2 in [Vector2(-along.y, along.x), Vector2(along.y, -along.x)]:
+				if not system._leads_onto_a_face(slot, at, side) or system._leads_onto_a_face(slot, at, -side):
+					continue
+				if slot.is_bridged_at(at):
+					await _fall_in(terrain, system, player, slot, at)
+				else:
+					player.global_position = Vector3(at.x, terrain.get_height_at(Vector3(at.x, 0, at.y)) + 0.1, at.y)
+					player.velocity = Vector3.ZERO
+				for _f in range(60):
+					await physics_frame
+				# (the slot is open now, and its edge may lie differently)
+				if system.in_crevasse != slot or not system._leads_onto_a_face(slot, at, side) or system._leads_onto_a_face(slot, at, -side):
+					continue
+				var steep: bool = await _push(system, player, side)
+				var other: bool = await _push(system, player, -side)
+				system._release_climb()
+				_expect(not steep and other, "where one wall leads onto a face, the climber takes the other")
+				return
+	_expect(false, "a crevasse with a face above one wall only")
+
+
+## An avalanche leaves its debris on the lip while the climber is on the wall:
+## they come out on top of it
+func _check_debris_on_the_lip(terrain: Object, system: Object, player: CharacterBody3D, slot: Object, side: Vector2) -> void:
+	system.start_climb(slot, Vector2(player.global_position.x, player.global_position.z), side)
+	var footing: Vector3 = system._way[-1]
+	terrain.edit_heights(Vector2(footing.x, footing.z), 3.0, func(_at: Vector2) -> float: return 2.0)
+	Input.action_press("move_forward")
+	for _f in range(1500):
+		await physics_frame
+		if not system.climbing:
+			break
+	Input.action_release("move_forward")
+	var lowest := INF
+	for _f in range(60):
+		await physics_frame
+		lowest = minf(lowest, player.global_position.y - terrain.get_height_at(player.global_position))
+	_expect(not system.climbing and lowest > -0.1, "debris on the lip: they come out on top of it (%.2f m over the snow at least)" % lowest)
 
 
 func GameStateManager_active() -> bool:

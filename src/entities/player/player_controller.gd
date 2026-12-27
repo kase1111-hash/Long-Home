@@ -578,7 +578,7 @@ func _settle_after_landing(tangential_speed: float) -> void:
 
 	if is_on_skis() and slope < body_hold:
 		change_state(GameEnums.PlayerMovementState.SKIING)
-	elif slope > body_hold and (tangential_speed > 1.5 or slope > body_hold + 5.0):
+	elif slope > body_hold and (tangential_speed > 1.5 or slope > body_hold + 5.0) and not is_in_crevasse():
 		start_slide(true, "tumble_after_fall")
 	elif slope > DOWNCLIMB_ENTER_SLOPE:
 		change_state(GameEnums.PlayerMovementState.DOWNCLIMBING)
@@ -746,6 +746,13 @@ func request_rope() -> void:
 func is_clinging() -> bool:
 	return current_state == GameEnums.PlayerMovementState.DOWNCLIMBING \
 		or current_state == GameEnums.PlayerMovementState.ARRESTED
+
+
+## Down between the walls of a crevasse. There is nowhere to slide off to, however
+## steep the terrain cell reads: it is wider than the slot, and takes in the walls
+func is_in_crevasse() -> bool:
+	var crevasses := ServiceLocator.get_service("CrevasseSystem") as CrevasseSystem
+	return crevasses != null and crevasses.in_crevasse != null
 
 
 ## A slide or skis integrate the motion themselves

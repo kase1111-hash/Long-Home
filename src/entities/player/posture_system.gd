@@ -201,7 +201,7 @@ func _update_stability(target: float, delta: float) -> void:
 # =============================================================================
 
 func _can_slip() -> bool:
-	return player.current_state in [
+	return not player.is_in_crevasse() and player.current_state in [
 		GameEnums.PlayerMovementState.STANDING,
 		GameEnums.PlayerMovementState.WALKING,
 		GameEnums.PlayerMovementState.DOWNCLIMBING,

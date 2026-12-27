@@ -243,11 +243,15 @@ time for a given peak.
   and lying in a glissade (x0.5) spread the load.
 - **The fall.** A collapse carves a 7 m stretch of the crevasse open, down to the debris below
   (4-8.5 m), and the climber falls in under real physics. The landing is soft debris, but an
-  injury is likely. It is a `crevasse_fall` incident and costs style.
+  injury is likely. The walls hold whoever is down there: no slips or slides. It is a
+  `crevasse_fall` incident and costs style.
 - **Climbing out.** With an axe in hand and crampons on, pushing against a wall front-points out
-  at about 0.22 m/s (real time), at a fatigue cost per metre. Past 85% fatigue the climber can
-  skate back down (`crevasse_slip`). Without axe and crampons there is no way up, and after
-  150 s the run ends in a rescue ("Trapped in a crevasse").
+  at about 0.22 m/s (real time), at a fatigue cost per metre. At the top the climber goes on over
+  the rounded edge, faster the flatter it gets, to the first place 1.4-6 m from the slot where
+  one can stand (or hold on, if there is no such place). When only the other wall leads to one,
+  the climber says so and does not start. Past 85% fatigue the climber can skate back down the
+  wall (`crevasse_slip`), unhurt. Without axe and crampons there is no way up, and after 150 s the
+  run ends in a rescue ("Trapped in a crevasse").
 - **Probing (G).** It needs an axe or ski poles and takes 1.2 s. The shaft reaches 3 m ahead
   and says whether the snow is hollow, and it leaves a dark probe hole. That and the sag are
   all the mountain gives away: nothing is labelled.

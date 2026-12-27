@@ -400,8 +400,8 @@ func _read_activity() -> void:
 			flags |= ONTO_SKIS
 		return
 	if crevasses != null and crevasses.climbing:
-		activity = Activity.CREVASSE
-		amount = crevasses.climb_progress
+		activity = Activity.FALL if crevasses.skating else Activity.CREVASSE
+		amount = 0.0 if crevasses.skating else crevasses.climb_progress
 		return
 	if avalanches != null and avalanches.pit_timer >= 0.0:
 		activity = Activity.DIG_PIT

@@ -84,6 +84,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Climbing out of a crevasse ends on ground to stand on.** The climber was set down 1.4 m from
+  the slot, still on the rounded edge: nearly every time that counted as a face, and going on led
+  back in. They now go on over the edge to where it is gentle (or, on a steep mountainside, as
+  gentle as it gets), along the snow and without a lunge at the end. A climb takes longer for it.
+  A wall that only leads onto a cliff is not climbed when the other one is better: the climber
+  says so.
+- **Into a crevasse, for real.** At about half of the bridges the climber did not fall when the
+  snow gave way, but hung in the air and sank for up to ten seconds; at the bottom many went on
+  sliding and falling on the spot. They now drop, and lie where they land. (So more of the falls
+  hurt.) Pushing against a wall always starts the climb: at about one fall in seven it did not.
+- **A climber whose points skate** on a crevasse's wall is back at the bottom in a moment, instead
+  of hanging in the air.
 - **Out of an avalanche and through the mountain.** When a slide came to rest where a climber
   stood who had got out of it, its debris raised the ground over them, and they fell under it to
   their death. They are now lifted onto the debris.
