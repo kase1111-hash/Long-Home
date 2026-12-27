@@ -379,6 +379,7 @@ godot --headless --audio-driver Dummy --path . -s res://tests/test_front_end.gd 
 godot --headless --audio-driver Dummy --path . -s res://tests/test_replay.gd         # recording, replay, highlights, fatal-run rules
 godot --headless --audio-driver Dummy --path . -s res://tests/test_browser.gd        # BrowserHost, with a stand-in page
 godot --headless --audio-driver Dummy --path . -s res://tests/test_climber.gd        # the climber: parts for every loadout, poses, planted feet
+godot --headless --audio-driver Dummy --path . -s res://tests/test_camera.gd         # the camera: off the ground on steep slopes, out of walls and the climber
 godot --headless --audio-driver Dummy --path . -s res://tests/test_continue.gd -- --phase=save      # then the same with
 godot --headless --audio-driver Dummy --path . -s res://tests/test_continue.gd -- --phase=continue  # --phase=continue (two launches)
 xvfb-run -a -s "-screen 0 1280x720x24" godot --path . --rendering-driver opengl3 \

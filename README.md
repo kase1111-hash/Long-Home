@@ -228,6 +228,10 @@ godot --headless --audio-driver Dummy --path . -s res://tests/test_replay.gd
 # stay where they are, and a recording keeps what a replay has to show
 godot --headless --audio-driver Dummy --path . -s res://tests/test_climber.gd
 
+# The camera: off the ground when looking down steep slopes, standing, downclimbing and sliding,
+# and not thrown on top of a wall beside the climber
+godot --headless --audio-driver Dummy --path . -s res://tests/test_camera.gd
+
 # Continue after the game has been closed: two launches, in this order (add --full-route to
 # both to save part-way up a full route). An avalanche and a fallen snow bridge are saved too
 godot --headless --audio-driver Dummy --path . -s res://tests/test_continue.gd -- --phase=save
@@ -708,8 +712,8 @@ Long-Home/
 │                                     # screenshot_tour, test_route_scoring, smoke_full_route,
 │                                     # test_scatter, test_glacier, test_avalanche, test_audio,
 │                                     # test_front_end, test_continue, test_replay, test_browser,
-│                                     # test_climber), climber_studio (pictures of the climber)
-│                                     # and Python validators
+│                                     # test_climber, test_camera), climber_studio
+│                                     # (pictures of the climber) and Python validators
 ├── SPEC-SHEET.md                     # Complete game specification
 ├── PROGRAMMING-ROADMAP.md            # Implementation guide
 ├── project.godot                     # Godot configuration
