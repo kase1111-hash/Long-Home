@@ -129,6 +129,9 @@ func _run() -> void:
 	# keep that roll out of it. seed() above does not, see _steady_the_mountain()
 	# in tests/test_audio.gd for why
 	player.ski._crash_cooldown = 600.0
+	# And whoever steps out of the bindings on a slope like this one may lose their
+	# feet before the state is looked at (a roll in PostureSystem)
+	player.posture.micro_slip_probability_scale = 0.0
 	await _seconds(1.5)
 	var parked: float = player.velocity.length()
 	_expect(parked < 0.6, "skis come on across the slope and the edges hold (%.2f m/s)" % parked)
