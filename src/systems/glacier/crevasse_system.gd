@@ -565,6 +565,10 @@ func probe_ahead(glacier: GlacierField) -> bool:
 ## The climber's marks on the glacier as plain data, for a suspended run's
 ## save file (which bridges have fallen is the terrain's to keep)
 func to_save() -> Dictionary:
+	# An avalanche changes the heights at once, but says so only a square of
+	# ground at a time over the next frames
+	if is_instance_valid(terrain_service):
+		_on_terrain_updated()
 	var holes := PackedVector2Array()
 	for hole in _probe_holes:
 		if is_instance_valid(hole):
@@ -606,7 +610,7 @@ func _leave_probe_hole(point: Vector2) -> void:
 ## rest. A probe hole goes with the snow it was in, or under the snow that
 ## covers it, and so out of the save; where the snow only settled, it stays
 ## on the surface. (All of them each time, not only those in changed_area: they
-## are few, and a save may come before the last part of an avalanche does)
+## are few)
 func _on_terrain_updated() -> void:
 	var left: Array[Node3D] = []
 	for hole in _probe_holes:

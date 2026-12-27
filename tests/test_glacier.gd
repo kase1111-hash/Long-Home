@@ -327,6 +327,18 @@ func _check_marks_on_changed_ground(terrain: Object, system: Object) -> void:
 			var gap: float = marks[0].global_position.y - terrain.get_height_at(marks[0].global_position)
 			_expect(gap > 0.0 and gap < 0.03, "and lies on it (%.2f m above)" % gap)
 
+	# An avalanche's ground is worked out over several frames: a save in between
+	system._leave_probe_hole(at)
+	var key: Vector2i = terrain.vertex_key(at)
+	var slab := {}
+	for z in range(-3, 4):
+		for x in range(-3, 4):
+			slab[key + Vector2i(x, z)] = -0.5
+	terrain.apply_height_deltas(slab, Callable(), "Test slab", true)
+	_expect(terrain.has_pending_meshes() and (system.to_save()["probe_holes"] as PackedVector2Array).is_empty(), "a save made while the slab's ground is still worked out has no hole from it")
+	terrain.flush_pending_meshes()
+	_expect(_probe_marks(terrain).is_empty(), "and none is to be seen")
+
 
 ## The probe holes to be seen on the mountain (told by their mesh: Godot
 ## renames a second "ProbeHole" beside the first)
