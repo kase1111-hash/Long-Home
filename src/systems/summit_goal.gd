@@ -166,6 +166,34 @@ func _build_cairn() -> void:
 		flag.rotation.y = atan2(anchor.x - top.x, anchor.z - top.z) + PI * 0.5
 		flag.rotation.z = rng.randf_range(-0.12, 0.12)
 		cairn.add_child(flag)
+	_join(cairn)
+
+
+## Make one mesh of all the parts of a thing, their colours in its vertices, so
+## that it takes one draw call
+func _join(thing: Node3D) -> void:
+	var joined := SurfaceTool.new()
+	joined.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for part: MeshInstance3D in thing.get_children():
+		var arrays := part.mesh.surface_get_arrays(0)
+		var colors := PackedColorArray()
+		colors.resize((arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).size())
+		colors.fill((part.mesh.surface_get_material(0) as StandardMaterial3D).albedo_color)
+		arrays[Mesh.ARRAY_COLOR] = colors
+		var coloured := ArrayMesh.new()
+		coloured.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		joined.append_from(coloured, 0, part.transform)
+		thing.remove_child(part)
+		part.queue_free()
+	var material := _make_material(Color.WHITE, 0.93)
+	material.vertex_color_use_as_albedo = true
+	material.vertex_color_is_srgb = true
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var whole := MeshInstance3D.new()
+	whole.name = "Joined"
+	whole.mesh = joined.commit()
+	whole.material_override = material
+	thing.add_child(whole)
 
 
 func _make_material(color: Color, roughness: float) -> StandardMaterial3D:

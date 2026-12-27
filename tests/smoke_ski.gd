@@ -66,7 +66,8 @@ func _run() -> void:
 		_finish("no player or terrain")
 		return
 
-	# A long snow slope, steep enough to run, not steep enough to frighten
+	# A long snow slope, steep enough to run, not steep enough to frighten, with
+	# nothing to run into down its fall line
 	var snow := [int(_enums.SurfaceType["SNOW_FIRM"]), int(_enums.SurfaceType["SNOW_SOFT"]), int(_enums.SurfaceType["SNOW_PACKED"])]
 	var cells: Array = terrain.find_cells(player.global_position, SEARCH_RADIUS,
 		func(cell: Object) -> bool:
@@ -75,11 +76,22 @@ func _run() -> void:
 	var best: Object = null
 	for cell in cells:
 		var clear := true
-		for step in range(1, 9):
-			var at: Vector3 = cell.position + cell.slope_direction * (step * 6.0)
-			var slope: float = terrain.get_slope_at(at)
-			if slope < 12.0 or slope > 38.0 or not int(terrain.get_surface_at(at)) in snow:
+		var at: Vector3 = cell.position
+		var below: Object = cell
+		# The skis come round to within 15 degrees of the fall line, so the skier
+		# may end up a good way to either side of it
+		for step in range(1, 25):
+			at += below.slope_direction * 2.0
+			below = terrain.get_cell_at(at)
+			if below == null or _is_something_in_the_way(terrain, at):
 				clear = false
+				break
+			var aside: Vector3 = Vector3.UP.cross(below.slope_direction) * (2.0 + 0.6 * float(step))
+			for out: float in [-1.0, -0.5, 0.0, 0.5, 1.0]:
+				var ground: Object = terrain.get_cell_at(at + aside * out)
+				if ground == null or ground.slope_angle < 12.0 or ground.slope_angle > 33.0 or not int(ground.surface_type) in snow:
+					clear = false
+			if not clear:
 				break
 		if clear:
 			best = cell
@@ -117,6 +129,9 @@ func _run() -> void:
 	# keep that roll out of it. seed() above does not, see _steady_the_mountain()
 	# in tests/test_audio.gd for why
 	player.ski._crash_cooldown = 600.0
+	# And whoever steps out of the bindings on a slope like this one may lose their
+	# feet before the state is looked at (a roll in PostureSystem)
+	player.posture.micro_slip_probability_scale = 0.0
 	await _seconds(1.5)
 	var parked: float = player.velocity.length()
 	_expect(parked < 0.6, "skis come on across the slope and the edges hold (%.2f m/s)" % parked)
@@ -143,7 +158,7 @@ func _run() -> void:
 		Input.action_press("move_back")
 		await _seconds(0.5)
 		Input.action_release("move_back")
-		if player.velocity.length() < 0.6:
+		if player.velocity.length() < 0.3:
 			stopped = true
 			break
 	_expect(stopped, "turned across the slope, the skier stops on the edges (%.2f m/s)" % player.velocity.length())
@@ -162,6 +177,15 @@ func _run() -> void:
 	Engine.physics_ticks_per_second = 60
 	print("[%s] movement states: %s" % [_label, str(_states_seen)])
 	_finish("")
+
+
+## Does a tree or a boulder stand within reach of a place on the run? The run
+## is looked at every 2 m
+func _is_something_in_the_way(terrain: Object, at: Vector3) -> bool:
+	for obj in terrain.scatter.get_objects_near(at, 10.0):
+		if obj.collider_radius > 0.0 and obj.distance_to(Vector2(at.x, at.z)) < obj.collider_radius + 4.0:
+			return true
+	return false
 
 
 ## Steer with A/D until the skis point within tolerance of the fall line

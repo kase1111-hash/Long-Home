@@ -23,7 +23,13 @@ const SOUND_ROWS := [
 	["volume_interface", "Menus and map", "", ["ui_select", "UI", -6.0]],
 ]
 
+## In the order of PictureQuality.Choice, Viewport.MSAA and PictureQuality.Detail
+const PICTURE_CHOICES: Array[String] = ["Automatic", "Low", "Medium", "High", "Own"]
 const ANTIALIASING_CHOICES: Array[String] = ["Off", "2x", "4x", "8x"]
+const DETAIL_CHOICES: Array[String] = ["Low", "Medium", "High"]
+
+## How strongly the parts of a picture show that is not the player's own mixture
+const FOLLOWING := Color(1.0, 1.0, 1.0, 0.7)
 
 ## How to change a control (shown above the list until something is changed)
 const BINDING_HELP := "To change a control, press its button here, then the key or gamepad button to use. If another action had it, the two change places."
@@ -52,6 +58,9 @@ var _value_labels: Dictionary = {}
 var _formats: Dictionary = {}
 ## tab index -> the settings on that page
 var _page_keys: Dictionary = {}
+
+## Under the choice of picture: what Automatic has chosen, or what a choice means
+var _picture_note: Label
 
 ## The Controls page: a button for each action's key and each action's
 ## gamepad button ("action|device" -> Button), and the line under them
@@ -218,17 +227,19 @@ func _build_display_page(rows: VBoxContainer) -> void:
 	if not OS.has_feature("web"):
 		_add_toggle(rows, "fullscreen", "Fullscreen", "")
 		_add_toggle(rows, "vsync", "V-Sync", "Matches frames to the screen. Off can feel quicker and can tear.")
+	_add_choice(rows, "picture", "Picture", "How much is drawn. Less moves more smoothly on a slower computer.", PICTURE_CHOICES)
+	_picture_note = _add_note(rows, "")
+	_picture_note.name = "PictureNote"
+	_picture_note.add_theme_font_size_override("font_size", 14)
+	_picture_note.add_theme_color_override("font_color", Color(0.95, 0.88, 0.6))
 	_add_choice(rows, "antialiasing", "Anti-aliasing", "Smooths edges. Lower is faster.", ANTIALIASING_CHOICES)
-	# Measured: on the Forward+ renderer half resolution is plainly softer (and
-	# cheaper); the Compatibility renderer of Godot 4.2 ignores the setting,
-	# that of the newer Godot the browser build is made with does not
-	var scalable := EnvironmentVisuals.detect_rendering_method() != "gl_compatibility" \
-		or int(Engine.get_version_info()["hex"]) >= 0x040300
+	var scalable := PictureQuality.can_scale()
 	var scale := _add_slider(rows, "render_scale", "3D resolution",
 		"Draws the mountain at a lower resolution to run faster. Menus stay sharp." if scalable
 		else "Not available with the compatibility renderer this computer is using.",
 		0.5, 1.0, 0.05, _percent)
 	scale.editable = scalable
+	_add_choice(rows, "picture_detail", "Trees, stones and shadows", "How far off they are still drawn in full. Lower is faster.", DETAIL_CHOICES)
 	_add_toggle(rows, "show_timer", "Run timer",
 		"Shows the time you have been on the mountain, and your fastest return on it, on the HUD and at the end of a run.")
 
@@ -474,13 +485,14 @@ func _add_choice(rows: VBoxContainer, key: String, label_text: String, note: Str
 	return choice
 
 
-func _add_note(rows: VBoxContainer, text: String) -> void:
+func _add_note(rows: VBoxContainer, text: String) -> Label:
 	var note := Label.new()
 	note.text = text
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	note.add_theme_font_size_override("font_size", 12)
 	note.add_theme_color_override("font_color", NOTE_COLOR)
 	rows.add_child(note)
+	return note
 
 
 func _percent(value: Variant) -> String:
@@ -504,6 +516,7 @@ func _refresh() -> void:
 		return
 	for key in _controls.keys():
 		_show_control(key, settings.get_value(key))
+	_show_picture()
 	_refresh_bindings()
 	_update_reset_button()
 
@@ -511,7 +524,30 @@ func _refresh() -> void:
 func _on_setting_changed(key: String, value: Variant) -> void:
 	if _controls.has(key):
 		_show_control(key, value)
+	if key == "picture" or key in GameSettings.PICTURE_PARTS:
+		_show_picture()
 	_update_reset_button()
+
+
+## The parts of the picture show what is drawn now, whoever chose it. Changing one
+## makes the picture the player's own (GameSettings.set_value)
+func _show_picture() -> void:
+	var quality := ServiceLocator.get_service("PictureQuality") as PictureQuality
+	if quality == null or _picture_note == null:
+		return
+	var choice := int(settings.get_value("picture"))
+	var now := quality.in_force()
+	for part in GameSettings.PICTURE_PARTS:
+		_show_control(part, now[part])
+		var row := (_controls[part] as Control).get_parent() as Control
+		row.modulate = Color.WHITE if choice == PictureQuality.Choice.OWN else FOLLOWING
+	match choice:
+		PictureQuality.Choice.AUTOMATIC:
+			_picture_note.text = quality.explain()
+		PictureQuality.Choice.OWN:
+			_picture_note.text = "As set in the three lines below."
+		_:
+			_picture_note.text = "The three lines below say what that means. Change one of them and the picture is your own."
 
 
 func _show_control(key: String, value: Variant) -> void:
@@ -539,7 +575,10 @@ func _update_reset_button() -> void:
 	var changed_here := false
 	if settings != null:
 		for key in _page_keys.get(page, []):
-			changed_here = changed_here or not settings.is_default(key)
+			# The parts of an own picture that is not chosen make no difference
+			var counts: bool = not key in GameSettings.PICTURE_PARTS \
+				or int(settings.get_value("picture")) == PictureQuality.Choice.OWN
+			changed_here = changed_here or (counts and not settings.is_default(key))
 		if page == _controls_page:
 			changed_here = changed_here or not settings.bindings_are_default()
 	reset_button.disabled = not changed_here

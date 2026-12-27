@@ -9,6 +9,10 @@ extends Node3D
 ## Every emitter is top-level and placed in world space each physics frame,
 ## so the climber's own rotation never bends the plume, and all of them use
 ## CPUParticles3D with soft billboard sprites (works on every renderer).
+##
+## What is in the air hangs in the world: an emitter drawn between two ticks
+## (DrawnMotion) would shake its whole plume along with it. So they are drawn
+## where they are put, and put there in the ticks only.
 
 # =============================================================================
 # CONSTANTS
@@ -50,6 +54,8 @@ var _dust: CPUParticles3D
 var _bursts: Array[CPUParticles3D] = []
 var _burst_index: int = 0
 var _step_puff: CPUParticles3D
+## A foot came down since the last tick, in this
+var _step_medium: int = Medium.NONE
 
 ## Soft radial sprite shared by every emitter
 var _puff_texture: GradientTexture2D
@@ -72,6 +78,7 @@ func _ready() -> void:
 		set_physics_process(false)
 		return
 
+	DrawnMotion.moves_with_pictures(self)
 	_puff_texture = _make_puff_texture()
 
 	_spray = _make_emitter("SnowSpray", SPRAY_AMOUNT, 0.9, false, 0.9)
@@ -114,6 +121,9 @@ func _ready() -> void:
 func _physics_process(_delta: float) -> void:
 	if not _footsteps_connected:
 		_connect_footsteps()
+	if _step_medium != Medium.NONE:
+		_footstep_puff(_step_medium)
+		_step_medium = Medium.NONE
 
 	var state := player.current_state
 	var velocity := player.velocity
@@ -178,6 +188,7 @@ func clear() -> void:
 	for emitter in _all_emitters():
 		emitter.restart()
 		emitter.emitting = false
+	_step_medium = Medium.NONE
 
 
 func _all_emitters() -> Array[CPUParticles3D]:
@@ -312,7 +323,8 @@ func _on_micro_slip(severity: float, _position: Vector3) -> void:
 
 
 func _on_footstep(surface: GameEnums.SurfaceType, _foot: StringName) -> void:
-	_footstep_puff(_medium_for_surface(surface))
+	# (the feet are moved with the pictures: the next tick throws it up)
+	_step_medium = _medium_for_surface(surface)
 
 
 func _connect_footsteps() -> void:

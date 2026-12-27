@@ -338,10 +338,8 @@ func _test_settings() -> void:
 	_expect(is_equal_approx(settings.get_value("volume_ambient"), 1.0) and is_equal_approx(settings.get_value("volume_climber"), 1.0)
 		and is_equal_approx((controls["volume_ambient"] as HSlider).value, 1.0), "Reset puts the page back")
 	(controls["invert_y"] as CheckButton).button_pressed = true
-	(controls["antialiasing"] as OptionButton).select(1)
-	(controls["antialiasing"] as OptionButton).item_selected.emit(1)
-	_expect(settings.get_value("invert_y") == true and settings.get_value("antialiasing") == 1,
-		"switches and choices write their settings too")
+	_expect(settings.get_value("invert_y") == true, "switches write their settings too")
+	_test_picture_page(screen, settings, controls)
 	var bindings_grid: GridContainer = screen.find_child("Bindings", true, false) as GridContainer
 	var shown: Array[String] = []
 	if bindings_grid != null:
@@ -353,6 +351,43 @@ func _test_settings() -> void:
 	await _wait(2)
 	_expect(not screen.visible, "Back closes the screen")
 	settings.reset()
+
+
+## The picture on the Display page: a choice of the whole, and its parts, which
+## show what is drawn until the player changes one
+func _test_picture_page(screen: Control, settings: Node, controls: Dictionary) -> void:
+	var quality: Node = _locator.get_service("PictureQuality") as Node
+	var choices: Dictionary = quality.Choice
+	var note: Label = screen.get("_picture_note")
+	var picture := controls["picture"] as OptionButton
+	var smoothing := controls["antialiasing"] as OptionButton
+	var scale := controls["render_scale"] as HSlider
+	(screen.get("tabs") as TabContainer).current_tab = 1
+	_expect(picture.selected == choices.AUTOMATIC and picture.get_item_text(picture.selected) == "Automatic"
+		and smoothing.selected == 2 and is_equal_approx(scale.value, 1.0), "the picture is automatic, and its parts say what is drawn")
+	_expect(note.text.contains("first seconds of a descent"), "before a descent it says when it finds out (%s)" % note.text)
+	settings.keep_picture(4, 0)
+	quality.step = 4
+	quality.apply()
+	screen.show_settings()
+	_expect(note.text.contains("between Medium and Low") and smoothing.selected == 0 and is_equal_approx(scale.value, 0.75),
+		"afterwards it says what it has chosen (%s)" % note.text)
+	picture.select(choices.LOW)
+	picture.item_selected.emit(choices.LOW)
+	_expect(settings.get_value("picture") == choices.LOW and is_equal_approx(root.scaling_3d_scale, 0.5)
+		and is_equal_approx(scale.value, 0.5) and scale.get_parent().modulate.a < 1.0, "Low takes effect at once, and its parts follow along")
+	_expect(not (screen.get("reset_button") as Button).disabled, "and the page can be reset")
+	smoothing.grab_focus()
+	smoothing.select(1)
+	smoothing.item_selected.emit(1)
+	_expect(settings.get_value("antialiasing") == 1 and int(root.msaa_3d) == 1 and is_equal_approx(root.scaling_3d_scale, 0.5)
+		and picture.selected == choices.OWN and is_equal_approx(smoothing.get_parent().modulate.a, 1.0),
+		"changing a part by hand makes the picture the player's own, and changes that part only")
+	_expect(root.gui_get_focus_owner() == smoothing, "and the focus stays where it was")
+	(screen.get("reset_button") as Button).pressed.emit()
+	_expect(picture.selected == choices.AUTOMATIC and is_equal_approx(root.scaling_3d_scale, 1.0) and (screen.get("reset_button") as Button).disabled,
+		"a reset goes back to the automatic picture")
+	(screen.get("tabs") as TabContainer).current_tab = 0
 
 
 # =============================================================================

@@ -112,6 +112,13 @@ func _run() -> void:
 
 	var main_scene: Node = packed.instantiate()
 	root.add_child(main_scene)
+	await process_frame
+
+	# Everything is drawn, however slow this computer is, and nothing is written
+	# to the player's settings
+	var settings: Node = _locator.get_service("GameSettings") as Node
+	if settings != null:
+		settings.persist = false
 
 	# 2. Wait for the descent (the debug quick start usually gets us there)
 	var waited := 0

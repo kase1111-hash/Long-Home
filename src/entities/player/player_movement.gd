@@ -73,6 +73,8 @@ var fatigue_distance: float = 10.0
 
 ## Phase of the downclimbing placement cycle (radians)
 var climb_phase: float = 0.0
+## How much of that the last tick added
+var climb_step: float = 0.0
 
 ## On a face steep enough to turn in to it
 var _faces_in: bool = false
@@ -96,6 +98,7 @@ func reset() -> void:
 	distance_accumulator = 0.0
 	slope_factor = 1.0
 	climb_phase = 0.0
+	climb_step = 0.0
 	_faces_in = false
 	_climb_reference_height = NAN
 
@@ -105,6 +108,7 @@ func reset() -> void:
 # =============================================================================
 
 func update(delta: float) -> void:
+	climb_step = 0.0
 	match player.current_state:
 		GameEnums.PlayerMovementState.STANDING:
 			_update_standing(delta)
@@ -340,7 +344,8 @@ func _update_downclimbing(delta: float) -> void:
 		speed *= 0.8  # Traversing the face
 
 	# One placement at a time: reach, weight, step
-	climb_phase = fmod(climb_phase + speed * delta / downclimb_move_length * PI, TAU)
+	climb_step = speed * delta / downclimb_move_length * PI
+	climb_phase = fmod(climb_phase + climb_step, TAU)
 	var pulse := sin(climb_phase)
 	var surface_speed := speed * (0.3 + 0.7 * pulse * pulse)
 

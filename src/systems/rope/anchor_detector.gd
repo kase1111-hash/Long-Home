@@ -35,6 +35,9 @@ signal scanning_complete(anchors: Array[AnchorPoint])
 ## Range for "in reach" detection (an anchor you can rig from where you stand)
 @export var reach_range: float = 3.5
 
+## Metres across: a sling (or the rope itself) goes round a boulder up to here
+const MAX_SLING_BOULDER := 4.0
+
 ## Carrying screws, pickets and nuts (set by RopeService from the loadout)
 var has_anchor_kit: bool = true
 
@@ -230,7 +233,9 @@ func find_anchor(center: Vector3, with_kit: bool, exclude: Array = []) -> Anchor
 
 ## Anchors offered by the trees and boulders standing near a point
 ## (TerrainScatter): a sound conifer or a big boulder takes a sling and is as
-## good as anchors get; a dead snag is a gamble. Quality is never shown.
+## good as anchors get; a dead snag is a gamble. No sling reaches round a block
+## bigger than MAX_SLING_BOULDER. A log lies loose and a sérac is ice that is
+## about to fall: neither is an anchor. Quality is never shown.
 func scatter_anchors(center: Vector3, radius: float) -> Array[AnchorPoint]:
 	var anchors: Array[AnchorPoint] = []
 	if terrain_service == null or terrain_service.scatter == null:
@@ -249,7 +254,7 @@ func scatter_anchors(center: Vector3, radius: float) -> Array[AnchorPoint]:
 				anchor.anchor_type = AnchorPoint.AnchorType.TREE
 				anchor.base_quality = 0.35 + 0.25 * roll  # Dead wood
 			TerrainScatter.Kind.BOULDER:
-				if obj.size >= 1.2:
+				if obj.size >= 1.2 and obj.size <= MAX_SLING_BOULDER:
 					anchor = AnchorPoint.new()
 					anchor.anchor_type = AnchorPoint.AnchorType.BOULDER
 					anchor.base_quality = clampf(0.6 + obj.size * 0.12 + 0.05 * roll, 0.6, 0.95)

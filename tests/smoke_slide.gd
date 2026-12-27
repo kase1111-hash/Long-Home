@@ -94,20 +94,23 @@ func _run() -> void:
 	var firm: int = _enums.SurfaceType["SNOW_FIRM"]
 	var cells: Array = terrain.find_cells(player.global_position, SEARCH_RADIUS,
 		func(cell: Object) -> bool:
-			return cell.slope_angle >= 31.0 and cell.slope_angle <= 35.0 \
+			return cell.slope_angle >= 31.0 and cell.slope_angle <= 33.0 \
 				and int(cell.surface_type) == firm and cell.distance_to_cliff > 80.0)
 	var best: Object = null
 	for cell in cells:
 		var clear := true
-		for step in range(1, 6):
-			var below: Vector3 = cell.position + cell.slope_direction * (step * 5.0)
-			if terrain.get_slope_at(below) < 26.0:
+		# (down the fall line, which bends round ribs and knolls, and clear of
+		# trees and boulders)
+		var below: Vector3 = cell.position
+		for _step in range(8):
+			below += terrain.get_slope_direction_at(below) * 5.0
+			if terrain.get_slope_at(below) < (29.0 if _step < 6 else 20.0) or _is_something_in_the_way(terrain, below):
 				clear = false
 				break
 		if clear:
 			best = cell
 			break
-	_expect(best != null, "found a 31-35 deg firm snow slope with a clear run (%d candidates)" % cells.size())
+	_expect(best != null, "found a 31-33 deg firm snow slope with a clear run (%d candidates)" % cells.size())
 	if best == null:
 		_finish("")
 		return
@@ -170,6 +173,15 @@ func _run() -> void:
 	_expect(_state_manager.current_state == int(states["DESCENT"]), "the run carries on")
 	print("[smoke_slide] movement states: %s" % str(_states))
 	_finish("")
+
+
+## Does a tree or a boulder stand within reach of a place on the run? The run
+## is looked at every 5 m
+func _is_something_in_the_way(terrain: Object, at: Vector3) -> bool:
+	for obj in terrain.scatter.get_objects_near(at, 9.0):
+		if obj.collider_radius > 0.0 and obj.distance_to(Vector2(at.x, at.z)) < obj.collider_radius + 3.5:
+			return true
+	return false
 
 
 func _tap(action: String) -> void:

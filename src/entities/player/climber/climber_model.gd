@@ -12,9 +12,21 @@ extends Node3D
 ## material. A part's faces point at the texels of a small
 ## strip of colours (ClimberPalette), so clothes change colour by changing the
 ## strip: recolour({&"jacket_main": Color.TEAL}).
+##
+## With the Compatibility renderer a dot of the sun's shadow map is a hand wide, so
+## there the climber's shadow is thrown by a figure of its own with a sixth of
+## the triangles, without the straps and the small things; and of what is carried
+## only the long things throw one.
 
 
 const SCENE := "res://assets/climber/climber.glb"
+
+## Parts that make up the shadow, by the beginnings of their names, and the size
+## of the smallest thing in it (metres)
+const THROWS_SHADOW: Array[String] = ["head", "hat", "helmet", "jacket", "trousers", "boots", "pack", "gloves", "mittens", "hands"]
+const SHADOW_GRAIN := 0.05
+## Props and extras long or large enough for a shadow of their own
+const LARGE_THINGS: Array[StringName] = [&"ski", &"board", &"pole", &"pole_short", &"shovel", &"map", &"airbag_balloon"]
 
 var skeleton: Skeleton3D
 var rig := ClimberRig.new()
@@ -38,6 +50,12 @@ var missing: Array[StringName] = []
 ## (crampons, goggles) by itself, so that putting it on does not mean dressing anew
 var _figure: MeshInstance3D
 var _figure_parts: Array[StringName] = []
+## What throws the shadow in its place, or null where it throws its own
+var _shadow: MeshInstance3D
+var _shadow_parts: Array[StringName] = []
+## The coarse shape of every part that has been worn (_coarse_shape_of): losing a
+## glove or changing the pack in the middle of a run takes no longer for it
+var _coarse: Dictionary = {}
 var _extras: Dictionary = {}
 var _skin: Skin
 var _skeleton_path: NodePath
@@ -78,6 +96,10 @@ func build() -> bool:
 		mesh.get_parent().remove_child(mesh)
 		mesh.free()
 	_figure = _new_worn(&"Figure")
+	if EnvironmentVisuals.detect_rendering_method() == "gl_compatibility":
+		_figure.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_shadow = _new_worn(&"FigureShadow")
+		_shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
 	add_child(scene)
 	return true
 
@@ -160,6 +182,86 @@ func wear(names: Array[StringName]) -> void:
 		joined.append_from(parts[part], 0, Transform3D.IDENTITY)
 		any = true
 	_figure.mesh = joined.commit() if any else null
+	if _shadow == null:
+		return
+	var bulk := _bulk_of(names)
+	if bulk != _shadow_parts:
+		_shadow_parts = bulk
+		_shadow.mesh = _shadow_of(bulk)
+
+
+## Those of the parts that make up the shadow
+func _bulk_of(names: Array[StringName]) -> Array[StringName]:
+	return names.filter(func(part: StringName) -> bool:
+		return parts.has(part) and THROWS_SHADOW.any(func(start: String) -> bool: return part.begins_with(start)))
+
+
+## Parts as one coarse mesh that has nothing but its shape and its bones
+func _shadow_of(bulk: Array[StringName]) -> ArrayMesh:
+	if bulk.is_empty():
+		return null
+	var places := PackedVector3Array()
+	var bones := PackedInt32Array()
+	var weights := PackedFloat32Array()
+	var corners := PackedInt32Array()
+	for part in bulk:
+		if not _coarse.has(part):
+			_coarse[part] = _coarse_shape_of(parts[part])
+		var shape: Array = _coarse[part]
+		var first := places.size()
+		places.append_array(shape[Mesh.ARRAY_VERTEX])
+		bones.append_array(shape[Mesh.ARRAY_BONES])
+		weights.append_array(shape[Mesh.ARRAY_WEIGHTS])
+		for corner: int in shape[Mesh.ARRAY_INDEX]:
+			corners.append(corner + first)
+	var joined := []
+	joined.resize(Mesh.ARRAY_MAX)
+	joined[Mesh.ARRAY_VERTEX] = places
+	joined[Mesh.ARRAY_BONES] = bones
+	joined[Mesh.ARRAY_WEIGHTS] = weights
+	joined[Mesh.ARRAY_INDEX] = corners
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, joined)
+	return mesh
+
+
+## The arrays of a part when all vertices within the same small cube become the
+## first of them
+static func _coarse_shape_of(part: Mesh) -> Array:
+	var shape := part.surface_get_arrays(0)
+	var places: PackedVector3Array = shape[Mesh.ARRAY_VERTEX]
+	var bones: PackedInt32Array = shape[Mesh.ARRAY_BONES]
+	var weights: PackedFloat32Array = shape[Mesh.ARRAY_WEIGHTS]
+	var each := bones.size() / places.size()
+	var cubes := {}
+	var stand_in := PackedInt32Array()
+	stand_in.resize(places.size())
+	var kept_places := PackedVector3Array()
+	var kept_bones := PackedInt32Array()
+	var kept_weights := PackedFloat32Array()
+	for i in range(places.size()):
+		var cube := (places[i] / SHADOW_GRAIN).floor()
+		if not cubes.has(cube):
+			cubes[cube] = kept_places.size()
+			kept_places.append(places[i])
+			kept_bones.append_array(bones.slice(i * each, (i + 1) * each))
+			kept_weights.append_array(weights.slice(i * each, (i + 1) * each))
+		stand_in[i] = cubes[cube]
+	var corners: PackedInt32Array = shape[Mesh.ARRAY_INDEX]
+	var kept_corners := PackedInt32Array()
+	for c in range(0, corners.size(), 3):
+		var one := stand_in[corners[c]]
+		var two := stand_in[corners[c + 1]]
+		var three := stand_in[corners[c + 2]]
+		if one != two and two != three and three != one:
+			kept_corners.append(one)
+			kept_corners.append(two)
+			kept_corners.append(three)
+	shape[Mesh.ARRAY_VERTEX] = kept_places
+	shape[Mesh.ARRAY_BONES] = kept_bones
+	shape[Mesh.ARRAY_WEIGHTS] = kept_weights
+	shape[Mesh.ARRAY_INDEX] = kept_corners
+	return shape
 
 
 ## Wear something over all that, under a key of the caller's choosing: the next
@@ -177,6 +279,7 @@ func wear_extra(key: StringName, part: StringName) -> void:
 		worn = _new_worn(StringName("Extra_" + key))
 		_extras[key] = worn
 	worn.mesh = parts[part]
+	worn.cast_shadow = _throws_shadow(part)
 	worn.transform = Transform3D.IDENTITY
 	worn.visible = true
 
@@ -234,8 +337,14 @@ func show_prop(key: StringName, prop: StringName, at := Transform3D.IDENTITY) ->
 		add_child(shown)
 		_shown_props[key] = shown
 	shown.mesh = props[prop]
+	shown.cast_shadow = _throws_shadow(prop)
 	shown.transform = at
 	shown.visible = true
+
+
+func _throws_shadow(thing: StringName) -> GeometryInstance3D.ShadowCastingSetting:
+	return GeometryInstance3D.SHADOW_CASTING_SETTING_ON if _shadow == null or thing in LARGE_THINGS \
+			else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 func _miss(part: StringName) -> void:

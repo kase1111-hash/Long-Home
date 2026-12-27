@@ -460,7 +460,7 @@ func _update_climb(delta: float) -> void:
 
 	if climb_progress >= 1.0:
 		# An avalanche may have left its debris there since the climb was planned
-		player.global_position.y = maxf(player.global_position.y, terrain_service.get_height_at(player.global_position))
+		_set_down_over(terrain_service.get_height_at(player.global_position))
 		var slot := _climb_crevasse
 		_release_climb()
 		player.change_state(GameEnums.PlayerMovementState.STANDING)
@@ -483,9 +483,16 @@ func _skate_down(delta: float) -> void:
 	player.velocity = Vector3.ZERO
 	if climb_progress <= 0.0:
 		# (onto whatever an avalanche has left there meanwhile)
-		player.global_position.y = maxf(player.global_position.y, terrain_service.get_height_at(player.global_position) + CLEARANCE)
+		_set_down_over(terrain_service.get_height_at(player.global_position) + CLEARANCE)
 		_release_climb()
 		player.change_state(GameEnums.PlayerMovementState.STANDING)
+
+
+## The climber is at this height at least
+func _set_down_over(height: float) -> void:
+	if player.global_position.y < height:
+		player.global_position.y = height
+		player.jumped()
 
 
 func _release_climb() -> void:
@@ -598,7 +605,8 @@ func _leave_probe_hole(point: Vector2) -> void:
 ## The ground has changed: a bridge fell in, a slab slid off, debris came to
 ## rest. A probe hole goes with the snow it was in, or under the snow that
 ## covers it, and so out of the save; where the snow only settled, it stays
-## on the surface
+## on the surface. (All of them each time, not only those in changed_area: they
+## are few, and a save may come before the last part of an avalanche does)
 func _on_terrain_updated() -> void:
 	var left: Array[Node3D] = []
 	for hole in _probe_holes:

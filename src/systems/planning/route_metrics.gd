@@ -507,11 +507,7 @@ static func _measure_avalanche_terrain(result: Result, terrain: TerrainService, 
 static func _forested(terrain: TerrainService, p: Vector3) -> bool:
 	if terrain.scatter == null:
 		return false
-	var trees := 0
-	for obj in terrain.scatter.get_objects_near(p, 5.0):
-		if obj.is_tree() and obj.size >= 2.0:
-			trees += 1
-	return trees >= 3
+	return terrain.scatter.count_trees_near(p, 5.0, 2.0) >= 3
 
 
 ## Is a point in the path of an avalanche slope above it? Walk up the fall

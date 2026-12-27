@@ -8,6 +8,10 @@ extends Camera3D
 ## - Signal degradation affects visual quality
 ## - Wind causes shake, cold affects exposure
 ## - Different shot intents change camera behavior
+##
+## It flies with the drone, which moves with the physics ticks, and turns with the
+## pictures: so it aims from where the drone is drawn at where the climber is
+## drawn (DrawnMotion).
 
 # =============================================================================
 # SIGNALS
@@ -108,6 +112,7 @@ var last_subject_velocity: Vector3 = Vector3.ZERO
 # =============================================================================
 
 func _ready() -> void:
+	DrawnMotion.moves_with_pictures(self)
 	fov = default_fov
 	target_fov = default_fov
 
@@ -149,9 +154,12 @@ func _update_shake(delta: float) -> void:
 		sin(shake_time * 31.0) * shake_intensity * 0.3
 	)
 
-	# Apply as rotation offset (subtle)
-	rotation.x += shake_offset.x
-	rotation.y += shake_offset.y
+	# Apply as rotation offset (subtle). It adds up, so by the time that passed:
+	# many pictures do not shake it more. Few of them do not make up for it with
+	# a longer jerk from one to the next either
+	var share := minf(delta * 60.0, 1.0)
+	rotation.x += shake_offset.x * share
+	rotation.y += shake_offset.y * share
 
 
 func _update_tracking(delta: float) -> void:
@@ -159,25 +167,26 @@ func _update_tracking(delta: float) -> void:
 		return
 
 	# Predict subject position
-	var target_pos := target.global_position
+	var target_pos := DrawnMotion.transform_of(target).origin
 
 	# Add look-ahead based on velocity
 	if target is CharacterBody3D:
 		var body := target as CharacterBody3D
 		look_ahead_offset = look_ahead_offset.lerp(
 			body.velocity * look_ahead_factor,
-			2.0 * delta
+			1.0 - exp(-2.0 * delta)
 		)
 		target_pos += look_ahead_offset
 
 	# Calculate target rotation
-	var direction := (target_pos - global_position).normalized()
+	var here := DrawnMotion.transform_of(drone) * position if drone != null else global_position
+	var direction := (target_pos - here).normalized()
 	if direction.length() > 0.01:
 		target_rotation = Quaternion(Basis.looking_at(direction, _safe_up(direction)))
 
 	# Smooth rotation
 	var current_quat := Quaternion(global_transform.basis)
-	var new_quat := current_quat.slerp(target_rotation, rotation_smoothing * delta)
+	var new_quat := current_quat.slerp(target_rotation, 1.0 - exp(-rotation_smoothing * delta))
 	global_transform.basis = Basis(new_quat)
 
 	# Check if subject is in frame

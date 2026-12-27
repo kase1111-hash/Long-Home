@@ -26,6 +26,9 @@ var min_segment_length: float = 5.0
 ## the maps are shown, for a quarter of the work.
 var detail_step: int = 2
 
+## Boulders at least this big (metres) are printed as landmarks
+const LANDMARK_SIZE := 3.2
+
 ## Color for major contour lines
 var major_contour_color: Color = Color(0.4, 0.3, 0.2, 0.9)
 
@@ -89,6 +92,8 @@ class TopoMapData:
 	## Trees and big boulders from TerrainScatter (world xz)
 	var tree_points: PackedVector2Array = PackedVector2Array()
 	var boulder_points: PackedVector2Array = PackedVector2Array()
+	## Those of them that are landmarks: blocks one can steer by
+	var landmark_points: PackedVector2Array = PackedVector2Array()
 	## Glacier coverage samples and open crevasse lines (world xz)
 	var glacier_points: PackedVector2Array = PackedVector2Array()
 	var crevasse_lines: Array[PackedVector2Array] = []
@@ -128,6 +133,7 @@ func get_terrain_map(terrain_service: TerrainService) -> TopoMapData:
 	if terrain_service.scatter != null:
 		_cached_map.tree_points = terrain_service.scatter.get_tree_points()
 		_cached_map.boulder_points = terrain_service.scatter.get_boulder_points()
+		_cached_map.landmark_points = terrain_service.scatter.get_boulder_points(LANDMARK_SIZE)
 	# The glacier and the crevasses the survey saw open (bridged ones hide)
 	var glacier := terrain_service.glacier
 	if glacier != null:
@@ -511,10 +517,13 @@ func render_to_image(map_data: TopoMapData, resolution: Vector2i) -> Image:
 		for i in range(line.size() - 1):
 			draw_line(image, _world_to_image(line[i], map_data.bounds_min, scale), _world_to_image(line[i + 1], map_data.bounds_min, scale), crevasse_color, 2)
 
-	# Boulder stipple
+	# Boulder stipple, a landmark block as a bigger dot
 	var stone := maxi(1, roundi(0.7 * scale.x))
 	for boulder in map_data.boulder_points:
 		draw_marker(image, _world_to_image(boulder, map_data.bounds_min, scale), boulder_color, stone)
+	var landmark := maxi(stone + 1, roundi(1.6 * scale.x))
+	for block in map_data.landmark_points:
+		draw_marker(image, _world_to_image(block, map_data.bounds_min, scale), boulder_color, landmark)
 
 	return image
 

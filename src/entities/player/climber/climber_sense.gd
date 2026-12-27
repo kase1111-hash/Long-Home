@@ -92,7 +92,8 @@ var time := 0.0
 ## MAP | PROBING ...
 var flags := 0
 
-## Model space to world and back
+## Model space to world and back. This is where the climber is drawn: between two
+## places physics had them in, mostly.
 var place := Transform3D.IDENTITY
 var place_inverse := Transform3D.IDENTITY
 
@@ -236,8 +237,8 @@ func normal_at(model: Vector3) -> Vector3:
 
 
 func _read_motion() -> void:
-	var transform := player.global_transform
-	var yaw := player.global_rotation.y
+	var transform := player.global_transform if puppet else player.get_drawn_transform()
+	var yaw := transform.basis.get_euler().y
 	var came := transform.origin - place.origin
 	jumped = not _started or came.length() > JUMP + JUMP_SPEED * delta
 	place = transform
@@ -381,7 +382,8 @@ func _read_activity() -> void:
 	if map_open:
 		flags |= MAP
 	if player.movement != null:
-		climb_phase = player.movement.climb_phase
+		climb_phase = fposmod(player.movement.climb_phase \
+			- player.movement.climb_step * (1.0 - DrawnMotion.between_ticks(player)), TAU)
 
 	match state:
 		GameEnums.PlayerMovementState.CAUGHT:
