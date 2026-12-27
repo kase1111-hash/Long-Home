@@ -68,6 +68,10 @@ const CLEARANCE := 0.1
 ## Probing: how long it takes, how far ahead the shaft reaches (metres)
 const PROBE_TIME := 1.2
 const PROBE_REACH := 3.0
+## A probe hole lies this far above the snow (metres, clear of its surface)
+const PROBE_HOLE_LIFT := 0.01
+## Ground that drops further than this under a probe hole took the hole with it (metres)
+const PROBE_HOLE_DROP := 0.3
 
 # =============================================================================
 # SIGNALS
@@ -153,6 +157,8 @@ func _out_of_the_slot() -> void:
 func _resolve() -> bool:
 	if not is_instance_valid(terrain_service):
 		terrain_service = ServiceLocator.get_service("TerrainService") as TerrainService
+		if terrain_service != null:
+			terrain_service.terrain_updated.connect(_on_terrain_updated)
 	if not is_instance_valid(player):
 		player = ServiceLocator.get_service("PlayerController") as PlayerController
 	return terrain_service != null and player != null and player.is_inside_tree()
@@ -559,6 +565,10 @@ func probe_ahead(glacier: GlacierField) -> bool:
 ## The climber's marks on the glacier as plain data, for a suspended run's
 ## save file (which bridges have fallen is the terrain's to keep)
 func to_save() -> Dictionary:
+	# An avalanche changes the heights at once, but says so only a square of
+	# ground at a time over the next frames
+	if is_instance_valid(terrain_service):
+		_on_terrain_updated()
 	var holes := PackedVector2Array()
 	for hole in _probe_holes:
 		if is_instance_valid(hole):
@@ -592,8 +602,28 @@ func _leave_probe_hole(point: Vector2) -> void:
 	var y := terrain_service.get_height_at(Vector3(point.x, 0.0, point.y))
 	var parent: Node = terrain_service
 	parent.add_child(hole)
-	hole.global_position = Vector3(point.x, y + 0.01, point.y)
+	hole.global_position = Vector3(point.x, y + PROBE_HOLE_LIFT, point.y)
 	_probe_holes.append(hole)
+
+
+## The ground has changed: a bridge fell in, a slab slid off, debris came to
+## rest. A probe hole goes with the snow it was in, or under the snow that
+## covers it, and so out of the save; where the snow only settled, it stays
+## on the surface. (All of them each time, not only those in changed_area: they
+## are few)
+func _on_terrain_updated() -> void:
+	var left: Array[Node3D] = []
+	for hole in _probe_holes:
+		if not is_instance_valid(hole):
+			continue
+		var ground := terrain_service.get_height_at(hole.global_position)
+		var gap := hole.global_position.y - ground
+		if gap > PROBE_HOLE_DROP or gap < 0.0:
+			hole.queue_free()
+			continue
+		hole.global_position.y = ground + PROBE_HOLE_LIFT
+		left.append(hole)
+	_probe_holes = left
 
 
 # =============================================================================

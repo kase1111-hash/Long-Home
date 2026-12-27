@@ -390,8 +390,10 @@ func _check_live(terrain: Object) -> void:
 		_expect(absf(flow.deposited_volume + flow.lost_volume - flow.released_volume - flow.entrained_volume) < 0.01 * (flow.released_volume + flow.entrained_volume),
 			"mass is kept: released + entrained = deposited + run off the map (%.0f + %.0f = %.0f + %.0f m3)" % [flow.released_volume, flow.entrained_volume, flow.deposited_volume, flow.lost_volume])
 		_expect(flow.entrained_volume <= flow.released_volume * 1.01, "the track adds at most what released")
+		var cracks := _shoot_cracks(terrain, system, flow)
 		system._apply_terrain([flow])
 		terrain.flush_pending_meshes()
+		_check_cracks(terrain, system, cracks)
 		var deepest := Vector2i.ZERO
 		var deepest_depth := 0.0
 		for key in flow.deposit:
@@ -598,6 +600,66 @@ func _check_live(terrain: Object) -> void:
 		await process_frame
 	_expect(not system.active, "a run without a bulletin has no avalanches")
 	_expect(not terrain.modified, "and starts on a fresh mountain")
+
+
+## Cracks across the slab, across the ground its debris will lie on, and on
+## the summit, out of its way (the system's dice are left as they were)
+func _shoot_cracks(terrain: Object, system: Object, flow: Object) -> PackedVector3Array:
+	var runout := Vector2.ZERO
+	var deepest := 0.0
+	for key in flow.deposit:
+		var at: Vector2 = flow.deposit_point(key)
+		if flow.debris_depth(key) > deepest and terrain.has_terrain_at(Vector3(at.x, 0, at.y)):
+			deepest = flow.debris_depth(key)
+			runout = at
+	var dice: int = system._rng.state
+	for spot in [flow.slab_points[0], runout, Vector2(terrain.start_position.x, terrain.start_position.z)]:
+		system._spawn_cracks(Vector3(spot.x, 0, spot.y))
+	system._rng.state = dice
+	return _crack_pieces(system)
+
+
+## The avalanche has run: cracks go with the snow they were in
+func _check_cracks(terrain: Object, system: Object, before: PackedVector3Array) -> void:
+	var hanging := 0
+	var buried := 0
+	for i in range(0, before.size(), 2):
+		var gap := _crack_gap(terrain, before, i)
+		if gap.y > 0.1:
+			hanging += 1
+		elif gap.x < 0.0:
+			buried += 1
+	_expect(hanging > 0 and buried > 0, "an avalanche takes snow with cracks in it, and buries some (%d and %d of %d pieces)" % [hanging, buried, before.size() / 2])
+	var now := _crack_pieces(system)
+	_expect(now.size() / 2 == before.size() / 2 - hanging - buried and not now.is_empty(), "those cracks are gone, the others are still there (%d pieces)" % (now.size() / 2))
+	var lowest := INF
+	var highest := -INF
+	for i in range(0, now.size(), 2):
+		var gap := _crack_gap(terrain, now, i)
+		lowest = minf(lowest, gap.x)
+		highest = maxf(highest, gap.y)
+	_expect(lowest > 0.0 and highest < 0.05, "and lie on the snow (%.2f to %.2f m above it)" % [lowest, highest])
+
+
+## How far above the ground the ends of a piece of crack are (lower, higher)
+func _crack_gap(terrain: Object, pieces: PackedVector3Array, i: int) -> Vector2:
+	var a: float = pieces[i].y - terrain.get_height_at(pieces[i])
+	var b: float = pieces[i + 1].y - terrain.get_height_at(pieces[i + 1])
+	return Vector2(minf(a, b), maxf(a, b))
+
+
+## Both ends of every piece of crack drawn on the mountain, as it is drawn
+## (two triangles a piece)
+func _crack_pieces(system: Object) -> PackedVector3Array:
+	var ends := PackedVector3Array()
+	for node in system.get_children():
+		if not (node is MeshInstance3D) or node.is_queued_for_deletion() or node.mesh == null:
+			continue
+		var verts: PackedVector3Array = node.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		for i in range(0, verts.size(), 6):
+			ends.append((verts[i] + verts[i + 5]) * 0.5)
+			ends.append((verts[i + 1] + verts[i + 2]) * 0.5)
+	return ends
 
 
 ## The snow slams the climber into what stands in its way, by name, and carries
