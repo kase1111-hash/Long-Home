@@ -63,6 +63,8 @@ class RecordedFrame:
 	## What the climber's body was doing, for the animation to show again
 	## (ClimberSense.to_record()). Zero in recordings from before it was kept.
 	var body := Vector3i.ZERO
+	## and how it was: tired, hurt, cold (ClimberSense.condition_to_record())
+	var condition: int = 0
 	## The film crew's drone camera: where it was, which way it looked
 	## (global rotation, radians) and its field of view (0: no camera)
 	var camera_position: Vector3
@@ -79,6 +81,7 @@ class RecordedFrame:
 			"ms": movement_state,
 			"fw": footwear,
 			"bd": [body.x, body.y, body.z],
+			"bc": condition,
 			"cp": [camera_position.x, camera_position.y, camera_position.z],
 			"cr": [camera_rotation.x, camera_rotation.y, camera_rotation.z],
 			"cf": camera_fov,
@@ -102,6 +105,7 @@ class RecordedFrame:
 		frame.footwear = data.get("fw", 0)
 		var bd: Array = data.get("bd", [0, 0, 0])
 		frame.body = Vector3i(bd[0], bd[1], bd[2])
+		frame.condition = data.get("bc", 0)
 		frame.is_keyframe = data.get("kf", false)
 		return frame
 
@@ -203,6 +207,7 @@ class RecordingData:
 		var states := PackedByteArray()
 		var feet := PackedByteArray()
 		var bodies := PackedInt32Array()
+		var conditions := PackedInt32Array()
 		var camera_positions := PackedVector3Array()
 		var camera_rotations := PackedVector3Array()
 		var camera_fovs := PackedFloat32Array()
@@ -213,6 +218,7 @@ class RecordingData:
 		states.resize(count)
 		feet.resize(count)
 		bodies.resize(count * 3)
+		conditions.resize(count)
 		camera_positions.resize(count)
 		camera_rotations.resize(count)
 		camera_fovs.resize(count)
@@ -227,6 +233,7 @@ class RecordingData:
 			bodies[i * 3] = frame.body.x
 			bodies[i * 3 + 1] = frame.body.y
 			bodies[i * 3 + 2] = frame.body.z
+			conditions[i] = frame.condition
 			camera_positions[i] = frame.camera_position
 			camera_rotations[i] = frame.camera_rotation
 			camera_fovs[i] = frame.camera_fov
@@ -245,6 +252,7 @@ class RecordingData:
 			"states": states,
 			"feet": feet,
 			"bodies": bodies,
+			"conditions": conditions,
 			"camera_positions": camera_positions,
 			"camera_rotations": camera_rotations,
 			"camera_fovs": camera_fovs,
@@ -266,6 +274,7 @@ class RecordingData:
 		var states: PackedByteArray = d["states"] if d.get("states") is PackedByteArray else PackedByteArray()
 		var feet: PackedByteArray = d["feet"] if d.get("feet") is PackedByteArray else PackedByteArray()
 		var bodies: PackedInt32Array = d["bodies"] if d.get("bodies") is PackedInt32Array else PackedInt32Array()
+		var conditions: PackedInt32Array = d["conditions"] if d.get("conditions") is PackedInt32Array else PackedInt32Array()
 		var camera_positions: PackedVector3Array = d["camera_positions"] if d.get("camera_positions") is PackedVector3Array else PackedVector3Array()
 		var camera_rotations: PackedVector3Array = d["camera_rotations"] if d.get("camera_rotations") is PackedVector3Array else PackedVector3Array()
 		var camera_fovs: PackedFloat32Array = d["camera_fovs"] if d.get("camera_fovs") is PackedFloat32Array else PackedFloat32Array()
@@ -285,6 +294,7 @@ class RecordingData:
 			frame.footwear = int(feet[i]) if i < feet.size() else 0
 			if i * 3 + 2 < bodies.size():
 				frame.body = Vector3i(bodies[i * 3], bodies[i * 3 + 1], bodies[i * 3 + 2])
+			frame.condition = conditions[i] if i < conditions.size() else 0
 			frame.camera_position = camera_positions[i] if i < camera_positions.size() else Vector3.ZERO
 			frame.camera_rotation = camera_rotations[i] if i < camera_rotations.size() else Vector3.ZERO
 			frame.camera_fov = camera_fovs[i] if i < camera_fovs.size() else 0.0
@@ -366,6 +376,9 @@ var pending_restore: Dictionary = {}
 # =============================================================================
 
 func _ready() -> void:
+	# After the climber's animation (100): the frame a run begins with would
+	# otherwise have the body of the last one
+	process_priority = 200
 	ServiceLocator.register_service("RecordingService", self)
 
 	ServiceLocator.get_service_async("PlayerController", func(p): player = p)
@@ -457,6 +470,7 @@ func _record_frame(is_keyframe: bool) -> void:
 		var animation := player.get_node_or_null("AnimationController") as PlayerAnimationController
 		if animation != null:
 			frame.body = animation.sense.to_record()
+			frame.condition = animation.sense.condition_to_record()
 
 	# Camera state: the film crew's drone, as it was looking
 	if is_instance_valid(drone_camera) and drone_camera.is_inside_tree() and record_camera_state:

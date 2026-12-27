@@ -1118,7 +1118,8 @@ func _setup_hud() -> void:
 
 
 ## The run is over: freeze the climber where they stand (still visible
-## behind the resolution screen) and stop the goal from firing again
+## behind the resolution screen), stop the goal from firing again and put the
+## map away
 func _end_descent() -> void:
 	if player != null and is_instance_valid(player):
 		player.velocity = Vector3.ZERO
@@ -1127,6 +1128,9 @@ func _end_descent() -> void:
 		descent_goal.set_physics_process(false)
 	if summit_goal != null and is_instance_valid(summit_goal):
 		summit_goal.set_physics_process(false)
+	if physical_map != null:
+		physical_map.queue_free()
+		physical_map = null
 
 
 func _cleanup_descent() -> void:

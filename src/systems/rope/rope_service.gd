@@ -118,6 +118,10 @@ var rope_time_total: float = 0.0
 ## Where the rope work is
 var phase: RopePhase = RopePhase.NONE
 
+## The rope being pulled down will not come. Settled when the pull begins, so
+## that the climber can be seen to fight it; the player is told when it is over.
+var pull_will_stick: bool = false
+
 var _climber: PlayerController
 var _tried_anchors: Array = []
 var _active_anchor: AnchorPoint
@@ -422,6 +426,7 @@ func _start_pull(reason: String) -> void:
 	if inventory.deployed_rope != null:
 		length = inventory.deployed_rope.deployed_length
 	_pull_duration = 4.0 + length * 0.25
+	pull_will_stick = not _attempt_recovery()
 	_set_phase(RopePhase.PULLING)
 	if inventory.deployed_rope != null:
 		recovery_started.emit(inventory.deployed_rope)
@@ -430,7 +435,7 @@ func _start_pull(reason: String) -> void:
 
 func _finish_pull() -> void:
 	var rope := inventory.deployed_rope
-	var success := _attempt_recovery()
+	var success := rope != null and not pull_will_stick
 	recovery_complete.emit(success, rope)
 	if success:
 		inventory.recover_rope()
@@ -457,6 +462,7 @@ func recover_rope() -> void:
 	_start_pull("manual")
 
 
+## Whether the rope comes down after it is pulled (rolled once for every pull)
 func _attempt_recovery() -> bool:
 	var rope := inventory.deployed_rope
 	if rope == null:

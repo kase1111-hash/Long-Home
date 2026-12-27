@@ -53,6 +53,9 @@ const JAMMED := 128
 const TAKING_OFF := 256
 const ONTO_SKIS := 512
 
+## With both feet on the ground, or as good as
+const ON_THE_GROUND := [Activity.ON_FOOT, Activity.REST, Activity.GEAR, Activity.DIG_PIT]
+
 ## ANCHOR's amount up to here: the anchor is set; and up to here: it is tested.
 ## After that the rope is threaded.
 const ANCHOR_MADE := 0.55
@@ -117,6 +120,9 @@ var downhill := Vector3.ZERO
 var surface: GameEnums.SurfaceType = GameEnums.SurfaceType.SNOW_FIRM
 ## Metres the origin (which is where the soles would be) is above the ground
 var height := 0.0
+## In a replay: the ground they stood on then is gone or buried by now (a snow
+## bridge that broke later, an avalanche's debris)
+var ground_changed := false
 
 var footwear: GameEnums.Footwear = GameEnums.Footwear.BOOTS
 ## What is carried and not broken: one bit for every GameEnums.GearType, see
@@ -150,6 +156,8 @@ var climb_phase := 0.0
 ## the run set out with
 var recorded := Vector3i.ZERO
 var has_record := false
+## and of how the climber was (condition_to_record; 0: it says nothing)
+var recorded_condition := 0
 var recorded_gear: GearState = null
 
 var _velocity_before := Vector3.ZERO
@@ -190,7 +198,7 @@ func reset() -> void:
 	push = Vector3.ZERO
 	slip = 0.0
 	time = 0.0
-	fatigue = _fatigue_now()
+	activity = Activity.ON_FOOT
 
 
 func is_set(flag: int) -> bool:
@@ -213,9 +221,9 @@ func to_world(model: Vector3) -> Vector3:
 func ground_at(model: Vector3) -> float:
 	var world := place * model
 	var terrain := player.terrain_service
-	if is_instance_valid(terrain) and terrain.has_terrain_at(world):
+	if not ground_changed and is_instance_valid(terrain) and terrain.has_terrain_at(world):
 		return terrain.get_height_at(world) - place.origin.y
-	# No mountain here (a test, a picture): the slope as it was last seen
+	# No such ground here (any more; or a test, a picture): the slope as last seen
 	return -height - (normal.x * model.x + normal.z * model.z) / maxf(normal.y, 0.1)
 
 
@@ -271,9 +279,19 @@ func _moving_at() -> Vector3:
 
 
 func _read_ground() -> void:
+	var terrain := player.terrain_service
+	height = 0.0
+	if is_instance_valid(terrain) and terrain.has_terrain_at(place.origin):
+		height = place.origin.y - terrain.get_height_at(place.origin)
+	# A replay runs on the mountain as the run left it
+	ground_changed = puppet and has_record and (recorded.x & 0xFF) in ON_THE_GROUND and absf(height) > 0.5
+	if ground_changed:
+		height = 0.0
 	var cell := player.current_cell
 	var up := Vector3.UP
-	if cell != null:
+	if ground_changed:
+		up = Vector3.UP if jumped else _cell_normal
+	elif cell != null:
 		surface = cell.surface_type
 		if cell.normal.y > 0.05:
 			up = cell.normal.normalized()
@@ -283,30 +301,37 @@ func _read_ground() -> void:
 	slope = acos(clampf(_cell_normal.y, -1.0, 1.0))
 	downhill = Vector3(normal.x, 0.0, normal.z)
 	downhill = downhill.normalized() if downhill.length_squared() > 0.0004 else Vector3.ZERO
-	var terrain := player.terrain_service
-	height = 0.0
-	if is_instance_valid(terrain) and terrain.has_terrain_at(place.origin):
-		height = place.origin.y - terrain.get_height_at(place.origin)
 
 
 func _read_condition() -> void:
 	footwear = player.footwear
 	var ease_in := 1.0 if jumped else 1.0 - exp(-delta * 2.0)
-	fatigue = lerpf(fatigue, _fatigue_now(), ease_in)
-	var body := player.body_state
+	var tired := 0.0
 	var hurt := 0.0
 	var cold := 0.0
-	if body != null:
-		cold = body.cold_exposure
+	var numb := 0.0
+	var body := player.body_state
+	if puppet:
+		# (the body's own state is that of the end of the run by now)
+		if recorded_condition != 0:
+			tired = (recorded_condition & 0xFF) / 255.0
+			hurt = ((recorded_condition >> 8 & 0xFF) - 128) / 127.0
+			cold = (recorded_condition >> 16 & 0xFF) / 255.0
+			numb = (recorded_condition >> 24 & 0x7F) / 127.0
+	elif body != null:
+		tired = body.fatigue
+		cold = clampf((body.cold_exposure - 0.35) / 0.4, 0.0, 1.0)
+		numb = clampf(1.0 - player.get_hand_dexterity(), 0.0, 1.0)
 		for injury in body.injuries:
 			match injury.location:
 				GameEnums.BodyPart.LEFT_LEG, GameEnums.BodyPart.LEFT_FOOT:
 					hurt = minf(hurt, -injury.severity)
 				GameEnums.BodyPart.RIGHT_LEG, GameEnums.BodyPart.RIGHT_FOOT:
 					hurt = maxf(hurt, injury.severity)
+	fatigue = lerpf(fatigue, tired, ease_in)
 	limp = lerpf(limp, hurt, ease_in)
-	shiver = lerpf(shiver, clampf((cold - 0.35) / 0.4, 0.0, 1.0), ease_in)
-	numb_hands = lerpf(numb_hands, clampf(1.0 - player.get_hand_dexterity(), 0.0, 1.0), ease_in)
+	shiver = lerpf(shiver, cold, ease_in)
+	numb_hands = lerpf(numb_hands, numb, ease_in)
 	var wobble := 0.0 if puppet else clampf((0.7 - player.stability) / 0.55, 0.0, 1.0)
 	unsteady = lerpf(unsteady, wobble, 1.0 if jumped else 1.0 - exp(-delta * 4.0))
 	var input := player.input_handler
@@ -337,10 +362,6 @@ static func gear_carried(state: GearState) -> int:
 			if state.has_item(type):
 				bits |= 1 << type
 	return bits
-
-
-func _fatigue_now() -> float:
-	return player.body_state.fatigue if player != null and player.body_state != null else 0.0
 
 
 # =============================================================================
@@ -391,8 +412,8 @@ func _read_activity() -> void:
 			flags |= ONTO_SKIS
 		return
 	if crevasses != null and crevasses.climbing:
-		activity = Activity.CREVASSE
-		amount = crevasses.climb_progress
+		activity = Activity.FALL if crevasses.skating else Activity.CREVASSE
+		amount = 0.0 if crevasses.skating else crevasses.climb_progress
 		return
 	if avalanches != null and avalanches.pit_timer >= 0.0:
 		activity = Activity.DIG_PIT
@@ -406,8 +427,10 @@ func _read_activity() -> void:
 		GameEnums.PlayerMovementState.SKIING:
 			_read_skis()
 		_:
-			# The first moments of a drop are still "walking" to the controller
-			if not player.is_grounded and player.air_time > 0.14 and player.velocity.y < -1.0:
+			# The first moments of a drop are still "walking" to the controller. Close
+			# over the ground it is only a step down (every descent begins with one).
+			var drops := activity == Activity.FALL or height > 0.45
+			if drops and not player.is_grounded and player.air_time > 0.14 and player.velocity.y < -1.0:
 				activity = Activity.FALL
 				amount = player.air_time
 			else:
@@ -467,6 +490,8 @@ func _read_rope() -> void:
 		RopeService.RopePhase.PULLING:
 			activity = Activity.PULL_ROPE
 			amount = ropes.get_state().get("pull_progress", 0.0)
+			if ropes.pull_will_stick:
+				flags |= JAMMED
 		_:
 			if ropes.deployment_system != null:
 				amount = _anchor_progress(ropes.deployment_system)
@@ -489,10 +514,10 @@ func _anchor_progress(system: RopeDeploymentSystem) -> float:
 
 
 func _read_avalanche(avalanches: AvalancheSystem) -> void:
-	# Held after the snow has stopped: buried, and that stays so when the air
-	# has run out (the system calls them neither caught nor buried then)
-	var carried := avalanches != null and avalanches.is_caught()
-	activity = Activity.CARRIED if carried else Activity.BURIED
+	# The system calls a buried climber caught as well, and neither of the two
+	# once the air has run out: under the snow they stay
+	var is_carried := avalanches != null and avalanches.is_caught() and not avalanches.is_buried()
+	activity = Activity.CARRIED if is_carried else Activity.BURIED
 	if avalanches != null:
 		amount = avalanches.burial_depth
 		if avalanches.air_pocket:
@@ -511,6 +536,12 @@ var map_open := false
 ## activity and its flags, the activity's amount, and the gear carried
 func to_record() -> Vector3i:
 	return Vector3i(int(activity) | flags << 8, roundi(amount * 1000.0), carried)
+
+
+## And how the climber is, in one number: tired, hurt, cold and numb. Never 0.
+func condition_to_record() -> int:
+	return roundi(clampf(fatigue, 0.0, 1.0) * 255.0) | (roundi(clampf(limp, -1.0, 1.0) * 127.0) + 128) << 8 \
+			| roundi(clampf(shiver, 0.0, 1.0) * 255.0) << 16 | roundi(clampf(numb_hands, 0.0, 1.0) * 127.0) << 24
 
 
 func _read_record() -> void:

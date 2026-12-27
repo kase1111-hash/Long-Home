@@ -317,9 +317,9 @@ func _on_decision(decision_type: String, _context: Dictionary) -> void:
 # =============================================================================
 
 func _on_crevasse_fall(_crevasse: GlacierField.Crevasse) -> void:
-	# The bridge goes: the floor drops and the pieces fall a long way
+	# The bridge goes: the floor drops and the pieces fall a long way. (The gasp
+	# comes with the fall itself, see PlayerAudioManager)
 	_play("bridge_collapse", -5.0)
-	_startle(1.0)
 
 
 func _on_climbed_out(_crevasse: GlacierField.Crevasse) -> void:

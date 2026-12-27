@@ -87,8 +87,12 @@ var _on_belly := false
 ## Grows from 0 as a tumble dies down
 var _calming := 1.0
 
-## Rolling over: how the climber lay when it began
+## Rolling over: how the climber lay when it began, and where the feet and knees
+## were a frame ago (in the slope's frame)
 var _rolls_from := ON_BACK
+var _feet_known := false
+var _feet_were: Array[Transform3D] = [Transform3D.IDENTITY, Transform3D.IDENTITY]
+var _knees_were: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 
 ## Seconds since the axe has stopped them
 var _still := 0.0
@@ -118,6 +122,7 @@ func enter(sense: ClimberSense, shown: ClimberPose) -> void:
 	_slope = snow_under(sense)
 	_still = 0.0
 	_drop = 0.0
+	_feet_known = false
 	if sense.jumped:
 		_start_afresh(sense)
 		return
@@ -553,7 +558,31 @@ func _pose_roll_over(sense: ClimberSense, out: ClimberPose) -> void:
 		out.hands[ClimberPose.RIGHT].holds = &"axe"
 	var under := out.hands[ClimberPose.RIGHT]
 	under.elbow += Vector3(0.5, -0.9, -0.5) * sin(PI * gather) + Vector3(-0.4, -0.3, -0.9) * ahead * gather
-	_keep_limbs_out(out, not sense.has_axe)
+	_keep_limbs_out(out, not sense.has_axe, true)
+	_hold_feet_back(delta, out)
+
+
+## A leg that comes free of the snow springs round, but not from one frame to
+## the next
+func _hold_feet_back(delta: float, out: ClimberPose) -> void:
+	const FASTEST := 7.0
+	var to_snow := _to_snow.basis.get_rotation_quaternion()
+	for side in 2:
+		var foot := out.feet[side]
+		var place := _to_snow * Transform3D(Basis(foot.turn), foot.at)
+		var knee := to_snow * foot.knee
+		if _feet_known:
+			var away := place.origin.distance_to(_feet_were[side].origin)
+			if away > FASTEST * delta:
+				var share := FASTEST * delta / away
+				place = _feet_were[side].interpolate_with(place, share)
+				knee = _knees_were[side].lerp(knee, share)
+				foot.at = _from_snow * place.origin
+				foot.turn = to_snow.inverse() * place.basis.get_rotation_quaternion()
+				foot.knee = to_snow.inverse() * knee
+		_feet_were[side] = place
+		_knees_were[side] = knee
+	_feet_known = true
 
 
 ## The turn of the body on the way from how it lay to face down over the axe.
@@ -597,7 +626,7 @@ func _pose_arrest(sense: ClimberSense, out: ClimberPose) -> void:
 		_get_up_from(sense, out, at, rises)
 	else:
 		_lay_down_at(out, at)
-	_keep_limbs_out(out, not sense.has_axe)
+	_keep_limbs_out(out, not sense.has_axe, true)
 
 
 ## The back over the axe. At rest it heaves with the breath.
@@ -846,8 +875,9 @@ func _lay_down_at(out: ClimberPose, at: Vector3) -> void:
 
 ## Arms and legs give way to the snow, not the snow to them. What was put on the
 ## snow on purpose stays there. Hands that share an axe are only held up out of
-## it (`free_arms` false): one of them moved about would let go.
-func _keep_limbs_out(out: ClimberPose, free_arms := true) -> void:
+## it (`free_arms` false): one of them moved about would let go. `long_legs`: a leg
+## that only grazes the snow stays stretched.
+func _keep_limbs_out(out: ClimberPose, free_arms := true, long_legs := false) -> void:
 	var ribs := Transform3D(Basis.IDENTITY, HIPS) * ribs_of(out, Quaternion.IDENTITY)
 	for side in 2:
 		var s := ClimberPose.SIDE[side]
@@ -855,7 +885,7 @@ func _keep_limbs_out(out: ClimberPose, free_arms := true) -> void:
 		var to_ankle := foot.turn * Vector3(0.0, ClimberRig.ANKLE, 0.0)
 		var hip := HIPS + Vector3(HIP_JOINT.x * s, HIP_JOINT.y, HIP_JOINT.z)
 		var knee := foot.knee if foot.knee != Vector3.ZERO else Vector3.FORWARD
-		_give_way(hip, foot.at + to_ankle, knee, Vector3(s, 0.0, 0.0), ClimberRig.UPPER_LEG, ClimberRig.LOWER_LEG, 0.08)
+		_give_way(hip, foot.at + to_ankle, knee, Vector3(s, 0.0, 0.0), ClimberRig.UPPER_LEG, ClimberRig.LOWER_LEG, 0.08, long_legs)
 		foot.at = _limb_end - _limb_turn * to_ankle
 		foot.turn = _limb_turn * foot.turn
 		foot.knee = _limb_joint
@@ -883,8 +913,10 @@ func _keep_limbs_out(out: ClimberPose, free_arms := true) -> void:
 ## Keeps a limb out of the snow: it folds first, and if that is not enough it
 ## swings up from its `root`, more to its own side (`outward`) than over or under
 ## the body. `joint` is where the knee or elbow points, `clear` how far over the
-## snow the `end` has to stay. All in the pose's space; answers in _limb_*.
-func _give_way(root: Vector3, end: Vector3, joint: Vector3, outward: Vector3, upper: float, lower: float, clear: float) -> void:
+## snow the `end` has to stay. `long`: folded only if it points well down, or it
+## would snap open again as soon as it is rolled level. All in the pose's space;
+## answers in _limb_*.
+func _give_way(root: Vector3, end: Vector3, joint: Vector3, outward: Vector3, upper: float, lower: float, clear: float, long := false) -> void:
 	_limb_end = end
 	_limb_turn = Quaternion.IDENTITY
 	_limb_joint = joint
@@ -898,7 +930,8 @@ func _give_way(root: Vector3, end: Vector3, joint: Vector3, outward: Vector3, up
 	var forearm := (reach - middle).normalized()
 	if from.y + reach.y < clear:
 		var fits := (from.y - clear) / maxf(-reach.y / length, 0.01)
-		reach *= clampf(fits, minf(0.36 * (upper + lower), length), length) / length
+		var folded := clampf(fits, minf(0.36 * (upper + lower), length), length) / length
+		reach *= lerpf(1.0, folded, ramp(0.3, 0.7, -reach.y / length)) if long else folded
 		middle = _bend_at(reach, points, upper, lower)
 	var aside := _to_snow.basis * outward
 	aside.y = 0.0

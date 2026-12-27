@@ -341,6 +341,9 @@ func _fade_sound(from: float, to: float, seconds: float) -> Tween:
 ## the group DRAW_AHEAD, tiny, in front of the camera while the note still covers
 ## it. A browser makes the program that draws a thing when it is first seen, and
 ## that stops the game for a moment: better now than in the first glissade.
+## Lamplight takes a program of its own, so everything is drawn both out of the
+## reach of any lamp and in the light of one, wherever the run begins: that goes
+## for the climber too, who stands in front of the camera by now.
 func rehearse(world: Node) -> void:
 	var camera := get_viewport().get_camera_3d()
 	if camera == null:
@@ -379,6 +382,21 @@ func rehearse(world: Node) -> void:
 		camera.add_child(bit)
 		bit.position = Vector3(0.0, 0.0, -2.0)
 		stand_ins.append(bit)
+	var lamps := world.find_children("*", "OmniLight3D", true, false).filter(
+			func(lamp: OmniLight3D) -> bool: return lamp.visible)
+	for lamp: OmniLight3D in lamps:
+		lamp.visible = false
+	for i in 2:
+		await get_tree().process_frame
+	for lamp in lamps:
+		if is_instance_valid(lamp):
+			lamp.visible = true
+	if is_instance_valid(camera):
+		var lamp := OmniLight3D.new()
+		lamp.omni_range = 12.0
+		lamp.light_energy = 0.05
+		camera.add_child(lamp)
+		stand_ins.append(lamp)
 	for i in 2:
 		await get_tree().process_frame
 	for one in stand_ins:

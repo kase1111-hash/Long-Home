@@ -48,13 +48,36 @@ func _run() -> void:
 	_player.process_mode = Node.PROCESS_MODE_DISABLED
 	_animation.process_mode = Node.PROCESS_MODE_DISABLED
 
+	_check_colours()
+	_check_tables()
 	_check_wardrobe()
 	_check_changes()
 	_check_poses()
+	_check_things_in_hand()
 	_check_feet()
+	_check_turns()
+	_check_edge()
+	_check_ground_gone()
 	_check_random()
 	_check_pause()
 	_check_recording()
+	_check_condition()
+	_check_map()
+	_check_drop()
+	_check_burial()
+	_check_buried_head()
+	_check_into_the_debris()
+	_check_crampons()
+	_check_skis()
+	_check_roll_over()
+	_check_anchor()
+	_check_rope_from_afar()
+	_check_stuck_rope()
+	_check_turning_to_climb()
+	_check_climbing_steps()
+	_check_top_of_a_face()
+	var missing: Array = _model.get("missing")
+	_expect(missing.is_empty(), "the model has everything the animations ask for (missing: %s)" % [missing])
 	_finish()
 
 
@@ -240,6 +263,18 @@ func _what_is_wrong() -> String:
 	return ""
 
 
+## The things that are only out at times: the map, and the pole to probe with
+func _check_things_in_hand() -> void:
+	_stand_on(5.0)
+	_player.set("gear_state", _gear_script.call("create_heavy_loadout"))
+	for flag: int in {1: &"map", 2: &"probe"}:
+		var thing: StringName = {1: &"map", 2: &"probe"}[flag]
+		_sense.call("reset")
+		for i in 90:
+			_step(_activity("ON_FOOT"), 0.0, Vector3.ZERO, TICK, flag)
+		_expect(_in_hand().has(thing), "the %s is in the hands when it is used" % thing)
+
+
 ## Walking, a foot that is down stays put, on the ground
 func _check_feet() -> void:
 	for slope: float in [0.0, 15.0, 30.0]:
@@ -340,6 +375,636 @@ func _check_recording() -> void:
 	_step(_activity("RAPPEL"), 1.25, Vector3(0.0, -1.0, 0.0), TICK, 16)
 	var record: Vector3i = _sense.call("to_record")
 	_expect(record.x == body.x and record.y == body.y and record.z != 0, "what is recorded is what was shown (%s)" % record)
+
+
+## A replay shows the climber as they were then, not as they ended up
+func _check_condition() -> void:
+	_stand_on(10.0)
+	var ended_up: Object = _player.get("body_state")
+	ended_up.set("fatigue", 0.9)
+	ended_up.set("cold_exposure", 0.8)
+	_sense.call("reset")
+	_sense.set("recorded_condition", 0)
+	_step(_activity("ON_FOOT"), 0.0, Vector3.ZERO)
+	_expect(_sense.get("fatigue") == 0.0 and _sense.get("shiver") == 0.0, "a replay does not take the climber's state from the end of the run")
+	_sense.set("fatigue", 0.6)
+	_sense.set("limp", -0.5)
+	_sense.set("shiver", 0.25)
+	_sense.set("numb_hands", 1.0)
+	var condition: int = _sense.call("condition_to_record")
+	var service: GDScript = load("res://src/systems/replay/recording_service.gd")
+	var classes := service.get_script_constant_map()
+	var frame: Object = (classes["RecordedFrame"] as GDScript).new()
+	frame.set("condition", condition)
+	var again: Object = (classes["RecordedFrame"] as GDScript).call("from_dict", frame.call("to_dict"))
+	var recording: Object = (classes["RecordingData"] as GDScript).new()
+	(recording.get("frames") as Array).append(frame)
+	var restored: Object = (classes["RecordingData"] as GDScript).call("from_save", recording.call("to_save"))
+	_expect(again.get("condition") == condition and (restored.get("frames") as Array)[0].get("condition") == condition,
+		"a recording keeps how the climber was")
+	_sense.call("reset")
+	_sense.set("recorded_condition", condition)
+	_step(_activity("ON_FOOT"), 0.0, Vector3.ZERO)
+	_expect(absf(_sense.get("fatigue") - 0.6) < 0.01 and absf(_sense.get("limp") + 0.5) < 0.01 and absf(_sense.get("shiver") - 0.25) < 0.01 \
+		and absf(_sense.get("numb_hands") - 1.0) < 0.01, "and that is how the replay shows them")
+	_sense.set("recorded_condition", 0)
+
+
+## A map left open when a run ends is not in the hands in the next one
+func _check_map() -> void:
+	var events := root.get_node("EventBus")
+	var map: Node = (load("res://src/ui/hud/physical_map.gd") as GDScript).new()
+	root.add_child(map)
+	map.set("is_open", true)
+	events.emit_signal("map_opened")
+	_expect(_sense.get("map_open") == true, "the climber knows when the map is open")
+	root.remove_child(map)
+	map.free()
+	_expect(_sense.get("map_open") == false, "and that it is gone with the end of the run")
+	_stand_on(5.0)
+	var gear: Resource = _gear_script.call("create_light_loadout")
+	gear.call("remove_item", _enums["GearType"]["TOPO_MAP"])
+	_player.set("gear_state", gear)
+	for i in 30:
+		_step(_activity("ON_FOOT"), 0.0, Vector3.ZERO, TICK, 1)
+	_expect(not _in_hand().has(&"map"), "nobody reads a map they do not have")
+
+
+## Dropped easing out of a pose, the soles do not go through the snow
+func _check_drop() -> void:
+	_stand_on(0.0)
+	_player.set("gear_state", _gear_script.call("create_standard_loadout"))
+	var ground := _level_ground()
+	_player.set("terrain_service", ground)
+	_player.global_position = Vector3(0.0, 0.36, 0.0)
+	_sense.call("reset")
+	for i in 60:
+		_step(_activity("PULL_ROPE"), 0.5, Vector3.ZERO)
+	var deepest := 0.0
+	for i in 60:
+		_step(_activity("ON_FOOT"), 0.0, Vector3(0.0, -3.0 if _player.global_position.y > 0.05 else 0.0, 0.0))
+		for side in 2:
+			var sole: Transform3D = _player.global_transform * (_rig.call("sole", side) as Transform3D)
+			deepest = minf(deepest, sole.origin.y)
+	_expect(deepest > -0.06, "let down from a rope, the climber does not sink into the snow (%.2f m at most)" % -deepest)
+
+	# Not a puppet for once: what the climber's own state is taken for
+	_player.process_mode = Node.PROCESS_MODE_INHERIT
+	_player.set("is_grounded", false)
+	_player.set("air_time", 0.2)
+	_player.set("velocity", Vector3(0.0, -2.0, 0.0))
+	_player.set("current_state", (_enums["PlayerMovementState"] as Dictionary)["STANDING"])
+	var seen: Array[int] = []
+	for height: float in [0.3, 2.0, 0.3]:
+		_player.global_position.y = height
+		if height == 0.3 and seen.is_empty():
+			_sense.call("reset")
+		_sense.call("update", TICK)
+		seen.append(_sense.get("activity"))
+	_expect(seen[0] == _activity("ON_FOOT") and seen[1] == _activity("FALL") and seen[2] == _activity("FALL"),
+		"a step down is no fall, off a ledge it is one until the ground (%s)" % [seen])
+	_player.process_mode = Node.PROCESS_MODE_DISABLED
+	_player.set("is_grounded", true)
+	_player.set("air_time", 0.0)
+	_player.set("terrain_service", null)
+	ground.free()
+
+
+## Level ground at 0 for the game's own code to ask about
+func _level_ground() -> Node:
+	var script := GDScript.new()
+	script.source_code = "extends TerrainService\nfunc get_height_at(_at: Vector3) -> float:\n\treturn 0.0\nfunc has_terrain_at(_at: Vector3) -> bool:\n\treturn true\n"
+	script.reload()
+	return script.new()
+
+
+## Under the snow the climber is buried, not carried along any more
+func _check_burial() -> void:
+	var services := root.get_node("ServiceLocator")
+	var avalanches: Node = (load("res://src/systems/avalanche/avalanche_system.gd") as GDScript).new()
+	services.call("register_service", "AvalancheSystem", avalanches)
+	_stand_on(10.0)
+	_player.process_mode = Node.PROCESS_MODE_INHERIT
+	_player.set("current_state", (_enums["PlayerMovementState"] as Dictionary)["CAUGHT"])
+	avalanches.set("buried", true)
+	avalanches.set("burial_depth", 0.6)
+	_sense.call("update", TICK)
+	_expect(_sense.get("activity") == _activity("BURIED") and is_equal_approx(_sense.get("amount"), 0.6), "a buried climber is seen to be buried")
+	avalanches.set("buried", false)
+	_sense.call("update", TICK)
+	_expect(_sense.get("activity") == _activity("BURIED"), "and still is when the air has run out")
+	_player.set("current_state", (_enums["PlayerMovementState"] as Dictionary)["STANDING"])
+	_player.process_mode = Node.PROCESS_MODE_DISABLED
+	services.call("unregister_service", "AvalancheSystem")
+	avalanches.free()
+
+
+# =============================================================================
+# EACH MOVEMENT'S OWN
+# =============================================================================
+
+## Turning, turning back and stopping, at any moment of a stride: the feet step
+## there one after the other, and the climber stays up on them
+func _check_turns() -> void:
+	_player.set("gear_state", _gear_script.call("create_standard_loadout"))
+	for turn: float in [90.0, -90.0, 180.0]:
+		var worst := _change_course(1.7, turn)
+		var name_of_it := "turning back" if turn == 180.0 else "turning %s" % ("left" if turn > 0.0 else "right")
+		_expect(worst.foot < 0.5, "%s: no foot flies (%.2f m in a frame at most)" % [name_of_it, worst.foot])
+		_expect(worst.knee < 0.45, "%s: nor a knee (%.2f m)" % [name_of_it, worst.knee])
+		_expect(worst.hips > 0.62, "%s: and no splits (the hips are %.2f m up at least)" % [name_of_it, worst.hips])
+	var stopping := _change_course(0.0, 0.0)
+	_expect(stopping.foot < 0.3, "stopping: no foot flies (%.2f m in a frame at most)" % stopping.foot)
+	_expect(stopping.body < 0.12, "stopping: nor the climber (%.2f m)" % stopping.body)
+	_check_setting_off_again()
+	_check_no_skating()
+
+
+## A tap on the key: the foot still in the air from the stop goes on from where
+## it is
+func _check_setting_off_again() -> void:
+	var worst := 0.0
+	for pause in range(16, 48, 4):
+		_stand_on(0.0)
+		var velocity := Vector3.ZERO
+		var before: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+		for i in 60 + pause + 40:
+			var walks := i < 60 or i >= 60 + pause
+			velocity = velocity.move_toward(Vector3.FORWARD * 1.7 if walks else Vector3.ZERO, (15.0 if walks else 20.0) * TICK)
+			_step(_activity("ON_FOOT"), 0.0, velocity)
+			for side in 2:
+				var now: Vector3 = _player.global_transform * _sole(side)
+				if i >= 60 + pause:
+					worst = maxf(worst, now.distance_to(before[side]))
+				before[side] = now
+	_expect(worst < 0.2, "setting off again: no foot is thrown ahead (%.2f m in a frame at most)" % worst)
+
+
+## Round a corner no boot stops in the air past the other leg, to be carried along
+## over the snow until its turn comes
+func _check_no_skating() -> void:
+	var longest := 0.0
+	for delta: float in [1.0 / 30.0, 1.0 / 60.0]:
+		for turn: float in [60.0, 90.0, 180.0]:
+			for moment in 12:
+				_stand_on(0.0)
+				var velocity := Vector3.ZERO
+				var progress: Array[float] = [0.0, 0.0]
+				var carried: Array[float] = [0.0, 0.0]
+				var walked := 0.0
+				while walked < 2.0 + moment * 0.08:
+					var yaw := deg_to_rad(turn) if walked >= 1.0 + moment * 0.08 else 0.0
+					velocity = velocity.move_toward(Vector3(-sin(yaw), 0.0, -cos(yaw)) * 1.7, 15.0 * delta)
+					_player.rotation.y = move_toward(_player.rotation.y, yaw, 5.0 * delta)
+					_step(_activity("ON_FOOT"), 0.0, velocity, delta)
+					walked += delta
+					for side in 2:
+						var step: Object = (_animation.get("_activity") as Object).get("steps")[side]
+						var now: float = step.get("progress")
+						var waits: bool = not step.get("down") and now > 0.55 and absf(now - progress[side]) < 0.0005
+						carried[side] = carried[side] + delta if waits else 0.0
+						longest = maxf(longest, carried[side])
+						progress[side] = now
+	_expect(longest < 0.1, "round a corner no boot is carried along over the snow (%.2f s at most)" % longest)
+
+
+## Walk straight on, then at `speed` that many degrees to the left of it, once for
+## each of 13 moments of a stride. The worst there was, in metres: how far an
+## ankle and a knee went in a frame, how far the hips left the climber's own
+## movement in one, and how low they came.
+func _change_course(speed: float, turn: float) -> Dictionary:
+	var delta := 1.0 / 30.0
+	var worst := {"foot": 0.0, "knee": 0.0, "body": 0.0, "hips": INF}
+	for moment in 13:
+		_stand_on(0.0)
+		var velocity := Vector3.ZERO
+		var before: Array[Vector3] = []
+		for i in 60 + moment * 2:
+			# As the controller does it: 15 m/s2 on the way, 20 to a stop, 5 rad/s round
+			var changed := i >= 30 + moment * 2
+			var yaw := deg_to_rad(turn) if changed else 0.0
+			var wanted := Vector3(-sin(yaw), 0.0, -cos(yaw)) * (speed if changed else 1.7)
+			velocity = velocity.move_toward(wanted, (15.0 if wanted != Vector3.ZERO else 20.0) * delta)
+			_player.rotation.y = move_toward(_player.rotation.y, yaw, 5.0 * delta)
+			_step(_activity("ON_FOOT"), 0.0, velocity, delta)
+			var now: Array[Vector3] = []
+			for bone: StringName in [&"LeftFoot", &"RightFoot", &"LeftLowerLeg", &"RightLowerLeg", &"Hips"]:
+				now.append(_player.global_transform * (_rig.call("joint", bone) as Vector3))
+			if i > 20:
+				worst.foot = maxf(worst.foot, maxf(now[0].distance_to(before[0]), now[1].distance_to(before[1])))
+				worst.knee = maxf(worst.knee, maxf(now[2].distance_to(before[2]), now[3].distance_to(before[3])))
+				worst.body = maxf(worst.body, now[4].distance_to(before[4] + velocity * delta))
+				worst.hips = minf(worst.hips, now[4].y)
+			before = now
+	return worst
+
+
+## Over an edge, from 15 degrees onto 60, straight and aslant: the boot that is
+## still up there comes along before the leg folds into the body
+func _check_edge() -> void:
+	var source := GDScript.new()
+	source.source_code = "extends \"res://src/systems/terrain/terrain_service.gd\"\n" \
+			+ "var edge := Vector3.BACK\n" \
+			+ "func has_terrain_at(_at: Vector3) -> bool: return true\n" \
+			+ "func get_height_at(at: Vector3) -> float: return 0.268 * at.z + 1.464 * minf(at.dot(edge) + 2.0 * edge.z, 0.0)\n"
+	source.reload()
+	var terrain: Node = source.new()
+	_player.set("gear_state", _gear_script.call("create_standard_loadout"))
+	var delta := 1.0 / 30.0
+	for aslant: float in [0.0, 60.0]:
+		terrain.set("edge", Vector3.BACK.rotated(Vector3.UP, deg_to_rad(aslant)))
+		var knee_hop := 0.0
+		var foot_up := -INF
+		for moment in 8:
+			_stand_on(15.0)
+			_player.set("terrain_service", terrain)
+			_player.global_position.z = moment * 0.16
+			var before: Array[Vector3] = []
+			while _player.global_position.z > -2.75:
+				_player.global_position.y = terrain.call("get_height_at", _player.global_position - Vector3(0.0, 0.0, 1.5 * delta))
+				_step(_activity("ON_FOOT"), 0.0, Vector3(0.0, 0.0, -1.5), delta)
+				var now: Array[Vector3] = []
+				for bone: StringName in [&"LeftFoot", &"RightFoot", &"LeftLowerLeg", &"RightLowerLeg", &"Hips"]:
+					now.append(_player.global_transform * (_rig.call("joint", bone) as Vector3))
+				if _player.global_position.z < -1.5:
+					knee_hop = maxf(knee_hop, maxf(now[2].distance_to(before[2]), now[3].distance_to(before[3])))
+					foot_up = maxf(foot_up, maxf(now[0].y, now[1].y) - now[4].y)
+				before = now
+		var name_of_it := "over an edge" if aslant == 0.0 else "over an edge aslant"
+		_expect(knee_hop < 0.45, "%s: no knee flies (%.2f m in a frame at most)" % [name_of_it, knee_hop])
+		_expect(foot_up < -0.1, "%s: no foot stays up beside the hips (%.2f m under them at least)" % [name_of_it, -foot_up])
+	_player.set("terrain_service", null)
+	terrain.free()
+
+
+## A replay runs on the mountain as the run left it. Where a snow bridge has gone
+## since, the climber still walks over it; a fall into the slot is one
+func _check_ground_gone() -> void:
+	var source := GDScript.new()
+	source.source_code = "extends TerrainService\n" \
+			+ "func has_terrain_at(_at: Vector3) -> bool: return true\n" \
+			+ "func get_height_at(at: Vector3) -> float: return -5.0 * smoothstep(0.0, 1.3, -at.z)\n"
+	source.reload()
+	var terrain: Node = source.new()
+	_stand_on(0.0)
+	_player.set("gear_state", _gear_script.call("create_standard_loadout"))
+	_player.set("terrain_service", terrain)
+	_player.global_position = Vector3(0.0, 0.0, 1.5)
+	_sense.call("reset")
+	var lowest := INF
+	var foot := INF
+	for i in 180:
+		_step(_activity("ON_FOOT"), 0.0, Vector3(0.0, 0.0, -1.2))
+		if _player.global_position.z < -1.0:
+			lowest = minf(lowest, (_rig.call("joint", &"Hips") as Vector3).y)
+			foot = minf(foot, minf((_rig.call("sole", 0) as Transform3D).origin.y, (_rig.call("sole", 1) as Transform3D).origin.y))
+	_expect(lowest > 0.7 and foot > -0.15, "over a bridge that has gone since, a replay shows them walking (hips %.2f, soles %.2f m at the lowest)" % [lowest, foot])
+	_step(_activity("FALL"), 0.1, Vector3(0.0, -2.0, 0.0))
+	_expect((_sense.get("height") as float) > 4.0, "and falling into the slot that is there (%.1f m to the bottom)" % (_sense.get("height") as float))
+	_player.set("terrain_service", null)
+	terrain.free()
+
+
+## The faces point at the colours there are: after a build with a name more or
+## less, a table or an imported model from before it colours the wrong things
+func _check_colours() -> void:
+	var palette: GDScript = load("res://src/entities/player/climber/climber_palette.gd")
+	var count := (palette.get_script_constant_map()["SLOTS"] as Dictionary).size()
+	var astray: Array[String] = []
+	for shelf: String in ["parts", "props"]:
+		var meshes: Dictionary = _model.get(shelf)
+		for part: StringName in meshes:
+			var points: PackedVector2Array = (meshes[part] as Mesh).surface_get_arrays(0)[Mesh.ARRAY_TEX_UV]
+			for point in points:
+				# (each at the middle of its texel)
+				var texel := point.x * count - 0.5
+				if absf(texel - roundf(texel)) > 0.01 or roundi(texel) < 0 or roundi(texel) >= count:
+					astray.append(part)
+					break
+	_expect(astray.is_empty(), "the model was built with the %d colours of the table (%d parts were not: %s)" \
+			% [count, astray.size(), astray.slice(0, 3)])
+
+
+## A new kind of axe or clothes has to be in every table that goes by the kind
+func _check_tables() -> void:
+	var outfit: Dictionary = (load("res://src/entities/player/climber/climber_outfit.gd") as GDScript).get_script_constant_map()
+	var props: Dictionary = (load("res://src/entities/player/climber/climber_props.gd") as GDScript).get_script_constant_map()
+	var gaps: Array[String] = []
+	for axe: Array in outfit["AXES"]:
+		if not (props["AXE_LENGTHS"] as Dictionary).has(axe[1]):
+			gaps.append("AXE_LENGTHS: %s" % axe[1])
+	for clothes: Array in outfit["CLOTHES"]:
+		for table: String in ["COLOURS", "WATCH_COVERED_BY"]:
+			if not (outfit[table] as Dictionary).has(clothes[1]):
+				gaps.append("%s: %s" % [table, clothes[1]])
+	_expect(gaps.is_empty(), "every axe and set of clothes is in the outfit's tables (missing: %s)" % [gaps])
+
+
+## Crampons go onto the boots one by one, and nowhere else in between: what is
+## neither on a boot nor in the snow nor in the hand is on the pack
+func _check_crampons() -> void:
+	_player.set("gear_state", _gear_script.call("create_standard_loadout"))
+	for on in [true, false]:
+		_stand_on(10.0, "BOOTS" if on else "CRAMPONS")
+		_step(_activity("ON_FOOT"), 0.0, Vector3.ZERO)
+		var lost := 0
+		var back := 0
+		var changes := 0
+		var before := -1
+		for i in 201:
+			_step(_activity("GEAR"), i / 200.0, Vector3.ZERO, 7.0 / 200.0)
+			var worn := 2 if _is_worn(&"crampons") else int(_is_worn(&"left_crampon")) + int(_is_worn(&"right_crampon"))
+			var laid := int(_is_shown(&"gear_crampon_left")) + int(_is_shown(&"gear_crampon_right"))
+			var pair := 2 if _is_shown(&"pack_crampons") or _in_hand().has(&"crampons_stowed") else 0
+			lost += int(worn + laid + pair != 2)
+			var stage := worn if on else 2 - worn
+			changes += int(stage != before)
+			back += int(stage < before)
+			before = stage
+		_expect(lost == 0, "there is one pair of crampons all through putting them %s (%d moments with more or less)" % ["on" if on else "off", lost])
+		_expect(before == 2 and back == 0 and changes == 3, "one boot after the other is done (%d changes, %d back)" % [changes, back])
+		_expect(_is_shown(&"pack_crampons") != on, "crampons that are %s" % ["on are not on the pack" if on else "off are on the pack"])
+
+
+func _is_worn(key: StringName) -> bool:
+	var worn: Dictionary = _model.get("_extras")
+	return worn.has(key) and (worn[key] as Node3D).visible
+
+
+func _is_shown(key: StringName) -> bool:
+	var shown: Dictionary = _model.get("_shown_props")
+	return shown.has(key) and (shown[key] as Node3D).visible
+
+
+## Skis: the hands hold poles, not the axe, also when the climber goes down on
+## them; and a binding torn out leaves the ski boots on
+func _check_skis() -> void:
+	var gear: Resource = _gear_script.call("create_ski_loadout")
+	_player.set("gear_state", gear)
+	_stand_on(15.0, "SKIS")
+	for activity: String in ["SKI", "CRASHED", "LIE"]:
+		for i in 60:
+			_step(_activity(activity), 0.5, Vector3.ZERO)
+		_expect(_in_hand() == [&"pole", &"pole"], "%s on skis: both hands had poles (%s)" % [activity, _in_hand()])
+		_expect(_is_shown(&"pack_axe"), "%s on skis: the axe stays on the pack" % activity)
+	gear.call("damage_item", _enums["GearType"]["SKIS"], 5.0)
+	_player.set("footwear", (_enums["Footwear"] as Dictionary)["BOOTS"])
+	_step(_activity("ON_FOOT"), 0.0, Vector3.ZERO)
+	_expect(not _is_shown(&"left_ski") and not _is_shown(&"pack_ski_left"), "broken skis are gone")
+	_expect((_model.get("_figure_parts") as Array).has(&"boots_ski"), "the ski boots stay on")
+
+
+## Rolling onto the axe and lying on it, no foot is anywhere else all at once
+func _check_roll_over() -> void:
+	_player.set("gear_state", _gear_script.call("create_standard_loadout"))
+	for from: String in ["GLISSADE", "TUMBLE"]:
+		var farthest := 0.0
+		for trial in 12:
+			_stand_on(34.0, "CRAMPONS" if trial % 2 == 0 else "BOOTS")
+			var slope := deg_to_rad(34.0)
+			var velocity := Vector3(0.0, -sin(slope), -cos(slope)) * (5.0 + trial % 4)
+			for i in 60 + 8 * trial:
+				_step(_activity(from), 1.0 if from == "TUMBLE" else 0.2, velocity)
+			var last: Array[Vector3] = [_sole(0), _sole(1)]
+			for i in 66:
+				var over := i < 36
+				_step(_activity("ROLL_OVER" if over else "ARREST"), i / 36.0 if over else 6.0, velocity)
+				for side in 2:
+					var now := _sole(side)
+					# (the first moments still belong to what went before)
+					if i > 10:
+						farthest = maxf(farthest, now.distance_to(last[side]))
+					last[side] = now
+		_expect(farthest < 0.17, "rolling over from a %s, no foot jumps (%.2f m in a frame)" % [from.to_lower(), farthest])
+
+
+## Where a sole is, from where the climber is
+func _sole(side: int) -> Vector3:
+	return _model.transform * (_rig.call("sole", side) as Transform3D).origin
+
+
+## Up to the chest in the debris the head is out of it, deeper it is not
+func _check_buried_head() -> void:
+	_player.set("gear_state", _gear_script.call("create_standard_loadout"))
+	for depth: float in [0.3, 0.6]:
+		_stand_on(0.0, "BOOTS")
+		for i in 90:
+			_step(_activity("BURIED"), depth, Vector3.ZERO)
+		var head: Vector3 = _model.transform * (_rig.call("joint", &"Head") as Vector3)
+		# The climber's node is 0.9 m over the soles then
+		var over := head.y - (depth - 0.9)
+		_expect((over > 0.0) == (depth < 0.5), "%.1f m deep the head is %.2f m over the snow" % [depth, over])
+
+
+## Under the snow the climber's node stands higher than anywhere else (0.9 m over
+## the soles): nothing of that is seen when they are buried or come out again
+func _check_into_the_debris() -> void:
+	_player.set("gear_state", _gear_script.call("create_standard_loadout"))
+	_player.set("terrain_service", _level_ground())
+	for depth: float in [0.3, 0.6]:
+		_stand_on(0.0, "BOOTS")
+		var farthest := 0.0
+		var stride := 0.0
+		var last := 0.0
+		var soles := [Vector3.ZERO, Vector3.ZERO]
+		var before := ""
+		for i in 240:
+			var now := "CARRIED" if i < 60 else ("BURIED" if i < 150 else "ON_FOOT")
+			_player.global_position.y = {"CARRIED": 0.35 - depth * 0.5, "BURIED": 0.9 - depth, "ON_FOOT": 0.1}[now]
+			_step(_activity(now), depth if now != "ON_FOOT" else 0.0, Vector3.ZERO)
+			var head: float = _player.global_position.y + (_model.transform * (_rig.call("joint", &"Head") as Vector3)).y
+			if now != before and i > 0:
+				farthest = maxf(farthest, absf(head - last))
+			for side in 2:
+				var at: Vector3 = _player.global_transform * _sole(side)
+				if i > 0:
+					stride = maxf(stride, at.distance_to(soles[side]))
+				soles[side] = at
+			last = head
+			before = now
+		_expect(farthest < 0.05, "%.1f m deep, the head goes in and out of the snow without a jump (%.2f m)" % [depth, farthest])
+		_expect(stride < 0.15, "and so do the boots (%.2f m in a frame at most)" % stride)
+	(_player.get("terrain_service") as Node).free()
+	_player.set("terrain_service", null)
+
+
+# =============================================================================
+# ROPE WORK
+# =============================================================================
+
+## Whether the rope, the sling or the peg is to be seen
+func _is_drawn(rope_name: String) -> bool:
+	return (_model.get_node(rope_name) as Node3D).visible
+
+
+## Work at an anchor, its amount going from one value to another in some
+## seconds. Returns the furthest a fist went in one frame, seen from the body (m).
+func _build(from: float, to: float, seconds: float) -> float:
+	var furthest := 0.0
+	var frames := roundi(seconds / TICK)
+	for i in frames:
+		var before: Array[Vector3] = [_rig.call("fist", 0).origin, _rig.call("fist", 1).origin]
+		_step(_activity("ANCHOR"), lerpf(from, to, float(i) / frames), Vector3.ZERO)
+		for side in 2:
+			furthest = maxf(furthest, before[side].distance_to(_rig.call("fist", side).origin))
+	return furthest
+
+
+func _begin_anchor() -> void:
+	_stand_on(20.0)
+	_player.set("gear_state", _gear_script.call("create_standard_loadout"))
+	for i in 10:
+		_step(_activity("ON_FOOT"), 0.0, Vector3.ZERO)
+
+
+## What is built is what is there, the hands do not leap from one job to the
+## next, and the rope goes down the slope
+func _check_anchor() -> void:
+	var made: float = _sense_script.get_script_constant_map()["ANCHOR_MADE"]
+	var tested: float = _sense_script.get_script_constant_map()["ANCHOR_TESTED"]
+	_begin_anchor()
+	var furthest := _build(0.0, made, 20.0)
+	_expect(_is_drawn("Peg") and _is_drawn("Sling"), "an anchor that is made can be seen")
+	furthest = maxf(furthest, _build(made, tested, 3.0))
+	furthest = maxf(furthest, _build(tested, 0.99, 8.0))
+	var rope: MeshInstance3D = _model.get_node("Rope")
+	var lies: AABB = rope.global_transform * rope.mesh.get_aabb()
+	_expect(rope.visible and lies.position.z < -4.0 and lies.end.z < 1.5,
+		"the thrown rope lies down the slope, not up it (%.1f m down, %.1f m up)" % [-lies.position.z, lies.end.z])
+	_expect(furthest < 0.2, "and the hands went there without a leap (%.2f m in a frame at most)" % furthest)
+
+	# Given up when it was hardly begun
+	_begin_anchor()
+	_build(0.0, 0.04, 1.5)
+	var seen := false
+	for i in 50:
+		_build(-1.0 + i / 50.0, -0.98 + i / 50.0, 0.1)
+		seen = seen or _is_drawn("Peg") or _is_drawn("Sling")
+	_expect(not seen, "an anchor given up at once was never there")
+
+	# It did not hold
+	_begin_anchor()
+	_build(0.0, made, 12.0)
+	_build(made, tested, 3.0)
+	var highest := 0.0
+	var leap := 0.0
+	for i in 40:
+		leap = maxf(leap, _build(i * 0.004, i * 0.004 + 0.004, 0.1))
+		highest = maxf(highest, _rig.call("joint", &"Hips").y)
+	_expect(highest > 0.85 and leap < 0.2, "after one that did not hold the climber gets up for the next (hips at %.2f m, %.2f m in a frame at most)"
+			% [highest, leap])
+
+
+## A replay is wound from far off to an anchor being built: the rope on the snow is
+## drawn as thick as it is from where the camera is now
+func _check_rope_from_afar() -> void:
+	var made: float = _sense_script.get_script_constant_map()["ANCHOR_MADE"]
+	_begin_anchor()
+	var camera := Camera3D.new()
+	root.add_child(camera)
+	camera.make_current()
+	camera.global_position = _player.global_position + Vector3(0.0, 40.0, 300.0)
+	_build(0.0, made * 0.5, 8.0)
+	var heap: MeshInstance3D = _model.get_node("RopeHeap")
+	var from_afar := heap.mesh.get_aabb().size.y
+	camera.global_position = _player.global_position + Vector3(0.0, 3.0, 6.0)
+	_build(made * 0.5, made * 0.5, 0.1)
+	var from_near := heap.mesh.get_aabb().size.y
+	_expect(heap.visible and from_near < 0.2 and from_afar > from_near * 2.0,
+		"the heap of rope is as thick as it is seen (%.2f m high from afar, %.2f m from near)" % [from_afar, from_near])
+	camera.free()
+
+
+## A rope that sticks is not seen to come down
+func _check_stuck_rope() -> void:
+	var jammed: int = _sense_script.get_script_constant_map()["JAMMED"]
+	for sticks in [false, true]:
+		_stand_on(5.0)
+		_player.set("gear_state", _gear_script.call("create_standard_loadout"))
+		var coiled := false
+		var hung := true
+		for i in 600:
+			_step(_activity("PULL_ROPE"), i / 600.0, Vector3.ZERO, TICK, jammed if sticks else 0)
+			coiled = coiled or &"rope_hank" in _in_hand()
+			var rope: MeshInstance3D = _model.get_node("Rope")
+			hung = hung and rope.visible and (rope.global_transform * rope.mesh.get_aabb()).end.y > 4.0
+		_expect(coiled != sticks and hung == sticks, "a rope that %s" % ("sticks stays up there to the end" if sticks else "comes down is coiled"))
+		# Out of the hands and onto the pack, not in both
+		var twice := 0
+		for i in 60:
+			_step(_activity("ON_FOOT"), 0.0, Vector3.ZERO)
+			twice += int(&"rope_hank" in _in_hand() and _is_shown(&"pack_rope"))
+		_expect(twice == 0 and _is_shown(&"pack_rope"), "and is on the pack once the hands are empty (there twice for %d frames)" % twice)
+
+
+## Turning from a walk to a face, the axe goes from hand to hand without a jump
+func _check_turning_to_climb() -> void:
+	for turn: float in [90.0, 180.0]:
+		var slope := 38.0 if turn < 135.0 else 50.0
+		var down := Vector3(0.0, -tan(deg_to_rad(slope)), -1.0)
+		_stand_on(slope)
+		_player.set("gear_state", _gear_script.call("create_standard_loadout"))
+		var worst := 0.0
+		var before := [Vector3.INF, Vector3.INF]
+		for i in 210:
+			if i < 60:
+				_step(_activity("ON_FOOT"), 0.0, down * 1.2)
+			else:
+				_player.rotation.y = move_toward(_player.rotation.y, deg_to_rad(turn), 2.5 * TICK)
+				_step(_activity("CLIMB"), 0.0, down * 0.3)
+			for side in 2:
+				var hand: Vector3 = _rig.call("joint", [&"LeftHand", &"RightHand"][side])
+				if i > 60:
+					worst = maxf(worst, hand.distance_to(before[side]))
+				before[side] = hand
+		_expect(worst < 0.13, "turning %d degrees to climb, no hand jumps (moved %.3f m in a frame at most)" % [turn, worst])
+
+
+## Up the ice GearAudioManager is what is heard: no steps on the snow above
+func _check_climbing_steps() -> void:
+	var planted := [0]
+	var count := func(_foot: StringName, _surface: int) -> void: planted[0] += 1
+	_animation.connect("footstep_triggered", count)
+	_stand_on(5.0)
+	for i in 600:
+		_step(_activity("CREVASSE"), i / 600.0 * 0.8, Vector3(0.0, 0.25, 0.0))
+	_expect(planted[0] == 0, "no footsteps are heard on a crevasse's wall (%d)" % planted[0])
+	_stand_on(50.0)
+	_player.rotation.y = PI
+	for i in 600:
+		_step(_activity("CLIMB"), 0.0, Vector3(0.0, -tan(deg_to_rad(50.0)), -1.0) * 0.25)
+	_expect(planted[0] >= 4, "but on a face they are (%d in 10 s)" % planted[0])
+	_animation.disconnect("footstep_triggered", count)
+
+
+## On top of a face, where the ground in front is nearly level, the climber
+## stands up instead of holding on to it
+func _check_top_of_a_face() -> void:
+	var script := GDScript.new()
+	script.source_code = "extends \"res://src/systems/terrain/terrain_service.gd\"\n" \
+		+ "func has_terrain_at(_at: Vector3) -> bool:\n\treturn true\n" \
+		+ "func get_height_at(at: Vector3) -> float:\n\treturn at.z * (0.1 if at.z > 0.0 else 1.6)\n"
+	script.reload()
+	var edge: Node = script.new()
+	_stand_on(52.0)
+	_player.set("gear_state", _gear_script.call("create_standard_loadout"))
+	_player.rotation.y = PI
+	_player.set("terrain_service", edge)
+	var over := {}
+	for from_edge: float in [0.1, -1.5]:
+		_player.global_position = Vector3(0.0, float(edge.call("get_height_at", Vector3(0.0, 0.0, from_edge))), from_edge)
+		_sense.call("reset")
+		for i in 180:
+			_step(_activity("CLIMB"), 0.0, Vector3.ZERO)
+		var hips: Vector3 = _rig.call("joint", &"Hips")
+		var soles := 0.0
+		for side in 2:
+			soles += (_rig.call("sole", side) as Transform3D).origin.y * 0.5
+		over[from_edge] = hips.y - soles
+	_player.set("terrain_service", null)
+	edge.free()
+	_expect(over[0.1] > 0.75, "on top of a face the climber stands (hips %.2f m over the soles)" % over[0.1])
+	_expect(over[-1.5] > 0.6, "and hangs on below it (%.2f m)" % over[-1.5])
 
 
 # =============================================================================

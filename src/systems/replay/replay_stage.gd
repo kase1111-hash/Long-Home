@@ -163,7 +163,8 @@ func end() -> void:
 		_animation.end_replay()
 	if is_instance_valid(_effects):
 		_effects.process_mode = _saved.get("effects_process", Node.PROCESS_MODE_INHERIT)
-		_effects.stop()
+		_effects.clear()
+		_effects.set_speed(1.0)
 	var drone: Variant = _saved.get("drone")
 	if is_instance_valid(drone):
 		(drone as Node3D).visible = _saved.get("drone_visible", true)
@@ -201,20 +202,12 @@ func show_frame(a: RecordingService.RecordedFrame, b: RecordingService.RecordedF
 		_snap_camera = true
 	shown_yaw = lerp_angle(a.player_rotation, b.player_rotation, t)
 	shown_time = lerpf(a.timestamp, b.timestamp, t)
-	var nearer := a if t < 0.5 else b
-
-	player.global_position = shown_position
-	player.rotation = Vector3(0.0, shown_yaw, 0.0)
-	player.velocity = a.player_velocity.lerp(b.player_velocity, t)
-	player.smooth_velocity = player.velocity
-	player.footwear = (nearer.footwear if nearer.footwear < GameEnums.Footwear.size() else 0) as GameEnums.Footwear
-	player.current_cell = _terrain.get_cell_at(shown_position)
-	if is_instance_valid(_animation):
-		_animation.show_recorded(nearer.body, nearer.body != Vector3i.ZERO, speed)
-	_set_state(nearer.movement_state)
+	_put_climber(a, b, t, speed)
+	if is_instance_valid(_effects):
+		_effects.set_speed(speed)
 
 	# The drone's own take, when it was filming
-	_drone_fov = nearer.camera_fov
+	_drone_fov = a.camera_fov if t < 0.5 else b.camera_fov
 	if a.camera_fov > 0.0 and b.camera_fov > 0.0:
 		var from := Transform3D(Basis.from_euler(a.camera_rotation), a.camera_position)
 		var to := Transform3D(Basis.from_euler(b.camera_rotation), b.camera_position)
@@ -224,6 +217,44 @@ func show_frame(a: RecordingService.RecordedFrame, b: RecordingService.RecordedF
 	_show_sky(shown_time)
 	if _snap_camera:
 		_place_camera(1.0)
+
+
+## The replay is wound to another moment: the climber's body and the snow in the
+## air have nothing to do with the last one
+func cut() -> void:
+	if is_instance_valid(_animation):
+		_animation.cut()
+	if is_instance_valid(_effects):
+		_effects.clear()
+
+
+## Take the climber's body through a moment on the way to the one to be shown,
+## `seconds` after the last: see ReplayPlayer.seek()
+func run_up(a: RecordingService.RecordedFrame, b: RecordingService.RecordedFrame, t: float, seconds: float) -> void:
+	if not is_open or not is_instance_valid(player) or not is_instance_valid(_animation):
+		return
+	_put_climber(a, b, t, 1.0)
+	_animation.run_up(seconds)
+
+
+## The climber as recorded, a share t of the way from a to b
+func _put_climber(a: RecordingService.RecordedFrame, b: RecordingService.RecordedFrame, t: float, speed: float) -> void:
+	# (into the snow and out of it the node steps up or down in one frame: see
+	# PlayerAnimationController._choose_activity)
+	var buried := int(ClimberSense.Activity.BURIED)
+	if a.player_position.distance_to(b.player_position) > CUT_DISTANCE \
+			or (a.body.x & 0xFF == buried) != (b.body.x & 0xFF == buried):
+		t = 0.0 if t < 0.5 else 1.0
+	var nearer := a if t < 0.5 else b
+	player.global_position = a.player_position.lerp(b.player_position, t)
+	player.rotation = Vector3(0.0, lerp_angle(a.player_rotation, b.player_rotation, t), 0.0)
+	player.velocity = a.player_velocity.lerp(b.player_velocity, t)
+	player.smooth_velocity = player.velocity
+	player.footwear = (nearer.footwear if nearer.footwear < GameEnums.Footwear.size() else 0) as GameEnums.Footwear
+	player.current_cell = _terrain.get_cell_at(player.global_position)
+	if is_instance_valid(_animation):
+		_animation.show_recorded(nearer.body, nearer.condition, speed)
+	_set_state(nearer.movement_state)
 
 
 ## What the climber of a recording had on and with them (null: not recorded)

@@ -242,12 +242,16 @@ time for a given peak.
   a thick one nearly always holds. Afternoon warmth doubles it and cold eases it. Skis (x0.35)
   and lying in a glissade (x0.5) spread the load.
 - **The fall.** A collapse carves a 7 m stretch of the crevasse open, down to the debris below
-  (4-8.5 m), and the climber falls in under real physics. The landing is soft debris, but an
-  injury is likely. It is a `crevasse_fall` incident and costs style.
+  (4-8.5 m), and the climber falls in under real physics. The landing is the bridge's own soft
+  debris, but about half of the falls hurt. The walls hold whoever is down there: no slips or
+  slides. It is a `crevasse_fall` incident and costs style.
 - **Climbing out.** With an axe in hand and crampons on, pushing against a wall front-points out
-  at about 0.22 m/s (real time), at a fatigue cost per metre. Past 85% fatigue the climber can
-  skate back down (`crevasse_slip`). Without axe and crampons there is no way up, and after
-  150 s the run ends in a rescue ("Trapped in a crevasse").
+  at about 0.22 m/s (real time), at a fatigue cost per metre. At the top the climber goes on over
+  the rounded edge, faster the flatter it gets, to the first place 1.4-6 m from the slot where
+  one can stand (or hold on, if there is no such place). When only the other wall leads to one,
+  the climber says so and does not start. Past 85% fatigue the climber can skate back down the
+  wall (`crevasse_slip`), unhurt. Without axe and crampons there is no way up, and after 150 s the
+  run ends in a rescue ("Trapped in a crevasse").
 - **Probing (G).** It needs an axe or ski poles and takes 1.2 s. The shaft reaches 3 m ahead
   and says whether the snow is hollow, and it leaves a dark probe hole. That and the sag are
   all the mountain gives away: nothing is labelled.
@@ -622,10 +626,10 @@ Players don't "level up." They learn:
 
 | System Variable | UI Expression |
 |-----------------|---------------|
-| Fatigue | Breathing audio, camera sway, delayed inputs |
-| Cold exposure | Frost on screen edges, shivering animations |
+| Fatigue | Breathing audio, camera sway, delayed inputs; a hanging head, a heaving chest |
+| Cold exposure | Frost on screen edges, shivering; stiff hands on boots and rope |
 | Hydration | Hand animation clumsiness |
-| Injury | Localized effects |
+| Injury | Localized effects; a hurt leg limps |
 
 **Explicit info only appears when player stops and "checks themselves."**
 
@@ -1269,7 +1273,9 @@ camp at an alpine start (05:00), fresh, climb to the summit, then get home.
 - **Heart.** Heard only above a tension of 0.4, from 84 to 156 beats a minute: a slide that is
   unstable or lost, a fall, being carried or buried. It rises at once and settles over seconds.
   The slide's "warning" cues are this, never a tone: the spec asks for terrain cues only.
-- **Footsteps.** One per animation step. The sound is the surface's, replaced by crampons on ice
+- **Footsteps.** One for every foot the climber's animation puts down, so what is heard is what is
+  seen; up a crevasse's wall and on the rope the sounds follow the metres climbed or let down
+  instead. The sound is the surface's, replaced by crampons on ice
   and firm snow, and overlaid by crampon scrape on rock and scree. A downclimb plants the axe on
   every other step.
 - **Speed.** Slide, ski and air-rush loops rise in level and pitch with speed; the axe-drag loop
@@ -1293,7 +1299,7 @@ The game continuously records run data for post-game analysis and replay.
 
 | Data Type | Frequency | Purpose |
 |-----------|-----------|---------|
-| Player State | 30 fps | Position, velocity, movement state |
+| Player State | 30 fps | Position, velocity, movement state, footwear, what the body was doing and how tired, hurt and cold it was |
 | Camera State | 30 fps | Drone position, shot intent |
 | Events | On occurrence | Slides, falls, rope deployments, decisions |
 | Audio State | Snapshots | For reconstruction |

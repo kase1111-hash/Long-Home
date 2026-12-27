@@ -112,7 +112,8 @@ func lay_over(sense: ClimberSense, out: ClimberPose) -> void:
 ## What is going on, and since when
 func _keep_time(sense: ClimberSense) -> void:
 	var on_foot := sense.activity == ClimberSense.Activity.ON_FOOT
-	var wants_map := sense.is_set(ClimberSense.MAP) and (on_foot or sense.activity == ClimberSense.Activity.REST)
+	var wants_map := sense.is_set(ClimberSense.MAP) and sense.carries(GameEnums.GearType.TOPO_MAP) \
+			and (on_foot or sense.activity == ClimberSense.Activity.REST)
 	var probes := sense.is_set(ClimberSense.PROBING) and on_foot
 	if sense.jumped:
 		_map = 1.0 if wants_map else 0.0

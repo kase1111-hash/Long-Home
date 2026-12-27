@@ -720,6 +720,8 @@ func _step_flows(delta: float) -> void:
 ## The snow has stopped: carve the bed and the debris, settle the visuals
 func _finish_flow(flow: AvalancheFlow) -> void:
 	_apply_terrain([flow])
+	if player.held_by == null:
+		_lift_onto_debris()
 	var visual: AvalancheVisual = _visuals.get(flow.id)
 	if visual != null:
 		visual.settle(flow, terrain_service)
@@ -733,6 +735,23 @@ func _finish_flow(flow: AvalancheFlow) -> void:
 	avalanche_stopped.emit(flow)
 	if flow == caught_flow:
 		_bury()
+
+
+## The debris came to rest where a climber stands who is not in it, or not any
+## more: the ground has risen over them, and they would fall through the mountain
+func _lift_onto_debris() -> void:
+	var pos := player.global_position
+	if not terrain_service.has_terrain_at(pos):
+		return
+	var ground := terrain_service.get_height_at(pos)
+	if pos.y >= ground:
+		return
+	player.global_position.y = ground + 0.1
+	player.velocity.y = maxf(player.velocity.y, 0.0)
+	# The feet were planted on the ground that was there before
+	var body := player.get_node_or_null("AnimationController") as PlayerAnimationController
+	if body != null:
+		body.cut()
 
 
 ## One terrain edit for the beds and the debris of finished flows: the bed
