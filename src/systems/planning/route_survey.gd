@@ -220,6 +220,21 @@ static func match_route(path: PackedVector3Array, routes: Array[GuideRoute], tol
 	return best
 
 
+## The same for the way up of a full route, which is only the part of a line
+## above the high camp
+static func match_climb(path: PackedVector3Array, routes: Array[GuideRoute]) -> GuideRoute:
+	var climbs: Array[GuideRoute] = []
+	var whole: Array[GuideRoute] = []
+	for route in routes:
+		var climb := GuideRoute.new()
+		climb.line = route.get_ascent_line()
+		if _length_xz(path) >= 0.5 * _length_xz(climb.line):
+			climbs.append(climb)
+			whole.append(route)
+	var matched := match_route(path, climbs)
+	return whole[climbs.find(matched)] if matched != null else null
+
+
 ## Fraction of the path (by length, sampled every few metres) within
 ## tolerance of the line (XZ)
 static func share_near(path: PackedVector3Array, line: PackedVector3Array, tolerance: float) -> float:

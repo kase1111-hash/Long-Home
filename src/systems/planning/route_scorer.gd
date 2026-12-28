@@ -201,7 +201,8 @@ static func score_run(run: RunContext, terrain: TerrainService, routes: Array = 
 		var m := RouteMetrics.measure(leg_path, terrain, leg_options)
 		var points := line_points(m.grade_value, m.controlled_vertical)
 		var is_ascent: bool = leg["phase"] == GameEnums.RunPhase.ASCENT
-		var matched := RouteSurvey.match_route(_voluntary_path(leg_path, leg["modes"]), guide)
+		var chosen_path := _voluntary_path(leg_path, leg["modes"])
+		var matched := RouteSurvey.match_climb(chosen_path, guide) if is_ascent else RouteSurvey.match_route(chosen_path, guide)
 		var matched_name := matched.name if matched != null else ""
 		if is_ascent:
 			score.ascent_grade = m.grade
