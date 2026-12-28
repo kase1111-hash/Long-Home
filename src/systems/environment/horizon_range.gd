@@ -55,9 +55,6 @@ const FAR_ROWS: Array[int] = [0, 4, 7, 10]
 const FAR_STRIDE := 8
 const FAR_FROM := 600.0
 
-## All of the rim (_read_rim)
-const EVERYWHERE := Rect2(-1.0e6, -1.0e6, 2.0e6, 2.0e6)
-
 ## The rows go round the corners of the mountain at first and are rounded off from
 ## here on (metres from the rim)
 const ROUND_FROM := 60.0
@@ -282,23 +279,21 @@ func follow_rim(terrain: TerrainService) -> void:
 	if terrain == null or terrain.load_serial != _built_serial or _flanks.is_empty():
 		return
 	# (A vertex leans with its neighbours)
-	var area := terrain.changed_area.grow(1.5 * terrain.grid.cell_size)
-	var inside := Rect2(_rim[0].x, _rim[0].z, 0.0, 0.0).expand(Vector2(_rim[_corners[2]].x, _rim[_corners[2]].z)).grow(-0.01)
-	if inside.encloses(area):
+	var read := _rim_in(terrain.changed_area.grow(1.5 * terrain.grid.cell_size))
+	if read.is_empty():
 		return
 	# (Copies: a packed array is handed on by reference)
 	var old := _rim.duplicate()
 	var old_shares := _rim_shares.duplicate()
 	var old_traits := _rim_traits.duplicate()
 	var old_normals := _rim_normals.duplicate()
-	_read_rim(terrain, area)
-	var pieces := {}
+	_read_rim(terrain, read)
 	# What is to be done again: the changed parts of the rim and a little more to
 	# either side, since the slopes outside lean with their neighbours
 	var count := _rim.size() - 1
 	var again := PackedByteArray()
 	again.resize(count + 1)
-	for i in range(_rim.size()):
+	for i in read:
 		# (Beside an edit a vertex may stay where it is and still lean another
 		# way, and fresh debris on snow is snow of another kind)
 		if _rim[i].y == old[i].y and _rim_normals[i] == old_normals[i] and _rim_shares[i] == old_shares[i] and _rim_traits[i] == old_traits[i]:
@@ -306,10 +301,7 @@ func follow_rim(terrain: TerrainService) -> void:
 		for beside in range(i - _land_stride, i + _land_stride + 1):
 			again[posmod(beside, count)] = 1
 	again[count] = again[0]
-	for piece in range(_flanks.size()):
-		if again.slice(_cuts[piece], _cuts[piece + 1] + 1).count(1) > 0:
-			pieces[piece] = true
-	if pieces.is_empty():
+	if not again.has(1):
 		return
 	# The change dies away over the first few rows
 	for row in range(FLANK_ROWS.size()):
@@ -317,17 +309,33 @@ func follow_rim(terrain: TerrainService) -> void:
 		if part <= 0.0:
 			break
 		var slots := _row_slots[row]
-		for k in range(slots.size()):
-			if again[slots[k]] == 0:
-				continue
+		for k in _marked(slots, again):
 			if row == 0:
 				_points[k] = _rim[slots[k]]
 			else:
 				_points[_row_start[row] + k].y += (_rim[slots[k]].y - old[slots[k]].y) * part
 	_find_normals(FLANK_ROWS.size(), again)
 	_paint_flanks(again)
-	for piece: int in pieces:
-		_dress_flank(piece)
+	for piece in range(_flanks.size()):
+		if again.slice(_cuts[piece], _cuts[piece + 1] + 1).has(1):
+			_dress_flank(piece)
+
+
+## Which of the points of a row belong to rim vertices that are marked with a 1 (all
+## of them where nothing is marked at all)
+static func _marked(slots: PackedInt32Array, marks: PackedByteArray) -> PackedInt32Array:
+	if marks.is_empty():
+		return PackedInt32Array(range(slots.size()))
+	var found := PackedInt32Array()
+	var from := marks.find(1)
+	while from >= 0:
+		var to := marks.find(0, from)
+		if to < 0:
+			to = marks.size()
+		for k in range(slots.bsearch(from), slots.bsearch(to)):
+			found.append(k)
+		from = marks.find(1, to) if to < marks.size() else -1
+	return found
 
 
 ## The haze the far edge melts into takes the colour of the sky behind it
@@ -396,8 +404,29 @@ func _find_middle_line(grid: TerrainGrid) -> void:
 	_first_side = PI * (0.75 if size.y >= size.x else 0.25)
 
 
-## The edge of the terrain, vertex by vertex, exactly as TerrainGenerator draws it
-func _read_rim(terrain: TerrainService, area: Rect2 = EVERYWHERE) -> void:
+## The rim vertices in an area, seen from above
+func _rim_in(area: Rect2) -> PackedInt32Array:
+	var found := PackedInt32Array()
+	for side in range(4):
+		var start := Vector2(_rim[_corners[side]].x, _rim[_corners[side]].z)
+		var end := Vector2(_rim[_corners[side + 1]].x, _rim[_corners[side + 1]].z)
+		var steps := _corners[side + 1] - _corners[side]
+		var way := (end - start) / steps
+		# The area as one sees it from the corner, looking along this side
+		var a := area.position - start
+		var b := area.end - start
+		if a.cross(way) * b.cross(way) > 0.0:
+			continue
+		var near := minf(a.dot(way), b.dot(way)) / way.length_squared()
+		var far := maxf(a.dot(way), b.dot(way)) / way.length_squared()
+		for k in range(maxi(ceili(near), 0), mini(floori(far), steps - 1) + 1):
+			found.append(_corners[side] + k)
+	return found
+
+
+## The edge of the terrain, vertex by vertex, exactly as TerrainGenerator draws it.
+## only: these vertices, in order (without any: all of them)
+func _read_rim(terrain: TerrainService, only: PackedInt32Array = PackedInt32Array()) -> void:
 	var grid := terrain.grid
 	var cell := grid.cell_size
 	var res := grid.chunk_resolution
@@ -411,42 +440,41 @@ func _read_rim(terrain: TerrainService, area: Rect2 = EVERYWHERE) -> void:
 	_rim_normals.resize(count + 1)
 	_rim_slope.resize(count + 1)
 	var heights := grid.heights
+	# Once round, clockwise seen from above, from the corner of least x and z
+	var starts: Array[Vector2i] = [Vector2i(0, 0), Vector2i(width, 0), Vector2i(width, depth), Vector2i(0, depth)]
+	var ways: Array[Vector2i] = [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1)]
 	var into: Array[Vector2i] = [Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1), Vector2i(1, 0)]
-	# Where a chunk is missing the rim goes on level
-	var height := 0.0
-	for side in range(4):
-		var way: Vector2i = [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1)][side]
-		var place: Vector2i = [Vector2i(0, 0), Vector2i(width, 0), Vector2i(width, depth), Vector2i(0, depth)][side]
-		for i in range(_corners[side], _corners[side + 1]):
-			# Once round, clockwise seen from above, from the corner of least x and z
-			var x := place.x
-			var z := place.y
-			place += way
-			if not area.has_point(Vector2(grid.origin.x + x * cell, grid.origin.y + z * cell)):
-				height = _rim[i].y
-				continue
-			var square := Vector2i(mini(x / res, grid.squares.x - 1), mini(z / res, grid.squares.y - 1))
-			if grid.has_square(square):
-				var vertex := _vertex(grid, square, x, z)
-				height = heights[vertex]
-				_rim_normals[i] = Vector3(
-					heights[_vertex(grid, square, x - 1, z)] - heights[_vertex(grid, square, x + 1, z)],
-					2.0 * cell,
-					heights[_vertex(grid, square, x, z - 1)] - heights[_vertex(grid, square, x, z + 1)]
-				).normalized()
-				var inside := into[side] * 8
-				_rim_slope[i] = clampf((height - heights[_vertex(grid, square, x + inside.x, z + inside.y)]) / (8.0 * cell), -1.0, 0.7)
-				# (As it will be drawn when the climber comes there, whether or not
-				# that chunk has been analysed yet)
-				var type := terrain.surface_classifier.surface_at(vertex)
-				_rim_shares[i] = terrain.generator.shares_of(type)
-				_rim_traits[i] = terrain.generator.traits_of(type, height < _snow_line)
-			else:
-				_rim_normals[i] = Vector3.UP
-				_rim_slope[i] = 0.0
-				_rim_shares[i] = Color(1.0, 0.0, 0.0, 0.0)
-				_rim_traits[i] = Vector2.ZERO
-			_rim[i] = Vector3(grid.origin.x + x * cell, height, grid.origin.y + z * cell)
+	var side := 0
+	for i in (PackedInt32Array(range(count)) if only.is_empty() else only):
+		while i >= _corners[side + 1]:
+			side += 1
+		var place := starts[side] + ways[side] * (i - _corners[side])
+		var x := place.x
+		var z := place.y
+		# Where a chunk is missing the rim goes on level
+		var height := _rim[i - 1].y if i > 0 else 0.0
+		var square := Vector2i(mini(x / res, grid.squares.x - 1), mini(z / res, grid.squares.y - 1))
+		if grid.has_square(square):
+			var vertex := _vertex(grid, square, x, z)
+			height = heights[vertex]
+			_rim_normals[i] = Vector3(
+				heights[_vertex(grid, square, x - 1, z)] - heights[_vertex(grid, square, x + 1, z)],
+				2.0 * cell,
+				heights[_vertex(grid, square, x, z - 1)] - heights[_vertex(grid, square, x, z + 1)]
+			).normalized()
+			var inside := into[side] * 8
+			_rim_slope[i] = clampf((height - heights[_vertex(grid, square, x + inside.x, z + inside.y)]) / (8.0 * cell), -1.0, 0.7)
+			# (As it will be drawn when the climber comes there, whether or not
+			# that chunk has been analysed yet)
+			var type := terrain.surface_classifier.surface_at(vertex)
+			_rim_shares[i] = terrain.generator.shares_of(type)
+			_rim_traits[i] = terrain.generator.traits_of(type, height < _snow_line)
+		else:
+			_rim_normals[i] = Vector3.UP
+			_rim_slope[i] = 0.0
+			_rim_shares[i] = Color(1.0, 0.0, 0.0, 0.0)
+			_rim_traits[i] = Vector2.ZERO
+		_rim[i] = Vector3(grid.origin.x + x * cell, height, grid.origin.y + z * cell)
 	_rim[count] = _rim[0]
 	_rim_shares[count] = _rim_shares[0]
 	_rim_traits[count] = _rim_traits[0]
@@ -991,7 +1019,6 @@ static func _join(a: float, b: float, width: float) -> float:
 ## each rim vertex whose points are to be done, the others stay as they are
 func _find_normals(rows: int, only: PackedByteArray = PackedByteArray()) -> void:
 	_normals.resize(_points.size())
-	var everywhere := only.is_empty()
 	for i in range(_rim_normals.size()):
 		_normals[i] = _rim_normals[i]
 	for row in range(1, rows):
@@ -1004,16 +1031,12 @@ func _find_normals(rows: int, only: PackedByteArray = PackedByteArray()) -> void
 			outside = _row_start[row + 1]
 		if inside == outside:
 			outside = at
-		var slots := _row_slots[row]
-		var before := size - 2
-		for k in range(size - 1):
-			if not everywhere and only[slots[k]] == 0:
-				before = k
+		for k in _marked(_row_slots[row], only):
+			if k == size - 1:
 				continue
 			var out := _points[outside + k] - _points[inside + k]
-			var along := _points[at + k + 1] - _points[at + before]
+			var along := _points[at + k + 1] - _points[at + (k - 1 if k > 0 else size - 2)]
 			_normals[at + k] = along.cross(out).normalized()
-			before = k
 		_normals[at + size - 1] = _normals[at]
 
 
@@ -1025,7 +1048,6 @@ func _find_normals(rows: int, only: PackedByteArray = PackedByteArray()) -> void
 ## ground at the rim at first, rock where it is steep and where the wind has
 ## blown it clear, snow elsewhere
 func _paint_flanks(only: PackedByteArray = PackedByteArray()) -> void:
-	var everywhere := only.is_empty()
 	var rows := FLANK_ROWS.size()
 	var count := _row_start[rows - 1] + _row_slots[rows - 1].size()
 	_flank_shares.resize(count)
@@ -1039,10 +1061,8 @@ func _paint_flanks(only: PackedByteArray = PackedByteArray()) -> void:
 		var at := _row_start[row]
 		var slots := _row_slots[row]
 		var away := _row_away[row]
-		for k in range(slots.size()):
+		for k in _marked(slots, only):
 			var i := slots[k]
-			if not everywhere and only[i] == 0:
-				continue
 			var index := at + k
 			if row == 0:
 				_flank_shares[index] = _rim_shares[i]

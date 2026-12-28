@@ -20,6 +20,7 @@ const MOST_TRIANGLES := 60000
 const MOST_DRAWS := 24
 const MOST_READS := 4
 const MOST_BUILD_MS := 300
+const MOST_EDIT_MS := 2.8
 ## What _time_sums() takes on the machine the milliseconds are meant for
 const SUMS_MS := 10.0
 
@@ -854,6 +855,23 @@ func _check_height_edits() -> bool:
 	_terrain.apply_height_deltas(deltas, debris)
 	await process_frame
 	_expect(_check_rim("after debris on the rim"), "rim after debris: checked to the end")
+
+	# It is done within one frame, while somebody rides: what lies elsewhere along
+	# the rim of a long mountain is not gone through (see _check_rebuilding for how
+	# the time is measured)
+	var grid: Object = _terrain.grid
+	var quickest := INF
+	for go in range(6):
+		for z in range(800, 820):
+			grid.heights[z * grid.width] += 0.5 if go % 2 == 0 else -0.5
+		_terrain.changed_area = Rect2(grid.origin + Vector2(0.0, 800.0 * grid.cell_size), Vector2(0.0, 19.0 * grid.cell_size))
+		var sums := _time_sums()
+		var started := Time.get_ticks_usec()
+		_horizon.follow_rim(_terrain)
+		var took := (Time.get_ticks_usec() - started) / 1000.0
+		quickest = minf(quickest, took / ((sums + _time_sums()) * 0.5) * SUMS_MS)
+	_expect(_check_rim("after quick edits"), "rim after quick edits: checked to the end")
+	_expect(quickest < MOST_EDIT_MS, "the flanks follow an edit in at most %.1f ms (%.2f)" % [MOST_EDIT_MS, quickest])
 	return true
 
 
