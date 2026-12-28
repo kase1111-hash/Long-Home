@@ -382,8 +382,12 @@ void fragment() {
 		stone_color *= 1.0 - dark;
 		stone_color = mix(stone_color, soil_color.rgb, growth * 0.4 * is_gravel * clamp(fine.g * 6.6 - 3.0, 0.0, 1.0));
 		stone_color *= 1.0 - 0.4 * wet;
-		float hold = caught * 0.7 * is_gravel + 0.9 * fine.r + 0.6 * middle.b + 0.1 * grain.b - 1.24;
-		float dust = step(0.01, caught) * clamp(hold / max(0.025, px * 0.5), 0.0, 1.0);
+		// Snow stays between the stones sooner than on them. (Where a gap is finer
+		// than a pixel, only as much of it as there is gap, or it would be a row of
+		// white dots)
+		float hold = 0.9 * fine.r + 0.6 * middle.b + 0.1 * grain.b - 1.24;
+		float soft = max(0.025, px * 0.5);
+		float dust = step(0.01, caught) * mix(clamp(hold / soft, 0.0, 1.0), clamp((hold + 0.7 * caught) / soft, 0.0, 1.0), is_gravel);
 		float shown = scree * (1.0 - dust);
 		float lit = 1.0 - 0.4 * beside_snow * (1.0 - dust);
 		albedo += stone_color * (shown * lit);
