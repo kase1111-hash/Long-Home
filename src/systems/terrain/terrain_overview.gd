@@ -236,8 +236,11 @@ func spread_surfaces(area: Rect2i) -> void:
 	var image := Image.create_from_data(width, depth, false, Image.FORMAT_L8, surfaces)
 	image = image.get_region(area)
 	image.resize(area.size.x * STEP, area.size.y * STEP, Image.INTERPOLATE_NEAREST)
-	if area.size == Vector2i(width, depth) and grid.width == width * STEP and grid.depth == depth * STEP:
-		grid.surfaces = image.get_data()
+	if area.size.x == width and grid.width == width * STEP and grid.depth == depth * STEP:
+		var whole := grid.surfaces.slice(0, area.position.y * STEP * grid.width)
+		whole.append_array(image.get_data())
+		whole.append_array(grid.surfaces.slice(area.end.y * STEP * grid.width))
+		grid.surfaces = whole
 	else:
 		# (Squares of an odd number of vertices: the last nodes reach to the edge)
 		var laid := image.get_data()

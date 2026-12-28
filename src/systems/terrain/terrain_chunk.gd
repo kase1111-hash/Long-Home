@@ -58,7 +58,8 @@ var stage: int = Stage.NOTHING
 ## Metres up per metre east and south, and how the ground bends (TerrainGrid)
 var gradients: PackedVector2Array = PackedVector2Array()
 var curvatures: PackedFloat32Array = PackedFloat32Array()
-## Metres to the nearest cliff, and which vertex that is (-1 = none in reach)
+## Metres to the nearest cliff, and which vertex that is (-1 = none in reach).
+## Every cliff within CLIFF_REACH is seen, and of those further away some
 var cliff_distances: PackedFloat32Array = PackedFloat32Array()
 var nearest_cliffs: PackedInt32Array = PackedInt32Array()
 

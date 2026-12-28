@@ -1353,7 +1353,8 @@ func is_near_cliff(world_pos: Vector3, threshold: float = 10.0) -> bool:
 	return has_terrain_at(world_pos) and get_cliff_distance(world_pos) < threshold
 
 
-## Get distance to nearest cliff (metres; 1000 when there is none within 50 m)
+## Get distance to nearest cliff in metres. Cliffs further away than 50 m count
+## as none: then it can be 1000
 func get_cliff_distance(world_pos: Vector3) -> float:
 	var vertex := grid.index_at(world_pos) if grid != null else -1
 	if vertex < 0:

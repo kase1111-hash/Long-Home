@@ -42,6 +42,9 @@ var manifest: Dictionary = {}
 ## unless the generator says where the snow begins
 const ROCK_FRACTION := 0.2
 
+## So many rows of the overview are laid over the grid at a time
+const SPREAD_ROWS := 8
+
 ## What is still to be done, first things first: each is called with a time
 ## (Time.get_ticks_usec) until which it may go on, and says whether it is done
 var _steps: Array[Callable] = []
@@ -208,8 +211,12 @@ func _look_over(until_usec: int) -> bool:
 
 
 ## A first reading of all surfaces, the chunks, and the places that count
-func _spread(_until_usec: int) -> bool:
-	overview.spread_surfaces(Rect2i(0, 0, overview.width, overview.depth))
+func _spread(until_usec: int) -> bool:
+	while _row < overview.depth:
+		overview.spread_surfaces(Rect2i(0, _row, overview.width, SPREAD_ROWS))
+		_row += SPREAD_ROWS
+		if Time.get_ticks_usec() >= until_usec:
+			return false
 	for z in range(grid.squares.y):
 		for x in range(grid.squares.x):
 			var square := Vector2i(x, z)
