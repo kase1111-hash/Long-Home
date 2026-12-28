@@ -110,7 +110,8 @@ const CAUGHT_MIXED := 0.9
 const CAUGHT_BY_SNOW := 0.6
 
 ## Snow at the foot of a wall and on its rim looks like rock with snow on it, or it
-## would climb the wall in white triangles as high as a house. It lies by a wall
+## would climb the wall in white triangles as high as a house, in the 2 m meshes and
+## in those of 4 m that take their place further off. It lies by a wall
 ## where the ground goes up or down to one side by so much (metres per metre), and is
 ## asked only where the ground is as steep as this over both sides (the same, squared)
 const BY_A_WALL := 1.4
@@ -1101,6 +1102,10 @@ func _add_rows(sheet: Sheet, until: int) -> bool:
 				traits[at] = traits_below[kind] if height < snow_line else traits_of[kind]
 				var beside := share_of[kinds[x - half]] + share_of[kinds[x + half]] + share_of[kinds_north[x]] + share_of[kinds_south[x]]
 				shares[at] = share_of[kind] * 0.4 + beside * 0.15
+				if kind <= SurfaceClassifier.SNOW_LAST and dx * dx + dz * dz > MAY_BE_BY_A_WALL:
+					var most := maxf(maxf(absf(here[x - step] - height), absf(here[x + step] - height)), maxf(absf(north[x] - height), absf(south[x] - height)))
+					if most > BY_A_WALL * spacing and not _stays_white(from + x, z):
+						shares[at] = SNOW_BY_A_WALL
 				at += 1
 				x += step
 		else:

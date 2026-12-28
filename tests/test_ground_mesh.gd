@@ -548,6 +548,8 @@ func _check_fine_meshes() -> bool:
 	var seen := {}
 	var looked_at := 0
 	var by_a_wall := 0
+	var by_a_wall_further_off := 0
+	var white_further_off := 0
 	var types: PackedColorArray = _generator._type_shares
 	var snow_line: float = _terrain.surface_classifier.snow_line
 	for coords: Vector2i in _some_chunks():
@@ -559,6 +561,13 @@ func _check_fine_meshes() -> bool:
 		var shape := _shape(tile.area, level)
 		wrong += _wrong_heights(arrays, tile.area, level)
 		bad_aprons += _count_bad_aprons(arrays, shape, _generator.SKIRTS[level])
+		if level == 1:
+			var drawn: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+			for i in range((shape.x + 1) * (shape.y + 1)):
+				var at: Vector2i = tile.area.position * grid.chunk_resolution + 2 * Vector2i(i % (shape.x + 1), i / (shape.x + 1))
+				if grid.surfaces[_vertex(at)] <= _terrain.surface_classifier.SNOW_LAST and _is_by_a_wall(at, 2):
+					by_a_wall_further_off += 1
+					white_further_off += int(not _near(drawn[i], _generator.SNOW_BY_A_WALL))
 		if level == 0:
 			var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
 			var traits: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
@@ -588,23 +597,27 @@ func _check_fine_meshes() -> bool:
 	_expect(off < 0.01, "and so is the ground between them (%.3f m off at worst)" % off)
 	_expect(wrong_shares == 0, "each vertex shows the ground of its place (%d wrong)" % wrong_shares)
 	_expect(by_a_wall > 0, "snow by a wall of rock looks like rock with snow on it, and does not climb the wall (%d places)" % by_a_wall)
+	_expect(by_a_wall_further_off > 0 and white_further_off == 0, "nor does it in the meshes that take over further off (%d of %d places do)" % [white_further_off, by_a_wall_further_off])
 	_expect(bad_traits == 0, "and carries the state it is in (%d wrong)" % bad_traits)
 	_expect(bad_aprons == 0, "the aprons look like the edge they hang from (%d wrong)" % bad_aprons)
 	return true
 
 
 ## Whether the ground goes up or down steeply to one side of this vertex, off the
-## ice and inside the rim of the mountain
-func _is_by_a_wall(at: Vector2i) -> bool:
+## ice and inside the rim of the mountain, in a mesh with a vertex every `step`
+func _is_by_a_wall(at: Vector2i, step: int = 1) -> bool:
 	if at.x <= 0 or at.y <= 0 or at.x >= _terrain.grid.width - 1 or at.y >= _terrain.grid.depth - 1:
 		return false
 	var heights: PackedFloat32Array = _terrain.grid.heights
-	var cell: float = _terrain.grid.cell_size
+	var cell: float = _terrain.grid.cell_size * step
 	var here := heights[_vertex(at)]
-	var west := heights[_vertex(at + Vector2i.LEFT)]
-	var east := heights[_vertex(at + Vector2i.RIGHT)]
-	var north := heights[_vertex(at + Vector2i.UP)]
-	var south := heights[_vertex(at + Vector2i.DOWN)]
+	var rim := Vector2i(_terrain.grid.width - 1, _terrain.grid.depth - 1)
+	var beside := func(way: Vector2i) -> float:
+		return heights[_vertex((at + way * step).clamp(Vector2i.ZERO, rim))]
+	var west: float = beside.call(Vector2i.LEFT)
+	var east: float = beside.call(Vector2i.RIGHT)
+	var north: float = beside.call(Vector2i.UP)
+	var south: float = beside.call(Vector2i.DOWN)
 	var most := maxf(maxf(absf(west - here), absf(east - here)), maxf(absf(north - here), absf(south - here)))
 	return (
 		most > _generator.BY_A_WALL * cell
