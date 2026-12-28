@@ -10,7 +10,7 @@ extends RefCounted
 ## (TerrainChunk) and about the surfaces round it, its ground (generator), what
 ## lies and grows on it (scatter). Both builders have the same functions:
 ## detail_step(coords, budget_us) -> bool, has_detail(coords) and
-## drop_detail(coords); one without them is taken to have everything already.
+## drop_detail(coords).
 
 # =============================================================================
 # CONFIGURATION
@@ -232,16 +232,13 @@ func _make(coords: Vector2i, with_meshes: bool, until: int) -> bool:
 		return false
 	if not with_meshes or _ready.has(coords) or not chunks.has(coords):
 		return true
-	var builders := _builders()
-	if builders.is_empty():
-		return true
 	# At its edges a mesh shows the ground of its neighbours too
 	for z in range(coords.y - 1, coords.y + 2):
 		for x in range(coords.x - 1, coords.x + 2):
 			if not TerrainChunk.work_on(chunks, Vector2i(x, z), TerrainChunk.Stage.SURFACES, classifier, until):
 				return false
 	_begun[coords] = true
-	for builder in builders:
+	for builder in _builders():
 		if builder.call("has_detail", coords):
 			continue
 		var left := until - Time.get_ticks_usec()
@@ -256,11 +253,7 @@ func _make(coords: Vector2i, with_meshes: bool, until: int) -> bool:
 
 ## The builders that make their detail chunk by chunk
 func _builders() -> Array[Object]:
-	var able: Array[Object] = []
-	for builder: Object in [service.generator, service.scatter]:
-		if builder != null and builder.has_method("detail_step"):
-			able.append(builder)
-	return able
+	return [service.generator, service.scatter]
 
 
 ## Has the ground there all its detail?

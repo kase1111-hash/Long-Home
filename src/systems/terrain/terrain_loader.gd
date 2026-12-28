@@ -53,7 +53,7 @@ var _shares: Array[float] = []
 var _done: float = 0.0
 var _row: int = 0
 
-var _maker: Object = null
+var _maker: ProceduralMountainGenerator = null
 var _mountain: MountainDatabase.MountainData = null
 var _layout: Vector2i = Vector2i.ZERO
 var _chunk_size: float = 64.0
@@ -113,8 +113,8 @@ func get_progress() -> float:
 		part = overview.get_progress()
 	elif grid != null and grid.depth > 0:
 		part = float(_row) / float(grid.depth)
-	elif _maker != null and _maker.has_method("get_progress"):
-		part = _maker.call("get_progress")
+	elif _maker != null:
+		part = _maker.get_progress()
 	return minf(_done + _shares[0] * part, 1.0)
 
 
@@ -122,20 +122,15 @@ func get_progress() -> float:
 # THE STEPS
 # =============================================================================
 
-## The heights. In slices when the generator can, otherwise all at once.
+## The heights
 func _generate(until_usec: int) -> bool:
 	if _maker == null:
 		_maker = ProceduralMountainGenerator.new()
-		if _maker.has_method("begin") and _maker.has_method("step"):
-			_maker.call("begin", mountain_id, _mountain, _layout, _chunk_size, _resolution)
-		else:
-			result = _maker.call("generate", mountain_id, _mountain, _layout, _chunk_size, _resolution)
-			_maker = null
-			return true
-	while not _maker.call("step", maxf(float(until_usec - Time.get_ticks_usec()) / 1000.0, 1.0)):
+		_maker.begin(mountain_id, _mountain, _layout, _chunk_size, _resolution)
+	while not _maker.step(maxf(float(until_usec - Time.get_ticks_usec()) / 1000.0, 1.0)):
 		if Time.get_ticks_usec() >= until_usec:
 			return false
-	result = _maker.get("result")
+	result = _maker.result
 	_maker = null
 	return true
 

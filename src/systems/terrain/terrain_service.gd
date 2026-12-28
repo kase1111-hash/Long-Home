@@ -18,8 +18,6 @@ extends Node
 # =============================================================================
 
 signal terrain_loaded(mountain_id: String)
-## TEMPORARY: never sent; TerrainGenerator still listens for it
-signal chunk_loaded(chunk_coords: Vector2i)
 signal terrain_updated()
 ## The ground of a chunk now has all its detail (fine meshes, trees, stones), or
 ## has lost it again. The mountain itself is the same: terrain_updated is only
@@ -256,10 +254,6 @@ func start_loading(mountain_id: String) -> void:
 		return
 	print("[TerrainService] Loading terrain: %s" % mountain_id)
 	_begin([_load_ground, _take_over, _build_ground, _build_scatter, _build_start], [0.55, 0.05, 0.2, 0.15, 0.05], mountain_id)
-	if not generator.has_method("start_mountain") or not scatter.has_method("start_mountain"):
-		# A builder that makes the whole mountain at once has to know all of it
-		_load_steps.insert(1, _know_everything)
-		_load_shares.insert(1, 0.1)
 
 
 func _begin(steps: Array[Callable], shares: Array[float], mountain_id: String) -> void:
@@ -336,14 +330,6 @@ func _load_ground(until: int) -> bool:
 	return _loader.step(until)
 
 
-## Work out every chunk (see start_loading)
-func _know_everything(until: int) -> bool:
-	for coords: Vector2i in _loader.chunks:
-		if not TerrainChunk.work_on(_loader.chunks, coords, TerrainChunk.Stage.ALL, _loader.classifier, until):
-			return false
-	return true
-
-
 ## The ground of the new mountain takes the place of the one from before
 func _take_over(_until: int) -> bool:
 	_half_built = true
@@ -352,8 +338,6 @@ func _take_over(_until: int) -> bool:
 	overview = _loader.overview
 	surface_classifier = _loader.classifier
 	chunks = _loader.chunks
-	for chunk: TerrainChunk in chunks.values():
-		chunk.service = self
 	chunk_size = grid.cell_size * float(grid.chunk_resolution)
 	chunk_resolution = grid.chunk_resolution
 	chunk_count = grid.squares
@@ -386,26 +370,19 @@ func _take_over(_until: int) -> bool:
 	fresh_serial += 1
 
 	# (Before a frame goes by: what they have built stands on the old mountain)
-	for builder: Object in [generator, scatter]:
-		if builder.has_method("start_mountain"):
-			builder.call("start_mountain")
+	generator.start_mountain()
+	scatter.start_mountain()
 	return true
 
 
 ## Meshes and colliders (the generator skips the duplicate rebuild on
 ## terrain_loaded)
 func _build_ground(until: int) -> bool:
-	if not generator.has_method("mountain_step"):
-		generator.rebuild_all()
-		return true
 	return _build(generator, until)
 
 
 ## Trees and boulders, before anyone hears terrain_loaded (maps, anchors)
 func _build_scatter(until: int) -> bool:
-	if not scatter.has_method("mountain_step"):
-		scatter.rebuild(self)
-		return true
 	return _build(scatter, until)
 
 
@@ -703,7 +680,7 @@ func start_undoing() -> void:
 	if not modified:
 		_close_crevasses()
 		return
-	_begin([_undo_ground, _undo_cliffs, _undo_meshes, _undo_scatter], [0.1, 0.1, 0.2, 0.6], current_mountain)
+	_begin([_undo_ground, _undo_cliffs, _undo_meshes], [0.5, 0.2, 0.3], current_mountain)
 	_is_undoing = true
 
 
@@ -741,13 +718,7 @@ func _undo_ground(_until: int) -> bool:
 	_changed(vertices)
 	for coords in _chunks_drawn_round(vertices):
 		_pending_meshes[coords] = true
-
-	# (A scatter that knows where each thing stood at first is quicker than one
-	# that begins anew)
-	if scatter.has_method("undo_changes"):
-		scatter.call("undo_changes")
-	elif scatter.has_method("start_mountain"):
-		scatter.call("start_mountain")
+	scatter.undo_changes()
 	return true
 
 
@@ -762,10 +733,6 @@ func _undo_meshes(until: int) -> bool:
 		if Time.get_ticks_usec() >= until:
 			break
 	return _pending_meshes.is_empty()
-
-
-func _undo_scatter(until: int) -> bool:
-	return scatter.has_method("undo_changes") or _build_scatter(until)
 
 
 func _finish_undoing() -> void:
@@ -1197,25 +1164,6 @@ func get_grid_cell(coords: Vector2i, x: int, z: int) -> TerrainCell:
 	return _cell_of(vertex) if vertex >= 0 else null
 
 
-## TEMPORARY, with the last part of TerrainChunk: all cells of a chunk, [x][z]. The
-## last ones made are kept, for loops that ask the chunk again for every cell.
-var _all_cells: Array[Array] = []
-var _all_cells_of: TerrainChunk = null
-
-func cells_of_chunk(chunk: TerrainChunk) -> Array[Array]:
-	if _all_cells_of == chunk:
-		return _all_cells
-	ensure_analysed(chunk.chunk_coords)
-	_all_cells_of = chunk
-	_all_cells = []
-	for x in range(chunk.resolution):
-		var column: Array = []
-		for z in range(chunk.resolution):
-			column.append(_make_cell(chunk, chunk.first_vertex + z * grid.width + x))
-		_all_cells.append(column)
-	return _all_cells
-
-
 # =============================================================================
 # POSITION QUERIES
 # =============================================================================
@@ -1299,8 +1247,6 @@ func _make_cell(chunk: TerrainChunk, vertex: int) -> TerrainCell:
 
 func _forget_cells() -> void:
 	_cells.clear()
-	_all_cells = []
-	_all_cells_of = null
 
 
 ## Get height at world position (interpolated on the render/collision

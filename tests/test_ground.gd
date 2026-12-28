@@ -101,12 +101,13 @@ func _check_edit_in_parts(terrain: Object) -> bool:
 func _check_searches(terrain: Object) -> bool:
 	var all: Array[Object] = []
 	var in_chunk := {}
+	var side_cells: int = terrain.chunk_resolution
 	for coords in terrain.chunks:
 		in_chunk[coords] = []
-		for column in terrain.chunks[coords].cells:
-			for cell in column:
-				all.append(cell)
-				in_chunk[coords].append(cell)
+		for i in range(side_cells * side_cells):
+			var cell: Object = terrain.get_grid_cell(coords, i / side_cells, i % side_cells)
+			all.append(cell)
+			in_chunk[coords].append(cell)
 	var side: float = terrain.chunk_size
 	var corner: Vector3 = terrain.chunks[terrain.chunks.keys()[terrain.chunks.size() / 2]].world_origin
 	var places := [
