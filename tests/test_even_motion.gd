@@ -398,12 +398,21 @@ func _trembling() -> float:
 # =============================================================================
 
 ## A long snow slope with nothing in the way
+## Looked for all the way down the line, from the first place on
 func _find_run() -> Object:
+	for along in range(SEARCH_AT, _terrain.corridor.size(), int(SEARCH_RADIUS)):
+		var run := _find_run_near(_terrain.corridor[along])
+		if run != null:
+			return run
+	return null
+
+
+func _find_run_near(place: Vector3) -> Object:
 	var snow := [
 		int(_enums.SurfaceType["SNOW_FIRM"]), int(_enums.SurfaceType["SNOW_SOFT"]),
 		int(_enums.SurfaceType["SNOW_PACKED"]),
 	]
-	var cells: Array = _terrain.find_cells(_terrain.corridor[SEARCH_AT], SEARCH_RADIUS, func(cell: Object) -> bool:
+	var cells: Array = _terrain.find_cells(place, SEARCH_RADIUS, func(cell: Object) -> bool:
 		return cell.slope_angle >= 24.0 and cell.slope_angle <= 30.0 \
 			and int(cell.surface_type) in snow and cell.distance_to_cliff > 20.0)
 	for cell in cells:

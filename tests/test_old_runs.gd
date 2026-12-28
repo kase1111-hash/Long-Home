@@ -192,7 +192,7 @@ func _check_files_with_things_missing() -> void:
 		var terrain: Object = _locator.get_service("TerrainService")
 		var ground: float = terrain.get_height_at(player.global_position)
 		_expect(terrain.has_terrain_at(player.global_position) and absf(player.global_position.y - ground) < 2.5, "%s: the climber stands on the mountain" % what)
-		_expect(_flat(player.global_position, terrain.goal_position) > terrain.goal_radius and run.get_descent_progress() < 0.99, "%s: with some of the way to go" % what)
+		_expect(_flat(player.global_position, terrain.goal_position) > terrain.goal_radius * 2.0, "%s: with some of the way to go" % what)
 		await _seconds(0.5)
 		_expect(int(_state_manager.current_state) == int(_enums.GameState["DESCENT"]), "%s: and the day goes on" % what)
 		await _to_the_menu()

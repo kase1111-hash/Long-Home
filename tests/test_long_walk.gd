@@ -24,6 +24,7 @@ var _enums: Node
 var _database: Node
 var _conditions: GDScript
 var _thermometer := GDScript.new()
+var _base_walk_speed := 0.0
 var _failures: Array[String] = []
 var _checks := 0
 
@@ -50,6 +51,9 @@ func _run() -> void:
 	_conditions = load("res://src/core/data/start_conditions.gd")
 	_thermometer.source_code = THERMOMETER
 	_thermometer.reload()
+	var climber: Node = (load("res://src/entities/player/player_controller.gd") as GDScript).new()
+	_base_walk_speed = climber.base_walk_speed
+	climber.free()
 	_database = (load("res://src/data/mountain_database.gd") as GDScript).new()
 	root.add_child(_database)
 
@@ -67,14 +71,15 @@ func _run() -> void:
 # THE WALK
 # =============================================================================
 
-## What each mountain says about itself is what is built
+## What each mountain says about itself (tests/test_stretches.gd has whether it
+## is built like that)
 func _check_lengths() -> void:
 	var before := 0.0
 	for id: String in ["knife_edge", "north_face", "the_couloir", "storm_peak", "long_way_down"]:
 		var mountain: Object = _database.get_mountain(id)
 		var km: float = mountain.get_line_length() / 1000.0
 		_expect(km > before and km > 1.5 and km < 4.0, "%s: %.1f km of line, more than the one before" % [id, km])
-		_expect(mountain.estimated_time > km * 95.0 and mountain.estimated_time < km * 115.0, "and the time on foot goes by it (%.0f min)" % mountain.estimated_time)
+		_expect(mountain.estimated_time > km * 90.0 and mountain.estimated_time < km * 100.0, "and the time on foot goes by it (%.0f min)" % mountain.estimated_time)
 		before = km
 
 
@@ -111,9 +116,8 @@ func _walk(id: String, climb: String, felt: float) -> Dictionary:
 ## on firm snow, in crampons, sure of foot
 func _pace(body: Object, gear: Object, grade: float) -> float:
 	var traction: GDScript = load("res://src/entities/player/traction_model.gd")
-	var base: float = (load("res://src/entities/player/player_controller.gd") as GDScript).get_property_default_value("base_walk_speed")
 	var snow: int = _enums.SurfaceType["SNOW_FIRM"]
-	return base * traction.walk_surface_speed(snow, _enums.Footwear["CRAMPONS"]) * body.get_movement_modifier() \
+	return _base_walk_speed * traction.walk_surface_speed(snow, _enums.Footwear["CRAMPONS"]) * body.get_movement_modifier() \
 		* gear.get_weight_modifier() * lerpf(0.55, 1.0, 0.9) * traction.tobler_factor(grade, 0.0, snow)
 
 

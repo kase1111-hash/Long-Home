@@ -26,7 +26,7 @@ signal collapse_imminent()
 @export_group("Base Rates")
 ## Base fatigue rate per second when moving. A whole mountain is up to forty
 ## minutes on foot: a steady walk down the longest one ends tired, not spent
-@export var base_fatigue_rate: float = 0.00004
+@export var base_fatigue_rate: float = 0.000034
 ## Recovery rate per second when resting
 @export var base_recovery_rate: float = 0.005
 

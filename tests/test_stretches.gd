@@ -207,6 +207,9 @@ func _check_line(id: String, name: String, result: Object) -> void:
 	var steep := _steepness(result, 0, result.grid_depth - 1)
 	_expect(line[0].is_equal_approx(result.start_xz) and line[-1].is_equal_approx(result.goal_xz), "%s: the line leads from the summit to base camp" % name)
 	_expect(absf(result.drop - result.requested_drop) < result.requested_drop * 0.04, "%s: it goes down as far as asked (%.0f m of %.0f)" % [name, result.drop, result.requested_drop])
+	if name == id:
+		var said: float = _database.mountains[id].get_line_length()
+		_expect(absf(line.size() - 1 - said) < said * 0.02, "%s: it is as long as the mountain tells the player (%d m, said %.0f)" % [name, line.size() - 1, said])
 	var allowed := _steepest_allowed(result, GENTLE if difficulty <= 2 else OPEN)
 	var worst := 0.0
 	var too_steep := 0

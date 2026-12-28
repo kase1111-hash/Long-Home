@@ -27,10 +27,10 @@ const LOGBOOK_SIZE := 25
 const FINAL_MOUNTAIN := "long_way_down"
 ## The size of a mountain that does not say its own (MountainData.chunks)
 const DEFAULT_CHUNKS := Vector2i(10, 10)
-## Metres of line for a metre of descent on a mountain without stretches
+## Metres of line for a metre of descent on a mountain that does not say its own
 const PLAIN_LINE_PER_METRE := 2.7
 ## Minutes of the mountain's clock that a kilometre of line takes on foot
-const WALK_MINUTES_PER_KM := 105.0
+const WALK_MINUTES_PER_KM := 95.0
 
 class MountainData:
 	## Unique identifier
@@ -67,6 +67,10 @@ class MountainData:
 	## Metres down from the summit to base camp as built (0: a share of
 	## total_descent, see get_built_descent)
 	var built_descent: float = 0.0
+	## Metres of line from the summit to base camp as built, seen from above
+	## (TerrainService prints it when it lays the line; tests/test_long_walk.gd
+	## holds the two together. 0: PLAIN_LINE_PER_METRE)
+	var built_line: float = 0.0
 	## What the way down is made of, from the summit to base camp (see
 	## _create_stretches; empty: a plain descent)
 	var stretches: Array[Dictionary] = []
@@ -103,10 +107,7 @@ class MountainData:
 
 	## Metres of line from the summit to base camp on it
 	func get_line_length() -> float:
-		var length := 0.0
-		for stretch in stretches:
-			length += float(stretch["length"])
-		return length if length > 0.0 else get_built_descent() * PLAIN_LINE_PER_METRE
+		return built_line if built_line > 0.0 else get_built_descent() * PLAIN_LINE_PER_METRE
 
 	func get_difficulty_name() -> String:
 		match difficulty:
@@ -339,6 +340,7 @@ func _create_builtin_mountains() -> void:
 	knife_edge.total_descent = 800.0
 	knife_edge.chunks = Vector2i(12, 28)
 	knife_edge.built_descent = 600.0
+	knife_edge.built_line = 1690.0
 	knife_edge.difficulty = 1
 	knife_edge.technical_sections = 0
 	knife_edge.primary_terrain = GameEnums.SurfaceType.SNOW_FIRM
@@ -368,6 +370,7 @@ func _create_builtin_mountains() -> void:
 	north_face.total_descent = 1300.0
 	north_face.chunks = Vector2i(12, 34)
 	north_face.built_descent = 780.0
+	north_face.built_line = 2150.0
 	north_face.difficulty = 2
 	north_face.technical_sections = 2
 	north_face.primary_terrain = GameEnums.SurfaceType.SNOW_FIRM
@@ -398,6 +401,7 @@ func _create_builtin_mountains() -> void:
 	couloir.total_descent = 1500.0
 	couloir.chunks = Vector2i(12, 38)
 	couloir.built_descent = 950.0
+	couloir.built_line = 2430.0
 	couloir.difficulty = 3
 	couloir.technical_sections = 4
 	couloir.primary_terrain = GameEnums.SurfaceType.ICE
@@ -428,6 +432,7 @@ func _create_builtin_mountains() -> void:
 	storm_peak.total_descent = 2000.0
 	storm_peak.chunks = Vector2i(12, 46)
 	storm_peak.built_descent = 1130.0
+	storm_peak.built_line = 3060.0
 	storm_peak.difficulty = 4
 	storm_peak.technical_sections = 6
 	storm_peak.primary_terrain = GameEnums.SurfaceType.MIXED
@@ -458,6 +463,7 @@ func _create_builtin_mountains() -> void:
 	long_way.total_descent = 2700.0
 	long_way.chunks = Vector2i(12, 56)
 	long_way.built_descent = 1350.0
+	long_way.built_line = 3860.0
 	long_way.difficulty = 5
 	long_way.technical_sections = 10
 	long_way.primary_terrain = GameEnums.SurfaceType.MIXED

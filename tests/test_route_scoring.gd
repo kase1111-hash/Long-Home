@@ -141,7 +141,9 @@ func _check_survey(id: String) -> void:
 		_expect(absf(pitch_minutes - m.minutes) < 0.5, "%s: %s pitch times add up to the book time" % [id, route.name])
 		var up = route.get_ascent_metrics(terrain)
 		if not up.ascent_blocked:
-			_expect(up.minutes > m.minutes, "%s: %s takes longer up than down (%s vs %s)" % [id, route.name, _metrics.format_minutes(up.minutes), _metrics.format_minutes(m.minutes)])
+			# (metre for metre: the climb is only the part above the high camp)
+			_expect(up.length < m.length * 0.6 and up.minutes / up.length > m.minutes / m.length, "%s: %s takes longer up than down (%.0f m in %s, %.0f m in %s)" % [
+				id, route.name, up.length, _metrics.format_minutes(up.minutes), m.length, _metrics.format_minutes(m.minutes)])
 
 	for i in range(routes.size()):
 		for j in range(i + 1, routes.size()):
