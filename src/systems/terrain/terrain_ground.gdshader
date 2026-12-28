@@ -42,6 +42,8 @@ uniform float bed_height = 3.0;
 uniform vec2 bed_dip = vec2(0.12, 0.05);
 // 0 = nothing grows here, 1 = turf and lichen wherever they find a hold
 uniform float growth : hint_range(0.0, 1.0) = 0.0;
+// The light that comes back to bare rock from the snow round it (EnvironmentVisuals)
+uniform vec3 snow_light = vec3(0.096, 0.154, 0.303);
 // Where the prevailing wind blows to (xz, unit length)
 uniform vec2 wind_direction = vec2(1.0, 0.0);
 
@@ -310,8 +312,12 @@ void fragment() {
 				crack *= 1.0 - turf;
 			}
 			crack *= 1.0 - grit;
-			// On flat rock the snow fills the hollows, and slides off where it is steeper
-			covered = clamp((snow_line + 0.25 * crack - 1.12 - 0.45 * fade(0.76, 0.92, level_ground)) / max(0.025, px * 0.5), 0.0, 1.0);
+			// On flat rock the snow fills the hollows, and slides off where it is steeper.
+			// (It fills the cracks first. One that is finer than a pixel has no more snow
+			// to show than it has room, or it would be a row of white dots)
+			snow_line -= 1.12 + 0.45 * fade(0.76, 0.92, level_ground);
+			float soft = max(0.025, px * 0.5);
+			covered = max(clamp(snow_line / soft, 0.0, 1.0), crack * clamp((snow_line + 0.25) / soft, 0.0, 1.0));
 		}
 
 		float shown = rock * (1.0 - covered);
@@ -521,7 +527,9 @@ void fragment() {
 	// The light of the sky is the same from all sides (EnvironmentVisuals), so rock
 	// in the shade would be one flat dark tone. A wall has light back from the snow
 	// at its foot too, and more of it on one side of a facet than on the other
-	AO = 1.0 + bare_stone * (0.55 * (1.0 - max(normal.y, 0.0)) + 0.25 * dot(normal.xz, vec2(0.8, 0.6)));
+	float to_one_side = 0.25 * dot(normal.xz, vec2(0.8, 0.6));
+	AO = 1.0 + bare_stone * min(to_one_side, 0.0);
+	EMISSION = albedo * snow_light * (bare_stone * (0.55 * (1.0 - max(normal.y, 0.0)) + max(to_one_side, 0.0)));
 	ROUGHNESS = rough;
 	SPECULAR = shine;
 }

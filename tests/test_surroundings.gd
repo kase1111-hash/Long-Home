@@ -700,6 +700,52 @@ func _check_sight() -> bool:
 # WEATHER AND HOUR
 # =============================================================================
 
+## What the snow gives back of the light, how bright the shade is, and that nothing
+## glows in the dark that is only snow in the air
+func _check_light(states: Dictionary) -> void:
+	var weather: Object = _locator.get_service("WeatherService")
+	var clock: Object = _locator.get_service("TimeService")
+	var effects: Node3D = load("res://src/entities/player/surface_effects.gd").new()
+	effects._puff_texture = effects._make_puff_texture()
+	var plume: CPUParticles3D = effects._make_emitter("Plume", 4, 1.0, false, 0.9)
+	var boulders: ShaderMaterial = _terrain.scatter.rings._materials[Vector2i(_terrain.scatter.Kind.BOULDER, 0)]
+	var ground: ShaderMaterial = _terrain.generator.terrain_material
+	var back := {}
+	var plumes := {}
+	var flakes := {}
+	var dimmer := 0.0
+	for hour: float in [12.0, 17.0, 18.0, 0.0]:
+		clock.current_time = hour
+		weather.reset_for_run(states["SNOW"])
+		_visuals.reset_for_run()
+		await process_frame
+		flakes[hour] = _visuals._snow_material.albedo_color.get_luminance()
+		weather.reset_for_run(states["CLEAR"])
+		_visuals.reset_for_run()
+		await process_frame
+		var air: Environment = _visuals.environment
+		var shade: float = _visuals.light_in(air.ambient_light_color) * air.ambient_light_energy
+		# Between the horizon and the sky overhead, as it is with a high sun
+		var up := asin(clampf(_visuals._get_sun_direction().y, -1.0, 1.0))
+		var cloud: float = _visuals._get_cloud_cover(states["CLEAR"])
+		var sky: Dictionary = _visuals._update_sky_and_fog(rad_to_deg(up), cloud, 1.0, states["CLEAR"], 0.0)
+		var plain: Color = (sky["horizon"] as Color).lerp(sky["top"], _visuals.AMBIENT_ZENITH_MIX)
+		var energy := lerpf(_visuals.AMBIENT_ENERGY_NIGHT, _visuals.AMBIENT_ENERGY_DAY, sky["brightness"]) + cloud * 0.15
+		dimmer = maxf(dimmer, absf(1.0 - shade / (_visuals.light_in(plain) * energy)))
+		var light: Vector3 = ground.get_shader_parameter("snow_light")
+		_expect(light == boulders.get_shader_parameter("snow_light"), "at %d o'clock boulders have the same light from the snow as the ground" % hour)
+		back[hour] = Color(light.x, light.y, light.z).get_luminance() / shade
+		effects._tint_self_light(plume, Color(0.94, 0.96, 1.0))
+		plumes[hour] = _visuals.light_in(((plume.mesh as QuadMesh).material as StandardMaterial3D).emission)
+	_expect(dimmer < 0.02, "a low sun makes the shade blue and leaves it as bright as it was (%.0f %% off)" % (100.0 * dimmer))
+	_expect(back[12.0] > 0.9, "at noon the snow gives rock as much light as the sky does (%.2f)" % back[12.0])
+	_expect(back[18.0] < 0.4 and back[0.0] < 0.4, "but little where it lies in the shade itself, or boulders would be as pale as the snow (%.2f in the evening, %.2f at night)" % [back[18.0], back[0.0]])
+	_expect(plumes[12.0] > 0.8 and plumes[18.0] < 0.4 * plumes[12.0] and plumes[0.0] < 0.02 * plumes[12.0], "the spray of a board shines as snow does in the sun, and does not glow in the dark (%.2f, %.2f, %.3f)" % [plumes[12.0], plumes[18.0], plumes[0.0]])
+	_expect(flakes[12.0] > 0.7 and flakes[0.0] < 0.4 * flakes[12.0] and flakes[0.0] > 0.05, "nor do the flakes (%.2f, %.2f at night)" % [flakes[12.0], flakes[0.0]])
+	plume.queue_free()
+	effects.queue_free()
+
+
 func _check_weather() -> bool:
 	var material := _named("Land")[0].material_override as ShaderMaterial
 	var weather: Object = _locator.get_service("WeatherService")
@@ -746,6 +792,7 @@ func _check_weather() -> bool:
 	_expect(dusk.r / dusk.b > 1.4 * noon.r / noon.b, "at dusk it is warm (red to blue %.2f, %.2f at noon)" % [dusk.r / dusk.b, noon.r / noon.b])
 	var shade: Color = shades["CLEAR 18"]
 	_expect(shade.b > 1.15 * shade.r, "but the shade is blue: snow in it does not look like earth (red %.2f, blue %.2f)" % [shade.r, shade.b])
+	await _check_light(states)
 	# The fog itself takes the same colour, but for the blue of clear air
 	weather.reset_for_run(states["STORM"])
 	clock.current_time = 12.0

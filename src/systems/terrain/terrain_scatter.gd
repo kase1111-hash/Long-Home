@@ -298,6 +298,8 @@ var _step_usec: int = 0
 
 var _wind_strength: float = 0.3
 var _wind_direction: Vector2 = Vector2.RIGHT
+## (Under a clear sky at noon, until EnvironmentVisuals says otherwise)
+var _snow_light: Vector3 = Vector3(0.096, 0.154, 0.303)
 var _seed: int = 0
 
 
@@ -320,6 +322,13 @@ func _on_wind_changed(strength: GameEnums.WindStrength, direction: Vector3) -> v
 		_wind_direction = flat.normalized()
 	if rings != null:
 		rings.set_wind(_wind_strength, _wind_direction)
+
+
+## Told by EnvironmentVisuals, and kept here for the next mountain
+func set_snow_light(light: Vector3) -> void:
+	_snow_light = light
+	if rings != null:
+		rings.set_snow_light(light)
 
 
 ## For BrowserHost.rehearse
@@ -363,6 +372,7 @@ func start_mountain() -> void:
 	rings.name = "ScatterMeshes"
 	rings.prepare(MountainPalette.for_mountain(service.current_mountain), snow_amount, _seed, override_directory)
 	rings.set_wind(_wind_strength, _wind_direction)
+	rings.set_snow_light(_snow_light)
 	add_child(rings)
 
 	ground = ScatterGround.new()

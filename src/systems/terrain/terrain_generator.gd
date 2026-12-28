@@ -340,6 +340,13 @@ func _dress_for_mountain(mountain_id: String) -> void:
 	material.set_shader_parameter("wind_direction", Vector2.RIGHT.rotated(turn))
 
 
+## The light that rock has back from the snow round it (EnvironmentVisuals)
+func set_snow_light(light: Vector3) -> void:
+	var material := terrain_material as ShaderMaterial
+	if material != null and material.shader == GROUND_SHADER:
+		material.set_shader_parameter("snow_light", light)
+
+
 ## 0 on the cold giants, 1 on a mild mountain where turf reaches up to the snow
 static func _growth(mountain_id: String) -> float:
 	var temperature := -20.0

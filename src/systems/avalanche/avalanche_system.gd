@@ -1692,7 +1692,7 @@ class AvalancheVisual extends Node3D:
 		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		material.vertex_color_use_as_albedo = true
 		material.albedo_texture = puff
-		material.albedo_color = Color(0.97, 0.98, 1.0, 1.0)
+		material.albedo_color = EnvironmentVisuals.dim(Color(0.97, 0.98, 1.0, 1.0))
 		material.disable_receive_shadows = true
 		material.disable_fog = true
 		quad.material = material

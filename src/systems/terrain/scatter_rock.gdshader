@@ -30,9 +30,10 @@ uniform float snow : hint_range(0.0, 1.0) = 0.5;
 uniform vec3 snow_color = vec3(0.86, 0.87, 0.89);
 uniform float roughness_value = 0.94;
 uniform float specular_value = 0.3;
-// How much light its sides have from the ground round it (1: as much again as from
-// the sky)
-uniform float bounce = 1.3;
+// The light that comes back from the snow round it (EnvironmentVisuals), and how
+// much of it the sides of a block catch
+uniform vec3 snow_light = vec3(0.096, 0.154, 0.303);
+uniform float catches = 1.3;
 // Light that comes through from behind, and a trace that is always there (ice)
 uniform vec3 translucence = vec3(0.0);
 uniform vec3 glow = vec3(0.0);
@@ -156,9 +157,9 @@ void fragment() {
 	// The light of the sky is the same from all sides (EnvironmentVisuals). What
 	// comes back from the ground makes the difference: walls have more of it than
 	// what lies open to the sky, or they would be black against the snow
-	AO = mix(1.0 + bounce * (1.0 - max(facing_up, 0.0)), 1.0, cover);
+	vec3 from_below = snow_light * (catches * (1.0 - max(facing_up, 0.0)));
 	ROUGHNESS = mix(roughness_value, 0.92, cover);
 	SPECULAR = mix(specular_value, 0.25, cover);
 	BACKLIGHT = translucence * (1.0 - cover);
-	EMISSION = glow * (1.0 - cover) * (0.6 + 0.8 * coarse.b);
+	EMISSION = (rock * from_below + glow * (0.6 + 0.8 * coarse.b)) * (1.0 - cover);
 }
