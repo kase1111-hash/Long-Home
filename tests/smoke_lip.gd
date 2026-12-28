@@ -147,17 +147,24 @@ func _check_hop(player: Node3D, terrain: Object) -> void:
 		var line: PackedVector2Array = terrain.procedural_result.corridor
 		var i: int = (stretch.from_index + stretch.to_index) / 2 - 12
 		var way := (line[i + 6] - line[i]).normalized()
+		# (first out of the slide before, and off the ground)
+		player.change_state(_enums.PlayerMovementState["SKIING"])
+		for _i in range(3):
+			_place(player, terrain, line[i])
+			player.velocity = Vector3.ZERO
+			player.global_position.y += 1.0
+			await physics_frame
 		_place(player, terrain, line[i])
 		player.velocity = Vector3(way.x * 6.0, terrain.get_height_at(player.global_position + Vector3(way.x, 0.0, way.y) * 6.0) - terrain.get_height_at(player.global_position), way.y * 6.0).normalized() * 12.0
 		player.global_position.y += 1.0
 		player.look_at(player.global_position + Vector3(way.x, 0.0, way.y), Vector3.UP)
-		player.change_state(_enums.PlayerMovementState["SKIING"])
 		player.ski.heading = Vector3(way.x, 0.0, way.y)
 		player.set_stability(1.0)
 		var blow := [0.0]
 		var landed := func(impact: float) -> void: blow[0] = maxf(blow[0], impact)
 		player.landed.connect(landed)
-		await _seconds(1.2)
+		for _i in range(72):
+			await physics_frame
 		player.landed.disconnect(landed)
 		_expect(blow[0] > 5.0, "a hop where there is no lip comes down as hard as one falls (%.1f m/s)" % blow[0])
 		return
