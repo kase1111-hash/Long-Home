@@ -592,6 +592,14 @@ func _check_clearances(terrain: Object, id: String) -> void:
 			intruders += 1
 	_expect(intruders == 0, "%s: the summit plateau and base camp are kept free (%d intruders)" % [id, intruders])
 
+	var place: Vector3 = load("res://src/systems/high_camp.gd").place_on(terrain)
+	var in_camp := 0
+	for obj in scatter.get_objects_near(place, 20.0):
+		var keep: float = _scatter_script.HIGH_CAMP_CLEARANCE if obj.collider_radius > 0.0 else _scatter_script.HIGH_CAMP_SMALL_CLEARANCE
+		if _edge_distance(obj, _flat(place)) < keep - 0.01:
+			in_camp += 1
+	_expect(in_camp == 0, "%s: nothing stands in the high camp (%d things)" % [id, in_camp])
+
 
 ## Every collider a chunk adds lies wholly inside it, half a gap from its edge, so
 ## that none is too close to one next door that is made later. A trunk or a big

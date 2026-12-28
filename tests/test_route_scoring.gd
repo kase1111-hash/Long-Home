@@ -135,6 +135,32 @@ func _check_survey(id: String) -> void:
 	_expect(normal.metrics.sustained_slope <= WALKABLE_PIECE and normal.metrics.median_slope <= WALKABLE_ROUTE,
 		"%s: the normal route stays walkable (%.1f deg sustained, %.1f in the middle)" % [id, normal.metrics.sustained_slope, normal.metrics.median_slope])
 
+	var climbed = _survey.match_climb(normal.get_ascent_line(), routes)
+	_expect(climbed == normal, "%s: a climb up the normal route is called that (%s)" % [id, climbed.name if climbed != null else "none"])
+
+	# What a plan begins with
+	var proposed: PackedVector3Array = _survey.normal_waypoints(terrain)
+	var apart := 0.0
+	for i in range(mini(proposed.size(), normal.waypoints.size())):
+		apart = maxf(apart, Vector2(proposed[i].x - normal.waypoints[i].x, proposed[i].z - normal.waypoints[i].z).length())
+	_expect(proposed.size() > 2 and proposed.size() == normal.waypoints.size() and apart < 0.1,
+		"%s: a plan begins with the normal route (%d waypoints, the book has %d)" % [id, proposed.size(), normal.waypoints.size()])
+	var conditions: GDScript = load("res://src/core/data/start_conditions.gd")
+	var mountain: Object = _locator.get_service("MountainDatabase").get_mountain(id)
+	var home: float = conditions.arrival_hour(conditions.climb_option(conditions.DEFAULT_CLIMB), mountain) + normal.metrics.minutes / 60.0
+	_expect(home < 18.0, "%s: after a steady climb the normal route ends before dark (%.2f h)" % [id, home])
+
+	# The turnaround of a full route by it, with the pack one has at first
+	var pack: Object = load("res://src/core/data/gear_state.gd").create_standard_loadout()
+	var options := {"has_crampons": pack.has_crampons(), "weight_modifier": pack.get_weight_modifier(), "rope_length": pack.get_rope_length()}
+	var day: Object = conditions.create_for_day(conditions.DEFAULT_CLIMB, conditions.DEFAULT_WEATHER, mountain)
+	day.apply_route_mode(_enums.RouteMode["FULL_ROUTE"])
+	var on_top: float = day.time_of_day + _metrics.measure(normal.get_ascent_line(), terrain, options).minutes / 60.0
+	var down: float = _metrics.measure(normal.line, terrain, options).minutes
+	var latest: float = load("res://src/ui/planning/planning_screen.gd").turnaround_hour(day.calculate_sunset(), down)
+	_expect(latest > on_top + 0.5 and latest + down / 60.0 < day.calculate_sunset() - 1.0,
+		"%s: a full route leaves time to spare before the turnaround (on top %.2f h, turnaround %.2f h, down %.2f h)" % [id, on_top, latest, latest + down / 60.0])
+
 	var names := {}
 	for route in routes:
 		var m = route.metrics

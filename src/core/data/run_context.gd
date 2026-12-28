@@ -318,11 +318,15 @@ func get_descent_progress() -> float:
 
 
 ## Metres come down on this ground. For a run brought over from older ground
-## that is only what came after: its path begins where it was put.
+## that is only what came after: its path begins where it was put. Whoever turned
+## back on the way up has come down from the highest place they got to.
 func get_height_descended() -> float:
 	var from := start_elevation
 	if not is_on_its_own_ground() and not path_history.is_empty():
 		from = path_history[0].y
+	if is_full_route() and not summit_reached:
+		for place in path_history:
+			from = maxf(from, place.y)
 	return from - current_elevation
 
 

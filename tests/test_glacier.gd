@@ -532,6 +532,35 @@ func _check_falls(terrain: Object, system: Object, player: CharacterBody3D) -> v
 	_expect(restless == 0, "and lies where they land (%d go on sliding and falling)" % restless)
 	_expect(refused == 0, "pushing against a wall starts the climb (%d times it does not)" % refused)
 
+	# (too slow a landing to do anything but be felt)
+	var blows: Array[float] = []
+	var listen := func(blow: float) -> void: blows.append(blow)
+	player.landed.connect(listen)
+	for surface in [int(_enums.SurfaceType["SNOW_SOFT"]), ICE]:
+		player.current_cell.surface_type = surface
+		player._on_landed(Vector3.DOWN * 4.0)
+	player.landed.disconnect(listen)
+	_expect(system.is_in_crevasse() and blows.size() == 2 and blows[0] > 0.5 and is_equal_approx(blows[0], blows[1]),
+		"the snow of the bridge breaks the fall close to the wall too (%s of 4 m/s)" % str(blows))
+
+	# Crampons go on only once the skis are off
+	var words: Array[String] = []
+	var hear := func(message: String, _seconds: float) -> void: words.append(message)
+	var bus := root.get_node("EventBus")
+	bus.diegetic_message.connect(hear)
+	player.footwear = _enums.Footwear["SKIS"]
+	player.change_state(_enums.PlayerMovementState["SKIING"])
+	system._told_trapped = false
+	for _f in range(3):
+		await physics_frame
+	bus.diegetic_message.disconnect(hear)
+	player.footwear = _enums.Footwear["CRAMPONS"]
+	player.change_state(_enums.PlayerMovementState["STANDING"])
+	var controls: GDScript = load("res://src/systems/settings/controls_map.gd")
+	var off: String = "(%s)" % controls.prompt("skis_toggle")
+	_expect(words.any(func(message: String) -> bool: return message.contains(off)),
+		"whoever fell in on skis is told how to get them off (%s)" % str(words))
+
 
 ## A spent climber's points skate: they are back at the bottom in a moment, unhurt
 func _check_skating(system: Object, player: CharacterBody3D) -> void:
@@ -543,8 +572,15 @@ func _check_skating(system: Object, player: CharacterBody3D) -> void:
 	var along: Vector2 = slot.direction_at(flat)
 	var floor_height: float = player.global_position.y
 	system.start_climb(slot, flat, Vector2(-along.y, along.x))
+	var bones: GDScript = load("res://src/core/data/injury.gd")
 	player.body_state.injuries.clear()
+	player.body_state.add_injury(bones.new(_enums.InjuryType["FRACTURE"], 0.9, _enums.BodyPart["LEFT_LEG"], 0.0))
 	Input.action_press("move_forward")
+	for _f in range(120):
+		await physics_frame
+	var crawl: float = (player.global_position.y - floor_height) * Engine.physics_ticks_per_second / Engine.time_scale / 120.0
+	_expect(crawl > 0.08, "a broken leg makes the climb out slow, not endless (%.2f m/s)" % crawl)
+	player.body_state.injuries.clear()
 	for _f in range(1500):
 		await physics_frame
 		if system.climb_progress > 0.6:

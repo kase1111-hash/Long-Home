@@ -168,6 +168,17 @@ static func lines(terrain: TerrainService) -> Array[GuideRoute]:
 	return routes
 
 
+## The normal route as waypoints for a plan, known before the book is drawn (none
+## on a mountain that was not built round a line)
+static func normal_waypoints(terrain: TerrainService) -> PackedVector3Array:
+	if terrain == null or terrain.corridor.size() < 3:
+		return PackedVector3Array()
+	var line := PackedVector3Array([terrain.start_position])
+	line.append_array(RouteDrawing.along_corridor(terrain.corridor))
+	line.append(terrain.goal_position)
+	return simplify(line, WAYPOINT_TOLERANCE)
+
+
 ## Forget the guidebook (tests)
 static func clear_cache() -> void:
 	_drawing = null
@@ -189,17 +200,18 @@ static func match_climb(path: PackedVector3Array, routes: Array[GuideRoute]) -> 
 
 
 ## The guidebook line this travelled path follows best, or null (fraction of
-## the path within tolerance must reach min_share)
+## the path within tolerance must reach min_share). Where lines run together it is
+## the first in the book: the normal route before its variants
 static func match_route(path: PackedVector3Array, routes: Array[GuideRoute], tolerance: float = MATCH_TOLERANCE, min_share: float = 0.7) -> GuideRoute:
 	var best: GuideRoute = null
-	var best_share := min_share
+	var best_share := 0.0
 	var path_length := _length_xz(path)
 	for route in routes:
 		# A few metres near both ends is not the line: most of it must be walked
 		if route.metrics != null and path_length < SHARE_WALKED * route.metrics.length:
 			continue
 		var share := share_near(path, route.line, tolerance)
-		if share >= best_share:
+		if share >= min_share and share > best_share:
 			best_share = share
 			best = route
 	return best

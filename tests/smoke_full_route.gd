@@ -67,10 +67,19 @@ func _run() -> void:
 	planning.refresh()
 	await _wait(1)
 	_expect(planning.route_mode == _enums.RouteMode["FULL_ROUTE"], "planning knows it is a full route")
+	_expect(planning.climb_picker.disabled and not planning.climb_picker.text.contains("on top"),
+		"and names no time on top but the plan's own (%s)" % planning.climb_picker.text)
 	_expect(planning.leg_bar != null and planning.leg_bar.visible, "the ascent/descent legs are shown")
 	_expect(planning.get_active_leg() == phases["ASCENT"], "planning starts on the way up")
 	_expect(planning.guide_routes.size() >= 1, "the guidebook lists lines (%d)" % planning.guide_routes.size())
 	_expect(planning.confirm_button.text == "Leave High Camp", "the start button leaves the high camp")
+
+	var on_plan: Object = planning.map_display
+	var way_up: PackedVector3Array = planning.get_planned_route(phases["ASCENT"])
+	var way_down: PackedVector3Array = planning.get_planned_route(phases["DESCENT"])
+	_expect(on_plan.is_copied(phases["ASCENT"]) and way_up.size() > 2 and way_up[0].y < way_up[-1].y
+		and on_plan.is_copied(phases["DESCENT"]) and way_down.size() > way_up.size(),
+		"the plan begins with the normal route, up from the high camp (%d points) and down to base camp (%d)" % [way_up.size(), way_down.size()])
 
 	planning._on_guide_pressed(0)
 	_expect(planning.guide_card.get_child_count() > 3, "reading a line fills its route card")
@@ -204,6 +213,9 @@ func _run() -> void:
 		_expect(not run.summit_reached and run.end_cause.contains("Retreat"), "the retreat is recorded (%s)" % run.end_cause)
 		var retreat_score: Object = run.route_score
 		_expect(retreat_score != null and retreat_score.retreated, "the score knows it was a retreat")
+		var height: float = terrain.get_height_at(part[-1]) - run.high_camp.y
+		_expect(height > 10.0 and absf(run.get_height_descended() - height) < 5.0,
+			"and the way down is counted from where they turned (%.0f m of %.0f m)" % [run.get_height_descended(), height])
 
 	# --- A third that goes on down, past the high camp ---
 	_state_manager.transition_to(int(states["POST_GAME"]))

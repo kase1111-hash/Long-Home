@@ -121,6 +121,10 @@ const SUMMIT_SMALL_CLEARANCE := 9.5
 const BASE_CAMP_CLEARANCE := 16.5
 const BASE_CAMP_SMALL_CLEARANCE := 11.0
 const BASE_CAMP_TREE_CLEARANCE := 19.0
+## Round the high camp (HighCamp) the snow is free up to where a climber sets out,
+## and of small things as far as the tent and its platform reach
+const HIGH_CAMP_CLEARANCE := 8.0
+const HIGH_CAMP_SMALL_CLEARANCE := 3.5
 
 ## Between two colliders there is always room to walk through (metres; the
 ## climber is 0.6 wide)
@@ -375,7 +379,7 @@ func start_mountain() -> void:
 	forest.begin(ground, room)
 	layout = ScatterLayout.new()
 	_next_square = 0
-	_steps = [rings.make_meshes, _grow_noise, ground.measure_route, _begin_layout, layout.step, _plant, _show]
+	_steps = [rings.make_meshes, _look_for_the_high_camp, _grow_noise, ground.measure_route, _begin_layout, layout.step, _plant, _show]
 	_step_usec = Time.get_ticks_usec() - started
 
 	if not service.terrain_updated.is_connected(_on_terrain_updated):
@@ -396,6 +400,12 @@ func mountain_step(budget_us: int) -> bool:
 		return false
 	if forest != null and built_serial != terrain_service.load_serial:
 		_finish()
+	return true
+
+
+## Its place is known before anything else has one
+func _look_for_the_high_camp(_until: int) -> bool:
+	ground.keep_the_high_camp_free(HighCamp.place_on(terrain_service))
 	return true
 
 

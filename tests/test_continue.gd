@@ -372,7 +372,7 @@ func _continue_phase(saves: Node) -> void:
 			kept = kept and incident["type"] == before[i][0] and is_equal_approx(incident["game_time"], before[i][1])
 		else:
 			since.append(incident["type"])
-	var by_chance: bool = since.all(func(type: String) -> bool: return type in ["fall", "avalanche_natural", "serac_fall"])
+	var by_chance: bool = since.all(func(type: String) -> bool: return type in ["fall", "micro_slip", "avalanche_natural", "serac_fall"])
 	_expect(run.decisions.size() == expect["decisions"] and kept and by_chance,
 		"the day's decisions and incidents are the ones made (%d, %d; %s since)" % [run.decisions.size(), before.size(), since])
 	_expect(run.start_conditions.climb_id == expect["climb_id"] and run.start_conditions.weather_id == "front" \

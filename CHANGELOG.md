@@ -50,6 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   menu show the part round you, and the guidebook's card begins with the pitch you are at.
 - The guidebook is drawn while you choose your day, so neither the start nor the end of a run waits
   for it. The day plan says when the book has you home after dark.
+- A plan begins with the normal route already on the map, with its times and its grade. Your first
+  mark starts a line of your own, and Backspace or `X` on a gamepad takes the last mark back.
 - Long routes are scored fairly: height counts up to 1500 m, and a few small slips cost less on a way
   of several kilometres.
 - The weather changes at a pace that fits the longer way down, on the longer mountains you reach the
@@ -77,6 +79,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The replay's camera no longer gets stuck behind a snow bank that rises behind the climber.
 - In a run that was set aside, edges cut out of the snow are still snow when you come back.
 - Trees and boulders far from the climber go down with the ground too when an avalanche takes it.
+- The tent at the high camp stands on free ground, with no boulder in it.
+- Whoever falls through a snow bridge always lands on its snow, close to the wall too, and with a
+  broken leg the climb out goes at a crawl instead of taking minutes for every few metres.
+- Whoever falls into a crevasse on skis or a board is told to take them off before the crampons.
+- Whoever turns back below the summit sees how far they have come down from there.
+- The map check in the pause menu tells the time to the minute, and the daylight left until sunset.
+- The turnaround time of a full route leaves you time to get to the summit on the long mountains too, and
+  the plan says so when a line is too long for one day. The summit has one time there, the plan's own.
 
 ### Added (after play-testing)
 

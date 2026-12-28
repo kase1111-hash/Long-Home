@@ -15,7 +15,7 @@ extends RefCounted
 ##   ControlsMap.fill("{slide_initiate} self-arrest")   # "Space self-arrest", or "A self-arrest"
 ##   ControlsMap.prompt("crampons_toggle")              # "F", or "B"
 ## Besides every action, there are {move}, {look}, {lean} and {steer}, and
-## {choose}, {back} and {page} for the menus.
+## {choose}, {back}, {page} and {erase} for the menus.
 
 enum Device { KEYBOARD, GAMEPAD }
 
@@ -270,6 +270,8 @@ static func fill(text: String) -> String:
 			"page":
 				label = "%s/%s" % [pad_label(JOY_BUTTON_LEFT_SHOULDER, int(settings.get("pad_style"))), pad_label(JOY_BUTTON_RIGHT_SHOULDER, int(settings.get("pad_style")))] \
 					if device == Device.GAMEPAD else "Page Up/Down"
+			"erase":
+				label = pad_label(JOY_BUTTON_X, int(settings.get("pad_style"))) if device == Device.GAMEPAD else "Backspace"
 			"steer":
 				label = "Left stick" if device == Device.GAMEPAD else "%s/%s" % [prompt("move_left"), prompt("move_right")]
 			_:

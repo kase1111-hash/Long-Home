@@ -279,7 +279,9 @@ func _update_in_slot(slot: GlacierField.Crevasse, flat: Vector2, delta: float) -
 	if not (has_axe and points_on):
 		if not _told_trapped:
 			_told_trapped = true
-			if has_axe and player.gear_state.has_crampons():
+			if has_axe and player.gear_state.has_crampons() and player.is_on_skis():
+				player.say("Blue ice on every side. Out of your bindings ({skis_toggle}), crampons on ({crampons_toggle}), then climb.", 5.0)
+			elif has_axe and player.gear_state.has_crampons():
 				player.say("Blue ice on every side. Crampons on ({crampons_toggle}), then climb.", 4.0)
 			else:
 				player.say("Blue ice on every side, and nothing to climb it with. You shout.", 4.0)
@@ -442,7 +444,7 @@ func _update_climb(delta: float) -> void:
 	if player.input_handler.move_input.length() > 0.3:
 		var speed := climb_speed
 		if player.body_state != null:
-			speed *= player.body_state.get_movement_modifier()
+			speed = player.at_least_a_crawl(speed * player.body_state.get_movement_modifier())
 		var on_wall := climb_progress < WALL_SHARE
 		if on_wall:
 			climb_progress = minf(WALL_SHARE, climb_progress + WALL_SHARE * speed * delta / _wall_work)
@@ -633,6 +635,11 @@ func _on_terrain_updated() -> void:
 ## Is the climber down in a crevasse?
 func is_in_crevasse() -> bool:
 	return in_crevasse != null or climbing
+
+
+## Down where a bridge has given way? Its snow lies at the bottom, under the climber
+func is_on_a_fallen_bridge() -> bool:
+	return in_crevasse != null and in_crevasse.bridged
 
 
 ## HUD activity text ("" when nothing crevasse-related is happening)

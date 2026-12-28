@@ -245,8 +245,9 @@ colliders belong to a `ScatterChunk` and exist only where the ground has its det
 `get_objects_near` knows them only there (`ensure_area` first). `scatter.objects` is gathered at every
 reading. Placement is seeded by mountain, step and chunk alone, so a chunk comes out the same whenever
 it is made: never place anything by asking a neighbour's detail (what a chunk adds keeps 0.65 m from
-its edge). `ScatterGround` keeps the line (3.5 m), the forks' direct lines, gates and the landings of
-lips clear; `ScatterRoom` keeps 1.3 m between two colliders.
+its edge). `ScatterGround` keeps the line (3.5 m), the forks' direct lines, gates, the landings of
+lips and the high camp clear (`HighCamp.place_on` goes by the shape of the ground alone, so its place is
+known before anything grows); `ScatterRoom` keeps 1.3 m between two colliders.
 
 Obstacles are on physics layer 3 (`OBSTACLE_LAYER`
 = 4): the player's `collision_mask` is 5 (terrain + obstacles); the camera's rays use 1 only,
@@ -347,7 +348,9 @@ with the movement model (Tobler, `TractionModel.downclimb_speed`, rope set-up/ab
 count by the longest single stretch). `BASE_WALK_SPEED` must equal `PlayerController.base_walk_speed`.
 `RouteSurveyor` prints the map and draws the guidebook a little in every frame, from the moment a
 mountain is loaded: the game reads `RouteSurvey.lines(terrain)` (what is there so far) and
-`is_drawn(terrain)`; `survey(terrain)` does it all at once and is for tests and tools. All maps are
+`is_drawn(terrain)`; `survey(terrain)` does it all at once and is for tests and tools. A plan begins
+with the normal route (`RouteSurvey.normal_waypoints`, `TopoMapDisplay.copy_line`), and the first mark of
+the player's own starts a new line. All maps are
 `MapPane`s with one `world_to_map` / `map_to_world`; draw your own things on a `MapStrip` on its signal
 `drawn`, not `draw`. `RunContext.path_modes` records how each path
 sample was travelled (`GameStateManager` maps movement state + slide control to a travel mode);
