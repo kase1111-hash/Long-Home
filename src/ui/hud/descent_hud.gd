@@ -553,11 +553,7 @@ func _elevation_text(run: RunContext) -> String:
 func _climbed_text(run: RunContext) -> String:
 	if not is_instance_valid(_terrain) or run.start_elevation <= 0.0:
 		return UNKNOWN
-	var top := _terrain.start_position.y
-	var bottom := run.target_elevation
-	if top <= bottom:
-		return UNKNOWN
-	return "%d %%" % roundi(clampf((run.current_elevation - bottom) / (top - bottom), 0.0, 1.0) * 100.0)
+	return "%d %%" % roundi(HighCamp.share_climbed(run, _terrain) * 100.0)
 
 
 ## Full route, on the way up: how far to the top (horizontal)
@@ -585,7 +581,7 @@ func _base_camp_text() -> String:
 	if not _player_ready() or not is_instance_valid(_terrain):
 		return UNKNOWN
 	var goal := _terrain.goal_position
-	if not _terrain.has_terrain_at(goal):
+	if goal == Vector3.ZERO:
 		return UNKNOWN
 	var here := _player.global_position
 	var distance := Vector2(here.x, here.z).distance_to(Vector2(goal.x, goal.z))

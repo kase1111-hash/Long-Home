@@ -34,6 +34,18 @@ const SUN_ENERGY_MAX := 0.8
 
 ## Ambient colour = horizon colour pulled this far toward the zenith colour
 const AMBIENT_ZENITH_MIX := 0.35
+## The same with the sun low: its glow stands over the horizon alone, and what lies
+## in the shade has the blue of the sky overhead, or the snow would look like mud
+const AMBIENT_ZENITH_MIX_LOW := 0.72
+## How far the haze in front of far mountains goes with it
+const HAZE_ZENITH_MIX_LOW := 0.35
+## Rock has light back from the snow round it (terrain_ground.gdshader): as much as
+## the ambient light under a high sun, and this share of that when the snow itself
+## lies in the shade. With more of it the rocks in a dark slope would be as pale as
+## their snow, and nobody would see them coming
+const SNOW_LIGHT_LEAST := 0.2
+## The sun is high when so much of its light at noon falls on level ground
+const HIGH_SUN := 0.6
 ## Ambient energy in full daylight / deep night (night is relatively higher
 ## so moonlit snow still reads as a shape instead of a void)
 const AMBIENT_ENERGY_DAY := 0.45
@@ -104,6 +116,9 @@ const RAIN_FALL_SPEED := 16.0
 const SPINDRIFT_HEIGHT := 0.8
 const SPINDRIFT_BOX_EXTENTS := Vector3(11.0, 0.7, 11.0)
 
+## How light flakes and drops still are at night, against the black sky (dim())
+const FLAKES_LEAST := 0.35
+
 ## Particle buffer sizes; changing CPUParticles3D.amount wipes every live
 ## particle, so they are allocated once and intensity is expressed through
 ## size/alpha (rain is the exception: it has two tiers, see _drive_rainfall)
@@ -125,8 +140,13 @@ const SPINDRIFT_WIND_MIN := 13.0
 const SPINDRIFT_WIND_FULL := 26.0
 const SPINDRIFT_WIND_SMOOTHING := 4.0
 
-## Cloud sheet altitude above the highest terrain
+## Cloud sheet altitude above the highest terrain, and the least and the most it
+## may be above the camera (metres). It fades out a few kilometres away: seen from
+## the foot of a high mountain, a sheet above the summit would leave the sky empty
+## but for a patch overhead
 const CLOUD_ALTITUDE_ABOVE_SUMMIT := 420.0
+const CLOUDS_ABOVE_CAMERA_MIN := 250.0
+const CLOUDS_ABOVE_CAMERA_MAX := 700.0
 
 ## Colours when the sun is well below the horizon
 const NIGHT_TOP := Color(0.010, 0.016, 0.045)
@@ -198,6 +218,12 @@ var horizon: HorizonRange
 var _snow_material: StandardMaterial3D
 var _rain_material: StandardMaterial3D
 var _spindrift_material: StandardMaterial3D
+
+## How light the hour is, as things look on a screen: 1 by day, next to nothing at
+## night. For dim()
+static var light_of_hour := 1.0
+## What the rock was told last of the light from the snow
+var _snow_light := Vector3.ZERO
 
 # =============================================================================
 # SERVICES
@@ -642,7 +668,7 @@ func _on_terrain_service_ready(service: Object) -> void:
 		terrain_service.terrain_loaded.connect(_on_terrain_loaded)
 		terrain_service.terrain_updated.connect(_on_terrain_updated)
 	# The mountain is usually loaded before this node exists
-	if not terrain_service.is_loading and not terrain_service.chunks.is_empty():
+	if terrain_service.is_loaded():
 		_on_terrain_loaded(terrain_service.current_mountain)
 
 
@@ -653,7 +679,10 @@ func _on_terrain_loaded(_mountain_id: String) -> void:
 	var bounds_max := terrain_service.terrain_bounds_max
 	if not is_finite(bounds_min.y) or not is_finite(bounds_max.y):
 		return
-	horizon.build(terrain_service)
+	horizon.start(terrain_service)
+	if not BrowserHost.in_slices:
+		horizon.step(TerrainDetail.NEVER)
+	_snow_light = Vector3.ZERO
 	_cloud_altitude = bounds_max.y + CLOUD_ALTITUDE_ABOVE_SUMMIT
 	_request_refresh()
 
@@ -799,8 +828,12 @@ func _update_sky_and_fog(elevation: float, cloud: float, visibility: float, weat
 		top = GOLDEN_TOP.lerp(DAY_TOP, t)
 		horizon_color = GOLDEN_HORIZON.lerp(DAY_HORIZON, t)
 
+	# How much of the light is that of a low sun
+	var low := 1.0 - smoothstep(6.0, 25.0, elevation)
+
 	# Overall brightness of the sky (keeps overcast/whiteout dark at night)
 	var brightness := clampf((elevation + 6.0) / 20.0, 0.06, 1.0)
+	light_of_hour = brightness
 
 	# --- Weather overlay -----------------------------------------------------
 	top = top.lerp(OVERCAST_TOP * brightness, cloud * 0.85)
@@ -816,7 +849,7 @@ func _update_sky_and_fog(elevation: float, cloud: float, visibility: float, weat
 			horizon_color = horizon_color.lerp(WHITEOUT_TINT * brightness, 0.9)
 
 	# Fog takes the horizon colour and whitens as visibility drops
-	var fog_color := horizon_color.lerp(FOG_WHITE * brightness, 1.0 - visibility)
+	var fog_color := horizon_color.lerp(top, HAZE_ZENITH_MIX_LOW * low).lerp(FOG_WHITE * brightness, 1.0 - visibility)
 
 	# The sky shader paints the sun disc as light colour x energy. When that
 	# is dimmer than the surrounding sky (low sun, storm) it would read as a
@@ -852,8 +885,11 @@ func _update_sky_and_fog(elevation: float, cloud: float, visibility: float, weat
 			ambient *= 1.6
 		GameEnums.WeatherState.WHITEOUT:
 			ambient *= 1.2
-	environment.ambient_light_color = horizon_color.lerp(top, AMBIENT_ZENITH_MIX)
-	environment.ambient_light_energy = ambient
+	# (With the sun low only the colour changes, not how bright it is)
+	var plain := horizon_color.lerp(top, AMBIENT_ZENITH_MIX)
+	environment.ambient_light_color = horizon_color.lerp(top, lerpf(AMBIENT_ZENITH_MIX, AMBIENT_ZENITH_MIX_LOW, low))
+	environment.ambient_light_energy = ambient * light_in(plain) / maxf(light_in(environment.ambient_light_color), 0.0001)
+	_light_the_rock()
 
 	# --- Fog ---------------------------------------------------------------
 	# Exponential mapping: 1.0 -> faint haze, 0.05 -> whiteout
@@ -906,6 +942,35 @@ func _update_sky_and_fog(elevation: float, cloud: float, visibility: float, weat
 		"fog": fog_color,
 		"brightness": brightness,
 	}
+
+
+## How much light a colour stands for. (The renderers reckon in light, not in what
+## a screen is told to show)
+static func light_in(color: Color) -> float:
+	return color.srgb_to_linear().get_luminance()
+
+
+## The colour at this hour of something that is drawn as if it shone by itself:
+## snow that whirls about looks lit by day, and would glow in the dark
+static func dim(color: Color, least: float = 0.0) -> Color:
+	var light := maxf(light_of_hour, least)
+	return Color(color.r * light, color.g * light, color.b * light, color.a)
+
+
+## Tell rock and boulders how much light the snow round them gives back
+func _light_the_rock() -> void:
+	if terrain_service == null:
+		return
+	var on_the_snow := sun_light.light_energy * maxf(sun_light.transform.basis.z.y, 0.0) / (SUN_ENERGY_MAX * HIGH_SUN)
+	var from_all_sides := environment.ambient_light_color.srgb_to_linear() * environment.ambient_light_energy
+	var light := Vector3(from_all_sides.r, from_all_sides.g, from_all_sides.b) * lerpf(SNOW_LIGHT_LEAST, 1.0, minf(on_the_snow, 1.0))
+	if light.is_equal_approx(_snow_light):
+		return
+	_snow_light = light
+	if terrain_service.generator != null:
+		terrain_service.generator.set_snow_light(light)
+	if terrain_service.scatter != null:
+		terrain_service.scatter.set_snow_light(light)
 
 
 func _update_clouds(elevation: float, cloud: float, visibility: float, weather: GameEnums.WeatherState, palette: Dictionary) -> void:
@@ -1046,7 +1111,7 @@ func _drive_snowfall(intensity: float, visibility: float) -> void:
 	# Flakes dull slightly in murk so they do not sparkle against grey
 	var flake_color := Color(0.95, 0.96, 1.0).lerp(Color(0.84, 0.86, 0.90), 1.0 - visibility)
 	flake_color.a = lerpf(0.45, 1.0, intensity)
-	_snow_material.albedo_color = flake_color
+	_snow_material.albedo_color = dim(flake_color, FLAKES_LEAST)
 
 	if not snowfall.emitting:
 		snowfall.emitting = true
@@ -1076,7 +1141,7 @@ func _drive_rainfall(intensity: float, visibility: float) -> void:
 
 	var streak_color := Color(0.82, 0.88, 0.96).lerp(Color(0.74, 0.77, 0.82), 1.0 - visibility)
 	streak_color.a = lerpf(0.35, 0.6, intensity)
-	_rain_material.albedo_color = streak_color
+	_rain_material.albedo_color = dim(streak_color, FLAKES_LEAST)
 
 	if not rainfall.emitting:
 		rainfall.emitting = true
@@ -1102,7 +1167,7 @@ func _drive_spindrift(visibility: float) -> void:
 
 	var grain_color := Color(0.93, 0.95, 1.0).lerp(Color(0.86, 0.88, 0.92), 1.0 - visibility)
 	grain_color.a = lerpf(0.18, 0.42, strength)
-	_spindrift_material.albedo_color = grain_color
+	_spindrift_material.albedo_color = dim(grain_color)
 
 	if not spindrift.emitting:
 		spindrift.emitting = true
@@ -1141,8 +1206,8 @@ func _follow_clouds() -> void:
 	var camera := get_viewport().get_camera_3d()
 	if camera == null:
 		return
-	# Never let the sheet come down onto the camera if the altitude is stale
-	var altitude := maxf(_cloud_altitude, camera.global_position.y + 250.0)
+	var height := camera.global_position.y
+	var altitude := clampf(_cloud_altitude, height + CLOUDS_ABOVE_CAMERA_MIN, height + CLOUDS_ABOVE_CAMERA_MAX)
 	clouds.follow(camera.global_position, altitude)
 
 
@@ -1237,7 +1302,7 @@ func _get_wind_speed() -> float:
 func _has_loose_snow() -> bool:
 	if _precipitation_form == PrecipitationForm.SNOW or _precipitation_form == PrecipitationForm.SLEET:
 		return true
-	if terrain_service == null or terrain_service.chunks.is_empty():
+	if terrain_service == null or not terrain_service.is_loaded():
 		return true
 	var target := _get_follow_target()
 	if target == null or not terrain_service.has_terrain_at(target.global_position):
@@ -1259,7 +1324,7 @@ func _get_air_temperature() -> float:
 
 ## Elevation of the lowest playable terrain, or INF when no terrain is loaded
 func _get_terrain_floor() -> float:
-	if terrain_service != null and not terrain_service.chunks.is_empty():
+	if terrain_service != null and terrain_service.is_loaded():
 		var floor_y := terrain_service.terrain_bounds_min.y
 		if is_finite(floor_y):
 			return floor_y

@@ -224,8 +224,7 @@ func _calculate_surface_state(cell: CellCondition, temp: float) -> GameEnums.Sur
 
 	# Check base terrain (might be rock)
 	if terrain_service:
-		var terrain_cell := terrain_service.get_cell_at(cell.position)
-		if terrain_cell and terrain_cell.surface_type == GameEnums.SurfaceType.ROCK:
+		if terrain_service.get_surface_at(cell.position) == GameEnums.SurfaceType.ROCK:
 			if cell.ice_layer > 0.1:
 				return GameEnums.SurfaceType.ICE  # Iced rock
 			return GameEnums.SurfaceType.ROCK

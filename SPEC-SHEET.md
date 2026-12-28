@@ -197,14 +197,14 @@ own, so a peak always looks the same:
 | Ribs, crags and tors | Rock standing out of the snow, up to tens of metres long, along the fall line |
 | Gullies | Cut into slopes over 30°, between the ribs |
 | Knolls | Rolls and hollows in the open slopes |
-| Outcrops | Low rock (slabs, ledges, bands, tors, spines) up to 2.8 m high, 8-35 m from the route: 26-37 on each mountain |
+| Outcrops | Low rock (slabs, ledges, bands, tors, spines) up to 2.8 m high, no nearer than 8 m to the route: 114-234 on each mountain, two thirds of them within 35 m of it |
 | Wind-cleared patches | Bare rock and loose stones in the snow, from 4.6 m beside the route. They change what the ground is made of, not its height |
 | Drifts | Snow up to 0.9 m high across the prevailing wind, gentle to windward, short and steep to leeward |
 
 - **The route stays.** Within 8 m of the normal route's line the ground is exactly the designed
   one, so its grade, length and time do not change. Up to 14 m from it no landform makes a step
   higher than 1.15 m.
-- **Open slopes stay.** On every mountain at least 55% of the 40 m lines down snow of 28-38° stay
+- **Open slopes stay.** On every mountain at least 40% of the 40 m lines down snow of 28-38° stay
   clear of rock: slides and ski runs still have room.
 - **What it is made of.** Rock that stands in the wind is bare, loose stones gather below it, and
   ice lies in sheets in the hollows. What looks like rock is rock to the boots as well. About a
@@ -213,12 +213,16 @@ own, so a peak always looks the same:
   rock with snow on its ledges, scree, blue ice with cracks, wind-carved snow and avalanche debris.
   Each peak has rock of its own (`MountainPalette`).
 - **Old runs.** `TerrainService.GROUND_SHAPE` is the number of the shape. A run set aside on
-  another shape goes on from the nearest good footing, without what had slid or opened there.
+  another shape goes on as far down the new route as it was down the old one, on good footing and
+  without what had slid or opened there (`OldGround`). Its path, plan and replay begin there, and it
+  sets no records.
 
 ### Trees and Boulders (implemented)
 
-`TerrainScatter` dresses every mountain after it loads, always the same for the same peak, from
-the analysed terrain cells: 9,000-13,000 things on each.
+`TerrainScatter` dresses every mountain, always the same for the same peak. Trees, shrubs, séracs
+and the big blocks are there for the whole mountain once it is loaded: 8,400-10,800 things on each.
+Smaller boulders, stones, logs and grass are laid out near the climber, chunk by chunk, and cleared
+away behind them.
 
 | Object | Where | Rule |
 |--------|-------|------|
@@ -231,8 +235,8 @@ the analysed terrain cells: 9,000-13,000 things on each.
 
 - **No bare view.** The view from the route is looked at every 10 m, each quarter of it (ahead,
   behind, either side) for itself, and filled where it lacks rock or trees.
-- **Treeline from climate.** The last trees stand at 93% of the elevation range on a mild peak
-  (The Knife Edge, -5 °C) and at 50% on a cold giant (The Long Way Down, -25 °C). The colder the
+- **Treeline from climate.** The last trees stand at 58% of the elevation range on a mild peak
+  (The Knife Edge, -5 °C) and at 33% on a cold giant (The Long Way Down, -25 °C). The colder the
   peak, the more snow on the branches. Snow steeper than about 28° stays nearly free of trees.
 - **Kept clear.** Nothing with a collider stands within 3.5 m of the route's line, 12 m of the
   summit or 16.5 m of the middle of base camp. Between two colliders there are always 1.3 m to
@@ -263,10 +267,11 @@ the analysed terrain cells: 9,000-13,000 things on each.
 
 ### Beyond the Edge of the Map (implemented)
 
-The mountains are 640 m squares. `HorizonRange` carries the land on from the rim, vertex by
-vertex, out to about 3.5 km: the mountain's own flanks and ridges, a valley 330 m below the lowest
-ground with forests, meadows and a frozen lake, and 23-25 massifs of the range in three depths.
-It is only to look at: at most 60,000 triangles and 10 draw calls, no colliders and no shadows.
+The mountains are 768 m wide and 1.8 to 3.6 km long. `HorizonRange` carries the land on from the rim,
+vertex by vertex: the mountain's own flanks and ridges, a valley 330 m below the lowest ground, rising
+beside the mountain by 0.65 of its height, with forests, meadows and a frozen lake, and 24-32 massifs
+of the range in three depths. It is only to look at: at most 60,000 triangles from any one place and 24
+draw calls all round, no colliders and no shadows.
 
 - **Weather.** On a clear day the air is clear for kilometres. Haze takes the colour of the sky,
   and snowfall, storm and whiteout swallow the ranges.
@@ -277,12 +282,13 @@ It is only to look at: at most 60,000 triangles and 10 draw calls, no colliders 
 
 | Detail | Triangles in the heaviest views | Draw calls | The sun's shadow map (Compatibility) |
 |--------|---------------------------------|------------|--------------------------------------|
-| High   | about 375,000 | 200 | 4096 dots over 180 m |
-| Medium | about 315,000 | 175 | 2048 dots over 110 m |
-| Low    | about 270,000 | 170 | 1024 dots over 60 m |
+| High   | about 565,000 | 210 | 4096 dots over 180 m |
+| Medium | about 455,000 | 180 | 2048 dots over 110 m |
+| Low    | about 380,000 | 155 | 1024 dots over 60 m |
 
-These are the browser's figures, shadow map and picture together. The desktop draws a pass for the
-depth alone as well.
+These are the browser's figures, shadow map and picture together, in the middle of a forest or at its
+gates; over open ground it is 200,000 to 460,000 at High. The desktop draws a pass for the depth
+alone as well.
 
 - **The ground.** One shader draws beds, blocks, cracks, stones and plates of ice as irregular
   cells. A pixel works out only the kinds of ground that lie there. Two small pictures made at the
@@ -306,16 +312,22 @@ depth alone as well.
 
 ### Glaciers and Crevasses (implemented)
 
-Every peak but The Knife Edge carries a glacier in the flank beside the normal route, sized by
-the mountain (`glacier_extent`: Couloir 0.3, North Face 0.45, Storm Peak 0.65, Long Way Down 0.9;
-about 235-400 m long, 15-41 crevasses). It is generated with the terrain and is the same every
-time for a given peak.
+Every peak but The Knife Edge has a glacier as one stretch of its way down: the normal route goes
+over it from its head to its snout, winding through the openings between rows of crevasses. It is
+generated with the terrain and is the same every time for a given peak.
+
+| Peak | Metres of the mountain | Metres of route on the ice | Crevasses (bridged) |
+|------|------------------------|----------------------------|---------------------|
+| The Couloir | 176 | 196 | 25 (11) |
+| North Face | 316 | 363 | 50 (21) |
+| Storm Peak | 382 | 441 | 68 (30) |
+| The Long Way Down | 486 | 558 | 93 (41) |
 
 | Feature | What it is | How it plays |
 |---------|------------|--------------|
-| Ice surface | A smooth tongue flowing down the fall line; the rock steps become icefalls | Bare ICE below the equilibrium line (45% of the way from head to snout), snow above; ICE anywhere steeper than 40° |
+| Ice surface | A smooth tongue flowing down the fall line; where it steepens it is an icefall | Bare ICE below the equilibrium line (45% of the way from head to snout), snow above; ICE anywhere steeper than 40° |
 | Lateral moraines | Rubble ridges up to ~3.5 m along the edges | Scree underfoot; no trees on the ice |
-| Transverse crevasses | Rows across the glacier, dense in the icefalls | Open slots cut into the terrain, or hidden under a snow bridge |
+| Transverse crevasses | Rows across the glacier that shut it from one side by turns, and shorter ones between the rows | Open slots cut into the terrain, or hidden under a snow bridge |
 | Marginal crevasses | Chevrons angled up-glacier from the edges | As above |
 | Bergschrund | The wide gap (2-3.4 m) at the head where the ice leaves the face | Open, or more often bridged over |
 
@@ -341,9 +353,9 @@ time for a given peak.
 - **Planning.** The topo map shades the glacier pale blue and draws the open crevasses (not the
   hidden ones). The guidebook adds 0.5-1.0 to a line's grade when it crosses more than 40 m of
   glacier, walks it at 85% pace in the book time, and notes "crosses the glacier (probe ahead)".
-  The route card asks for an axe to probe. The normal route keeps at least 18 m off the
-  crevasses, and the survey charges every line extra for an icefall (glacier steeper than 30°),
-  so the guidebook goes round them.
+  The route card asks for an axe to probe. The normal route keeps at least 5 m from the edge of any
+  open crevasse and 3 m from a hidden one, and the survey charges every line extra for an icefall
+  (glacier steeper than 30°).
 
 ### Avalanches (implemented)
 
@@ -374,11 +386,11 @@ anchoring.
 
 | Trigger | Rate |
 |---------|------|
-| A person on an unstable slope | `0.012/s × instability² × load` (walking 1.0, kicking steps 1.1, skiing 0.8, glissading 0.7, standing 0.3) |
+| A person on an unstable slope | `(0.0004 per metre crossed + 0.0001/s) × instability² × load` (kicking steps 1.1, skiing 0.8, glissading 0.7, all else 1.0) |
 | A crash or hard landing | A one-off chance of up to half the instability |
-| Whumpf / shooting cracks | `0.035/s × slab instability² × load`; a collapse can release a steep slope within 25 m |
-| Natural | 0 / 0.15 / 0.8 / 3 / 8 per game hour from Low to Very High, plus warmth |
-| Serac | 0.6 per game hour from the icefalls, scaled by warmth |
+| Whumpf / shooting cracks | `(0.002 per metre crossed + 0.0005/s) × slab instability² × load`; a collapse can release a steep slope within 25 m |
+| Natural | 0 / 0.15 / 0.8 / 3 / 8 per game hour from Low to Very High, plus warmth, within 400 m of the climber |
+| Serac | 0.6 per game hour from the icefalls within 400 m of the climber, scaled by warmth |
 
 **The flow.** Snow parcels run over the heightfield under Voellmy-Salm friction
 (`a = g(sin θ − μ cos θ) − g v² / (ξ h)`).
@@ -1260,9 +1272,9 @@ guidebook uses:
 
 | Factor | Rule |
 |--------|------|
-| Line points | 100 × 1.22^grade × (vertical under control / 300 m)^0.8, per leg |
+| Line points | 100 × 1.22^grade × (vertical under control / 300 m)^0.8, up to 1500 m, per leg |
 | Outcome | clean ×1.0, injured ×0.6, bivy ×0.35, rescue ×0.1, fatality ×0 |
-| Style | starts at 1.0, minus each incident (fall −0.10, uncontrolled slide −0.08, self-arrest −0.03, anchor failure −0.10 …), capped per type, floor 0.4: Clean / Tidy / Scrappy / Epic |
+| Style | starts at 1.0, minus each incident (fall −0.10, uncontrolled slide −0.08, self-arrest −0.03, anchor failure −0.10 …), capped per type, floor 0.4: Clean / Tidy / Scrappy / Epic. On a way longer than 800 m each costs less in proportion; the first of the grave ones (−0.15 and more) always counts in full |
 | Pace | 1 + 0.5 ln(book time / time taken), 0.75-1.25, against the book time of the same line for your pack |
 | Plan | 0.9 + 0.2 × share of the path within 25 m of the planned line |
 | On-sight | ×1.10 for a return on your first visit to the mountain |
@@ -1272,7 +1284,7 @@ guidebook uses:
 on the rope, gliding, out of control). Ground crossed out of control (a fall, a tumbling slide)
 or by a teleport earns no difficulty, and only abseils actually made count as abseils, so falling
 down a cliff band never scores as a hard route. The scorer names the guidebook line followed
-(most of the path within 20 m of it) and ticks it off in the logbook.
+(most of the path within 30 m of it) and ticks it off in the logbook.
 
 **Logbook.** Each mountain keeps its best descent score, its best full-route score and the last
 25 entries (line, grade, style, time, score). The resolution screen shows the line, style and
@@ -1280,15 +1292,17 @@ score; the post-game screen shows the breakdown.
 
 ### Full Route (unlock)
 
-Come down **The Long Way Down** alive and the *full route* opens on every mountain: start at base
-camp at an alpine start (05:00), fresh, climb to the summit, then get home.
+Come down **The Long Way Down** alive and the *full route* opens on every mountain: set out from the
+high camp, about 600 m of line below the summit, at an alpine start (05:00), rested. Climb to the
+summit, then go all the way down to base camp. The climb from base camp to the high camp was the days
+before.
 
 - Planning has two legs (ascent and descent), each with its own line and route card. Lines with
   an abseil pitch cannot be climbed on foot and say so.
 - The summit is a cairn and a string of prayer flags, with no label or beacon. Standing on top
   marks the summit and the way home begins.
-- Base camp ends the run only once the summit is reached. Walk back into camp without it and
-  the run ends as a **retreat**: home safe, the summit will wait, a fraction of the ascent's
+- Base camp ends the run once the summit is reached. Walk back into the high camp, or down to base
+  camp, without it and the run ends as a **retreat**: home safe, the summit will wait, a fraction of the ascent's
   points.
 - The HUD's "Descended" and "Base camp" rows read "Climbed" and "Summit" on the way up.
 - Scoring scores both legs as lines; the commitment grade comes from the whole day's book time.
@@ -1382,11 +1396,14 @@ The game continuously records run data for post-game analysis and replay.
 
 | Data Type | Frequency | Purpose |
 |-----------|-----------|---------|
-| Player State | 30 fps | Position, velocity, movement state, footwear, what the body was doing and how tired, hurt and cold it was |
-| Camera State | 30 fps | Drone position, shot intent |
+| Player State | 10 a second on foot, 30 when it goes fast, with rope and gear, sliding or riding | Position, velocity, movement state, footwear, what the body was doing and how tired, hurt and cold it was |
+| Camera State | With every player state | Where the drone was, which way it looked, its field of view |
 | Events | On occurrence | Slides, falls, rope deployments, decisions |
 | Audio State | Snapshots | For reconstruction |
 | Weather State | On change | Environmental context |
+
+A recording holds two hours at the full rate. A longer day loses every other picture of its older
+half, never its end.
 
 ### Compression Strategy
 

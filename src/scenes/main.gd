@@ -35,6 +35,10 @@ const RESUME_META := "resume_world"
 ## A run on skis can be saved when it is going no faster than this (m/s)
 const SUSPEND_MAX_GLIDE_SPEED := 1.0
 
+## Whoever was saved stood on the ground, or on a boulder no higher than this above
+## it (metres)
+const HIGHEST_STAND := 20.0
+
 ## Active main menu instance
 var main_menu: MainMenu = null
 
@@ -113,14 +117,23 @@ var descent_goal: DescentGoal = null
 ## Summit cairn (and, on a full route, the summit check)
 var summit_goal: SummitGoal = null
 
+## The camp a full route sets out from (only on one)
+var high_camp: HighCamp = null
+
 ## In-game HUD (elevation, distance to base camp, control hints)
 var descent_hud: Control = null
 
 ## HUD scene path (loaded lazily so the scene is optional)
 const DESCENT_HUD_SCENE := "res://src/ui/hud/descent_hud.tscn"
 
-## A full route starts this far from the camp centre, toward the summit (metres)
-const FULL_ROUTE_START_OFFSET := 9.0
+## In a browser a mountain is loaded in slices of so many milliseconds, with
+## pictures in between, and the note says what is going on
+const LOADING_SLICE_MS := 30.0
+const LOADING_TEXT := "Reading the mountain. This takes a little while."
+const SETTING_OUT_TEXT := "Setting out. The first time takes a little longer."
+
+## Counts the times the planning screen has waited for its mountain
+var _planning_waits: int = 0
 
 # =============================================================================
 # LIFECYCLE
@@ -390,20 +403,26 @@ func _on_run_ended(run_context: RunContext, outcome: GameEnums.ResolutionType) -
 	# Progress, knowledge and unlocks live in the mountain database
 	var mountain_db := ServiceLocator.get_service("MountainDatabase") as MountainDatabase
 	if mountain_db != null:
-		mountain_db.record_run(run_context.mountain_id, outcome, run_context.game_time_elapsed * 60.0)
+		var minutes := run_context.game_time_elapsed * 60.0 if run_context.has_a_time_to_compare() else 0.0
+		mountain_db.record_run(run_context.mountain_id, outcome, minutes)
 
 
 ## Grade and score the line actually travelled and file it in the logbook
 func _score_run(run: RunContext) -> void:
 	var routes: Array[RouteSurvey.GuideRoute] = []
 	if terrain_service != null and terrain_service.current_mountain == run.mountain_id:
-		routes = RouteSurvey.survey(terrain_service)
+		# (what is drawn of them: a run that was picked up again a moment ago does
+		# not wait at its end for the rest)
+		routes = RouteSurvey.lines(terrain_service)
 	var score := RouteScorer.score_run(run, terrain_service, routes)
 	run.route_score = score
 
 	var mountain_db := ServiceLocator.get_service("MountainDatabase") as MountainDatabase
 	if mountain_db != null:
-		run.set_meta("score_is_best", mountain_db.record_score(run.mountain_id, score.to_dict()))
+		var entry := score.to_dict()
+		if not run.is_on_its_own_ground():
+			entry["old_map"] = true
+		run.set_meta("score_is_best", mountain_db.record_score(run.mountain_id, entry))
 		var home := run.outcome == GameEnums.ResolutionType.CLEAN_RETURN or run.outcome == GameEnums.ResolutionType.INJURED_RETURN
 		if home:
 			for route in routes:
@@ -597,10 +616,15 @@ func _on_continue_pressed() -> void:
 
 	var world_saved: Variant = record.get("world")
 	run.set_meta(RESUME_META, world_saved if world_saved is Dictionary else {})
+	var saved_shape := OldGround.shape_of(world_saved)
+	if run.ground_shape <= 0:
+		# (a save from before runs kept the shape they began on)
+		run.ground_shape = saved_shape
 	# The recording goes on from where it was (the recorder takes it up when
-	# the run starts)
+	# the run starts), unless it is of ground that is not there any more
 	var recorder := ServiceLocator.get_service("RecordingService") as RecordingService
-	if recorder != null and world_saved is Dictionary and world_saved.get("recording") is Dictionary:
+	if recorder != null and saved_shape == TerrainService.GROUND_SHAPE \
+			and world_saved is Dictionary and world_saved.get("recording") is Dictionary:
 		recorder.pending_restore = world_saved["recording"]
 	GameStateManager.resume_run(run)
 	GameStateManager.transition_to(GameEnums.GameState.DESCENT)
@@ -614,14 +638,16 @@ func _place_resumed_player(saved: Dictionary, fallback: Vector3) -> Vector3:
 	if saved.get("position") is Vector3:
 		spot = saved["position"]
 	if terrain_service != null:
-		var low := terrain_service.terrain_bounds_min
-		var high := terrain_service.terrain_bounds_max
-		if spot.x < low.x or spot.x > high.x or spot.z < low.z or spot.z > high.z:
+		if not terrain_service.has_terrain_at(spot):
 			spot = fallback
-		# Never under the snow (a mountain whose shape changed between versions)
-		spot.y = maxf(spot.y, terrain_service.get_height_at(spot) + 0.3)
+		terrain_service.ensure_area(spot)
+		# Never under the snow (a mountain whose shape changed between versions),
+		# nor in the sky
+		var ground := terrain_service.get_height_at(spot)
+		spot.y = maxf(spot.y, ground + 0.3) if spot.y < ground + HIGHEST_STAND else ground + 0.3
 	player.global_position = spot
-	player.rotation = Vector3(0.0, float(saved.get("yaw", player.rotation.y)), 0.0)
+	var yaw := float(saved.get("yaw", player.rotation.y))
+	player.rotation = Vector3(0.0, yaw if is_finite(yaw) else 0.0, 0.0)
 	player.velocity = Vector3.ZERO
 	player.last_position = spot
 	var footwear := int(saved.get("footwear", player.footwear))
@@ -742,15 +768,20 @@ func _show_planning() -> void:
 	# without terrain the route can never validate and descent can't begin
 	if mountain != null:
 		if browser != null and _terrain_must_load(mountain.id):
-			await browser.announce("Reading the mountain. This takes about ten seconds.")
-			if GameStateManager.current_state != GameEnums.GameState.PLANNING:
-				# Gone back meanwhile; or already setting out, which says so itself
-				if GameStateManager.current_state != GameEnums.GameState.DESCENT:
+			_planning_waits += 1
+			var wait := _planning_waits
+			var still_planning := func() -> bool:
+				return wait == _planning_waits and GameStateManager.current_state == GameEnums.GameState.PLANNING
+			await browser.announce(LOADING_TEXT)
+			if not still_planning.call() or not await _load_in_slices(mountain.id, LOADING_TEXT, still_planning):
+				# Gone back meanwhile (what is loaded by then waits for the next
+				# time); or here again already, or setting out, which both say so
+				# themselves
+				if wait == _planning_waits and GameStateManager.current_state != GameEnums.GameState.DESCENT:
 					browser.done()
 				return
-		_ensure_terrain_loaded(mountain.id)
-		if browser != null:
-			browser.done()
+		else:
+			_ensure_terrain_loaded(mountain.id)
 
 	# Create planning screen if not exists
 	if planning_screen == null:
@@ -769,6 +800,9 @@ func _show_planning() -> void:
 		planning_screen.refresh()
 
 	UIFocus.take(planning_screen.confirm_button)
+	if browser != null:
+		# (Making the screen takes a moment too)
+		browser.done()
 
 	print("[Main] Planning screen loaded")
 
@@ -800,8 +834,8 @@ func _on_planning_complete(route: PackedVector3Array) -> void:
 			else GearState.create_standard_loadout()
 
 	# The day chosen at the hut: how the climb went and the weather window
-	var conditions := StartConditions.create_for_day(planning_screen.climb_id, planning_screen.weather_id) \
-		if planning_screen != null else StartConditions.create_for_day()
+	var conditions := StartConditions.create_for_day(planning_screen.climb_id, planning_screen.weather_id, mountain) \
+		if planning_screen != null else StartConditions.create_for_day(StartConditions.DEFAULT_CLIMB, StartConditions.DEFAULT_WEATHER, mountain)
 	conditions.gear_state = loadout
 	conditions.mountain_id = mountain.id
 	conditions.knowledge_level = mountain_db.get_knowledge_level(mountain.id)
@@ -823,7 +857,7 @@ func _on_planning_complete(route: PackedVector3Array) -> void:
 	# Transition handled by planning screen
 
 
-## The selected route mode shapes the day: a full route leaves base camp
+## The selected route mode shapes the day: a full route leaves the high camp
 ## fresh at an alpine start; a descent starts on the summit after the climb
 func _apply_route_mode(conditions: StartConditions) -> void:
 	var mountain_db := ServiceLocator.get_service("MountainDatabase") as MountainDatabase
@@ -849,13 +883,19 @@ func _start_descent() -> void:
 		player.body_state = GameStateManager.current_run.body_state
 
 	if browser != null:
-		await browser.announce("Setting out. The first time takes a little longer.")
+		await browser.announce(SETTING_OUT_TEXT)
+		browser.hide_world()
 
 	# Initialize gameplay systems (terrain, environment, player, goal, HUD);
 	# the world is revealed inside, once the climber and camera are placed
 	await _initialize_descent_systems()
 
 	if browser != null:
+		var avalanche_system := ServiceLocator.get_service("AvalancheSystem") as AvalancheSystem
+		if avalanche_system != null:
+			await _work_in_slices(avalanche_system.lay_first)
+		# (The climber dresses in the first frame, and is to be rehearsed dressed)
+		await _let_a_picture_by()
 		await browser.rehearse(world)
 
 	# From here on frames count. In a browser the note stays up while the picture
@@ -885,22 +925,21 @@ func _initialize_descent_systems() -> void:
 	# opened crevasses), before anyone stands on it
 	var world_saved: Dictionary = run.get_meta(RESUME_META, {})
 	var mountain_saved: Dictionary = world_saved["mountain"] if world_saved.get("mountain") is Dictionary else {}
-	if mountain_saved.get("terrain") is Dictionary and terrain_service != null:
-		if terrain_service.is_same_ground(mountain_saved["terrain"]):
-			terrain_service.restore_changes(mountain_saved["terrain"])
+	var brought_over := ""
+	if run.has_meta(RESUME_META) and terrain_service != null:
+		var ground_saved: Dictionary = mountain_saved["terrain"] if mountain_saved.get("terrain") is Dictionary else {}
+		if terrain_service.is_same_ground(ground_saved):
+			terrain_service.restore_changes(ground_saved)
 		else:
-			# Set aside on ground of another shape: what slid or opened there
-			# belongs to that ground, and the climber needs a footing on this.
-			# The day's avalanche clocks and dice go on; without them the last
-			# day's avalanches would run once more, over whoever stands there
-			if mountain_saved.get("avalanches") is Dictionary:
-				mountain_saved["avalanches"]["settled"] = []
-			var stood: Variant = world_saved.get("player")
-			if stood is Dictionary and stood.get("position") is Vector3:
-				stood["position"] = terrain_service.find_footing(stood["position"]) + Vector3.UP * 0.3
+			# Set aside on ground of another shape
+			brought_over = OldGround.bring_over(run, world_saved, terrain_service)
 
 	# 2. Initialize environment services
 	_setup_environment(run)
+	await _let_a_picture_by()
+	await _work_in_slices(environment_service.get_visuals().horizon.step)
+	RouteCard.get_ready(run, terrain_service)
+	await _let_a_picture_by()
 
 	# 2b. Create gameplay simulation systems (body, sliding, rope, risk, fatal, tutorial)
 	_bootstrap_descent_systems()
@@ -908,6 +947,7 @@ func _initialize_descent_systems() -> void:
 		var avalanche_system := ServiceLocator.get_service("AvalancheSystem") as AvalancheSystem
 		if avalanche_system != null:
 			avalanche_system.pending_restore = mountain_saved["avalanches"]
+	await _let_a_picture_by()
 
 	# 3. Spawn player at start position
 	_spawn_player(run)
@@ -940,36 +980,95 @@ func _initialize_descent_systems() -> void:
 		if crevasse_system != null:
 			crevasse_system.restore(mountain_saved["crevasses"])
 
+	if not brought_over.is_empty():
+		EventBus.diegetic_message.emit(brought_over, 10.0)
+
 
 func _setup_terrain(mountain_id: String) -> void:
 	print("[Main] Loading terrain for: %s" % mountain_id)
 
-	_ensure_terrain_loaded(mountain_id)
+	if browser != null:
+		await _load_in_slices(mountain_id, SETTING_OUT_TEXT, func() -> bool: return true)
+	else:
+		_ensure_terrain_loaded(mountain_id)
+
+	# The guidebook's lines, wanted by the maps and at the end of the run, are
+	# drawn while the game goes on (a run picked up again comes past no plan)
+	if terrain_service != null:
+		RouteSurveyor.of(terrain_service)
 
 	# Wait for terrain to be ready
 	await get_tree().process_frame
 
 
-## Whether _ensure_terrain_loaded will have to load this mountain (a new day
+## Whether _ensure_terrain_loaded will have to work for this mountain (a new day
 ## on one whose snow or ice was changed last time starts from the fresh one)
 func _terrain_must_load(mountain_id: String) -> bool:
 	var service := ServiceLocator.get_service("TerrainService") as TerrainService
-	return service == null or service.current_mountain != mountain_id or service.modified
+	return service == null or service.is_loading or service.current_mountain != mountain_id or service.modified
 
 
-## Get or create the terrain service and load the given mountain
+## Get or create the terrain service and load the given mountain, in one piece
 ## (skipped when that mountain is already loaded, e.g. during planning)
 func _ensure_terrain_loaded(mountain_id: String) -> void:
+	if _have_terrain_at_hand(mountain_id):
+		return
+	while not terrain_service.step_loading(INF):
+		pass
+
+
+## Is the mountain there, and as it was at first? If not, its loading has begun.
+func _have_terrain_at_hand(mountain_id: String) -> bool:
 	terrain_service = ServiceLocator.get_service("TerrainService") as TerrainService
 	if terrain_service == null:
 		terrain_service = TerrainService.new()
 		terrain_service.name = "TerrainService"
 		world.add_child(terrain_service)
 
-	# A new day on a mountain whose snow or ice was changed last time (an
-	# avalanche's debris, an opened crevasse) starts from the fresh mountain
-	if _terrain_must_load(mountain_id):
-		terrain_service.load_terrain(mountain_id)
+	# Another one was being loaded for a plan that was given up: this one may
+	# still be standing
+	if terrain_service.is_loading and terrain_service.current_mountain == mountain_id:
+		terrain_service.cancel_loading()
+	if terrain_service.is_loading or terrain_service.current_mountain != mountain_id:
+		terrain_service.start_loading(mountain_id)
+	else:
+		# A new day on a mountain whose snow or ice was changed last time (an
+		# avalanche's debris, an opened crevasse) starts from the fresh mountain
+		terrain_service.start_undoing()
+	return not terrain_service.is_loading
+
+
+## The same as _ensure_terrain_loaded a slice at a time, so that the page goes on
+## showing pictures and can say how far it is. False when it is not wanted any
+## more (nobody loads on then; the next call goes on from there, or begins anew
+## for another mountain).
+func _load_in_slices(mountain_id: String, text: String, is_wanted: Callable) -> bool:
+	await _work_in_slices(TerrainGenerator.make_textures)
+	if not is_wanted.call():
+		return false
+	if _have_terrain_at_hand(mountain_id):
+		return true
+	while not terrain_service.step_loading(LOADING_SLICE_MS):
+		browser.tell("%s\n%d %%" % [text, int(terrain_service.get_load_progress() * 100.0)])
+		await get_tree().process_frame
+		if not is_wanted.call():
+			return false
+	return true
+
+
+## Go on with a piece of work a slice at a time until all of it is done. It is told
+## until when it may take (Time.get_ticks_usec), and says whether it is done; what
+## was done in one go already costs nothing here.
+func _work_in_slices(work: Callable) -> void:
+	while not work.call(Time.get_ticks_usec() + int(LOADING_SLICE_MS * 1000.0)):
+		await get_tree().process_frame
+
+
+## In a browser the page shows a picture between two steps of setting out, instead
+## of standing still for all of them together
+func _let_a_picture_by() -> void:
+	if browser != null:
+		await get_tree().process_frame
 
 
 func _setup_environment(run: RunContext) -> void:
@@ -1016,14 +1115,18 @@ func _spawn_player(run: RunContext) -> void:
 
 	# Position at summit/start area, facing base camp so the first view is
 	# down the mountain; the camera snaps behind the climber after that.
-	# A full route starts at the edge of base camp, facing the summit.
+	# A full route starts at the high camp, facing the summit.
 	var start_pos := _get_start_position()
 	var goal_pos := _get_goal_position()
 	var facing := goal_pos - start_pos
 	if run.is_full_route():
 		var summit := start_pos
-		start_pos = _get_full_route_start(summit, goal_pos)
+		if run.high_camp == Vector3.ZERO or terrain_service != null and not terrain_service.has_terrain_at(run.high_camp):
+			run.high_camp = HighCamp.place_on(terrain_service) if terrain_service != null else goal_pos
+		start_pos = _get_full_route_start(summit, run.high_camp)
 		facing = summit - start_pos
+	if terrain_service != null:
+		terrain_service.ensure_area(start_pos)
 	player.global_position = start_pos
 	facing.y = 0.0
 	if facing.length_squared() > 0.01:
@@ -1086,12 +1189,12 @@ func _get_start_position() -> Vector3:
 	return Vector3(0, 3000, 0)
 
 
-## Full route start: just outside base camp on the summit side, on the ground
-func _get_full_route_start(summit: Vector3, base: Vector3) -> Vector3:
-	var toward := Vector3(summit.x - base.x, 0.0, summit.z - base.z)
+## Full route start: just outside the high camp on the summit side, on the ground
+func _get_full_route_start(summit: Vector3, camp: Vector3) -> Vector3:
+	var toward := Vector3(summit.x - camp.x, 0.0, summit.z - camp.z)
 	if toward.length_squared() < 0.01:
-		return base + Vector3(0, 0.5, 0)
-	var spot := base + toward.normalized() * FULL_ROUTE_START_OFFSET
+		return camp + Vector3(0, 0.5, 0)
+	var spot := camp + toward.normalized() * HighCamp.START_OFFSET
 	if terrain_service != null:
 		spot.y = terrain_service.get_height_at(spot)
 	return spot + Vector3(0, 0.5, 0)
@@ -1124,6 +1227,16 @@ func _setup_descent_goal() -> void:
 	summit_goal = SummitGoal.new()
 	summit_goal.player_ref = player
 	world.add_child(summit_goal)
+
+	# The camp a full route sets out from
+	if high_camp != null:
+		high_camp.queue_free()
+		high_camp = null
+	var run := GameStateManager.current_run
+	if run != null and run.is_full_route():
+		high_camp = HighCamp.new()
+		high_camp.position = run.high_camp
+		world.add_child(high_camp)
 
 
 func _setup_hud() -> void:
@@ -1174,6 +1287,9 @@ func _cleanup_descent() -> void:
 	if summit_goal != null:
 		summit_goal.queue_free()
 		summit_goal = null
+	if high_camp != null:
+		high_camp.queue_free()
+		high_camp = null
 
 	# Clean up HUD
 	if physical_map != null:
@@ -1326,7 +1442,7 @@ func _on_view_replay_pressed() -> void:
 func _recording_of(run: RunContext) -> RecordingService.RecordingData:
 	var recorder := ServiceLocator.get_service("RecordingService") as RecordingService
 	var recording: RecordingService.RecordingData = recorder.get_current_recording() if recorder != null else null
-	if run == null or recording == null or recording.run_id != run.run_id or recording.frames.size() < 2:
+	if run == null or recording == null or recording.run_id != run.run_id or recording.frame_count() < 2:
 		return null
 	return recording
 
@@ -1352,7 +1468,7 @@ func _show_replay() -> void:
 	if not replays.open(recording, replay_stage):
 		replay_stage.end()
 		return
-	print("[Main] Showing the replay (%d frames, %.0f s)" % [recording.frames.size(), recording.get_duration()])
+	print("[Main] Showing the replay (%d frames, %.0f s)" % [recording.frame_count(), recording.get_duration()])
 
 	_world_visible_before_replay = world.visible
 	world.visible = true

@@ -50,13 +50,15 @@ const MAX_INDEX := 16
 # GRADING
 # =============================================================================
 
-## Continuous grade index for a line.
+## Continuous grade index for a line. What goes on counts by its longest single
+## stretch: ten short steps spread over a long day are ten short steps, and a
+## route is no harder for being long (that is the commitment grade).
 ##   sustained_slope  steepest ~20 m stretch walked or climbed (deg, abseils excluded)
-##   steep_metres     horizontal metres at downclimbing angles (>= 35 deg)
+##   steep_metres     longest stretch at downclimbing angles (>= 35 deg, horizontal metres)
 ##   rappels          abseils needed (or made)
 ##   exposure         fraction of the line with a drop close below (0-1)
-##   ice_metres       horizontal metres of ice steeper than 30 deg
-##   glacier_metres   horizontal metres on a crevassed glacier
+##   ice_metres       longest stretch of ice steeper than 30 deg (horizontal metres)
+##   glacier_metres   longest stretch on a crevassed glacier (horizontal metres)
 static func grade_value(
 	sustained_slope: float,
 	steep_metres: float,

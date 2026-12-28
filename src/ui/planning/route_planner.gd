@@ -16,6 +16,9 @@ extends RefCounted
 signal route_analyzed(analysis: RouteAnalysis)
 signal segment_warning(segment_index: int, warning: String)
 
+## What a line past many cliffs is told
+const OTHER_LINE := "Consider alternative route with fewer cliff exposures"
+
 # =============================================================================
 # DATA STRUCTURES
 # =============================================================================
@@ -53,8 +56,11 @@ class RouteAnalysis:
 	var total_distance: float = 0.0
 	var total_elevation_change: float = 0.0
 	var estimated_total_time: float = 0.0  # Minutes
+	## Stretches with a rope and stretches near a cliff (waypoints in the middle of
+	## one do not make two of it), and how much of the way is near one (0-1)
 	var rope_sections: int = 0
 	var cliff_exposures: int = 0
+	var cliff_share: float = 0.0
 	var overall_risk: float = 0.0
 	var warnings: Array[String] = []
 	var recommendations: Array[String] = []
@@ -96,6 +102,12 @@ var warning_risk_threshold: float = 0.6
 ## Maximum viable risk level
 var max_viable_risk: float = 0.9
 
+## How much a way that is near cliffs all along adds to its risk
+var cliff_share_risk: float = 0.25
+
+## Warnings about single segments that are written out: the worst ones
+var most_warnings: int = 4
+
 
 # =============================================================================
 # ANALYSIS
@@ -111,6 +123,10 @@ func analyze_route(route: PackedVector3Array, terrain_service: TerrainService) -
 		return analysis
 
 	# Analyze each segment between waypoints
+	var on_rope := false
+	var by_a_cliff := false
+	var near_cliffs := 0.0
+	var risky: Array[int] = []
 	for i in range(route.size() - 1):
 		var segment := _analyze_segment(route[i], route[i + 1], terrain_service)
 		analysis.segments.append(segment)
@@ -120,18 +136,33 @@ func analyze_route(route: PackedVector3Array, terrain_service: TerrainService) -
 		analysis.total_elevation_change += absf(segment.elevation_change)
 		analysis.estimated_total_time += segment.estimated_time
 
-		if segment.requires_rope:
+		if segment.requires_rope and not on_rope:
 			analysis.rope_sections += 1
 			analysis.estimated_total_time += rope_deploy_time
+		on_rope = segment.requires_rope
 
 		if segment.has_cliff:
-			analysis.cliff_exposures += 1
+			near_cliffs += segment.distance
+			if not by_a_cliff:
+				analysis.cliff_exposures += 1
+		by_a_cliff = segment.has_cliff
 
-		# Check for segment warnings
 		if segment.risk_level > warning_risk_threshold:
-			var warning := "Segment %d: High risk (%.0f%%)" % [i + 1, segment.risk_level * 100]
-			analysis.warnings.append(warning)
-			segment_warning.emit(i, warning)
+			risky.append(i)
+	analysis.cliff_share = near_cliffs / maxf(1.0, analysis.total_distance)
+
+	# The worst segments are named, the others are counted
+	risky.sort_custom(func(a: int, b: int) -> bool:
+		var worse := analysis.segments[a].risk_level - analysis.segments[b].risk_level
+		return worse > 0.0 or (worse == 0.0 and a < b))
+	var named := risky.slice(0, most_warnings)
+	named.sort()
+	for i in named:
+		var warning := "Segment %d: High risk (%.0f%%)" % [i + 1, analysis.segments[i].risk_level * 100]
+		analysis.warnings.append(warning)
+		segment_warning.emit(i, warning)
+	if risky.size() > named.size():
+		analysis.warnings.append("and %d more segments of high risk" % (risky.size() - named.size()))
 
 	# Calculate overall risk
 	analysis.overall_risk = _calculate_overall_risk(analysis)
@@ -160,33 +191,36 @@ func _analyze_segment(start: Vector3, end: Vector3, terrain: TerrainService) -> 
 	num_samples = maxi(num_samples, 2)
 
 	var slopes: Array[float] = []
-	var terrain_zones: Dictionary = {}
+	var ground := TerrainGrid.Sample.new()
+	var overview := terrain.overview
 
 	for i in range(num_samples):
 		var t := float(i) / float(num_samples - 1)
 		var sample_pos := start.lerp(end, t)
 
-		# Get slope at sample
-		var slope := terrain.get_slope_at(sample_pos)
+		# Get slope at sample (off the mountain there is nothing to say)
+		if not terrain.read_ground(sample_pos, ground):
+			slopes.append(0.0)
+			continue
+		var slope := ground.slope_degrees()
 		slopes.append(slope)
 
 		# Get terrain zone
 		var zone := GameEnums.get_terrain_zone(slope)
-		terrain_zones[zone] = terrain_zones.get(zone, 0) + 1
-
 		if zone not in segment.terrain_types:
 			segment.terrain_types.append(zone)
 
 		# Check for rope requirement
-		if terrain.requires_rope_at(sample_pos):
+		if slope >= GameEnums.SLOPE_THRESHOLDS.rappel_min:
 			segment.requires_rope = true
 
-		# Check for cliff proximity
-		if terrain.is_near_cliff(sample_pos, 10.0):
+		# Check for cliff proximity: the survey map knows it everywhere, not only
+		# where the climber has been
+		var cliff := overview.cliff_distance[overview.node_at(sample_pos)]
+		if cliff < RouteMetrics.EXPOSURE_CLIFF_DISTANCE:
 			segment.has_cliff = true
-
-		# Count exit zones
-		if terrain.is_exit_zone_at(sample_pos):
+		# Count exit zones: gentle ground away from the edge
+		elif slope < GameEnums.SLOPE_THRESHOLDS.slide_min:
 			segment.exit_zone_count += 1
 
 	# Calculate slope statistics
@@ -276,8 +310,8 @@ func _calculate_overall_risk(analysis: RouteAnalysis) -> float:
 
 	var avg_risk := total_risk / maxf(1.0, total_weight)
 
-	# Cliff exposures compound risk
-	avg_risk += analysis.cliff_exposures * 0.05
+	# A way along the edge adds up
+	avg_risk += analysis.cliff_share * cliff_share_risk
 
 	# Long routes increase fatigue risk
 	if analysis.estimated_total_time > 360:  # 6 hours
@@ -297,7 +331,7 @@ func _generate_recommendations(analysis: RouteAnalysis) -> Array[String]:
 
 	# Check cliff exposures
 	if analysis.cliff_exposures > 2:
-		recommendations.append("Consider alternative route with fewer cliff exposures")
+		recommendations.append(OTHER_LINE)
 
 	# Check time
 	if analysis.estimated_total_time > 360:
@@ -378,7 +412,7 @@ func suggest_waypoints(
 func get_elevation_profile(
 	route: PackedVector3Array,
 	terrain: TerrainService,
-	num_samples: int = 100
+	num_samples: int = 240
 ) -> Dictionary:
 	var profile := {
 		"distances": PackedFloat32Array(),
@@ -417,10 +451,12 @@ func get_elevation_profile(
 				var t := (target_distance - current_distance) / maxf(0.001, segment_length)
 				var pos := route[route_index].lerp(route[route_index + 1], t)
 
+				# (the ground between two waypoints is not a straight line)
+				var slope := terrain.get_slope_at(pos)
 				profile["distances"].append(target_distance)
-				profile["elevations"].append(pos.y)
-				profile["slopes"].append(terrain.get_slope_at(pos))
-				profile["terrain_zones"].append(GameEnums.get_terrain_zone(terrain.get_slope_at(pos)))
+				profile["elevations"].append(terrain.get_height_at(pos) if terrain.has_terrain_at(pos) else pos.y)
+				profile["slopes"].append(slope)
+				profile["terrain_zones"].append(GameEnums.get_terrain_zone(slope))
 				break
 
 			current_distance = segment_end_distance
@@ -436,17 +472,13 @@ func get_elevation_profile(
 ## Get detailed time breakdown
 func get_time_breakdown(analysis: RouteAnalysis) -> Dictionary:
 	var walking_time := 0.0
-	var technical_time := 0.0
-	var rest_time := 0.0
+	var technical_time := analysis.rope_sections * rope_deploy_time
 
 	for segment in analysis.segments:
 		walking_time += segment.estimated_time
 
-		if segment.requires_rope:
-			technical_time += rope_deploy_time
-
 	# Estimate rest stops
-	rest_time = analysis.estimated_total_time * 0.1  # 10% rest
+	var rest_time := analysis.estimated_total_time * 0.1  # 10% rest
 
 	return {
 		"walking": walking_time,

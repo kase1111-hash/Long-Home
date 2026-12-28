@@ -38,8 +38,13 @@ signal day_changed(climb_id: String, weather_id: String)
 ## from having been on the mountain
 const HUT_BOOK_KNOWLEDGE := GameEnums.KnowledgeLevel.ATTEMPTED
 
-## Safety margin kept before sunset when working out the turnaround (hours)
+## Working out the turnaround: the time kept before sunset (hours), and how much
+## longer than the book a tired party takes to get down
 const TURNAROUND_MARGIN := 1.0
+const TIRED_DESCENT := 1.1
+
+## The strip with the whole mountain beside the map (pixels)
+const MAP_STRIP_WIDTH := 200.0
 
 # =============================================================================
 # NODES
@@ -106,6 +111,10 @@ var selected_guide: int = -1
 ## Guidebook line copied onto each leg's plan (RunPhase -> route id)
 var followed_guide: Dictionary = {}
 
+## Legs that already had the normal route proposed on this mountain (RunPhase ->
+## true): it does not come back once it was cleared or drawn over
+var _was_proposed: Dictionary = {}
+
 ## The day chosen: how the climb went and the weather window (ids in
 ## StartConditions.CLIMBS and WEATHER_WINDOWS). Kept between visits.
 var climb_id: String = StartConditions.DEFAULT_CLIMB
@@ -144,6 +153,7 @@ func _ready() -> void:
 
 func _on_terrain_loaded(_mountain_id: String) -> void:
 	followed_guide.clear()
+	_was_proposed.clear()
 	selected_guide = -1
 	_refresh_all.call_deferred()
 
@@ -155,6 +165,7 @@ func refresh() -> void:
 
 func _refresh_all() -> void:
 	_read_route_mode()
+	_propose_the_normal_route()
 	_refresh_day()
 	_refresh_guidebook()
 	_refresh_bulletin()
@@ -187,7 +198,6 @@ func get_avalanche_conditions() -> AvalancheConditions:
 func _on_slope_toggled(enabled: bool) -> void:
 	if map_display != null:
 		map_display.show_slope_shading = enabled
-		map_display.queue_redraw()
 
 
 ## The avalanche lines of the plan: today's danger, the line's terrain, and
@@ -301,6 +311,7 @@ func initialize(context: RunContext) -> void:
 	current_analysis = null
 	route_valid = false
 	followed_guide.clear()
+	_was_proposed.clear()
 	if confirm_button:
 		confirm_button.disabled = true
 
@@ -345,9 +356,15 @@ func set_day(climb: String, weather: String) -> void:
 ## The start conditions the chosen day gives (without gear, knowledge or the
 ## snowpack: Main adds those when the plan is confirmed)
 func get_day_conditions() -> StartConditions:
-	var conditions := StartConditions.create_for_day(climb_id, weather_id)
+	var conditions := StartConditions.create_for_day(climb_id, weather_id, _mountain())
 	conditions.apply_route_mode(route_mode)
 	return conditions
+
+
+## The mountain being planned for (null: none chosen)
+func _mountain() -> MountainDatabase.MountainData:
+	var mountain_db := ServiceLocator.get_service("MountainDatabase") as MountainDatabase
+	return mountain_db.get_selected_mountain() if mountain_db != null else null
 
 
 func _on_climb_picked(index: int) -> void:
@@ -368,19 +385,21 @@ func _refresh_day() -> void:
 		if climb_picker.item_count != StartConditions.CLIMBS.size():
 			climb_picker.clear()
 			for option in StartConditions.CLIMBS:
-				climb_picker.add_item("%s · on top %s" % [option["name"], _clock(option["time_of_day"])])
+				climb_picker.add_item(str(option["name"]))
 		for i in range(StartConditions.CLIMBS.size()):
+			var on_top := _clock(StartConditions.arrival_hour(StartConditions.CLIMBS[i], _mountain()))
+			# (on a full route no climb is behind them yet, and the plan says when they are on top)
+			climb_picker.set_item_text(i, "Still to do" if full else "%s · on top %s" % [StartConditions.CLIMBS[i]["name"], on_top])
 			if StartConditions.CLIMBS[i]["id"] == climb_id:
 				climb_picker.select(i)
-		# On a full route the climb is still to do
 		climb_picker.disabled = full
 	if climb_note != null:
 		if full:
-			climb_note.text = "You leave base camp rested at 05:00. How the climb goes is up to you."
+			climb_note.text = "You leave the high camp rested at 05:00. How the climb goes is up to you."
 		else:
 			var climb := StartConditions.climb_option(climb_id)
 			climb_note.text = "%s %s of daylight left." % [
-				climb["summary"], _hours_text(sunset - float(climb["time_of_day"])).capitalize()]
+				climb["summary"], _hours_text(sunset - StartConditions.arrival_hour(climb, _mountain())).capitalize()]
 	if weather_picker != null:
 		if weather_picker.item_count != StartConditions.WEATHER_WINDOWS.size():
 			weather_picker.clear()
@@ -412,8 +431,29 @@ func _read_route_mode() -> void:
 	if leg_bar != null:
 		leg_bar.visible = full
 	if confirm_button != null:
-		confirm_button.text = "Leave Base Camp" if full else "Begin Descent"
+		confirm_button.text = "Leave High Camp" if full else "Begin Descent"
 	_update_leg_buttons()
+
+
+## A plan begins as most parties' does: down the normal route, and up it on a full
+## route. (The straight way from the summit to base camp goes over every cliff.)
+func _propose_the_normal_route() -> void:
+	if map_display == null or terrain_service == null or not terrain_service.is_loaded():
+		return
+	var legs: Array[int] = [GameEnums.RunPhase.DESCENT]
+	if route_mode == GameEnums.RouteMode.FULL_ROUTE:
+		legs.append(GameEnums.RunPhase.ASCENT)
+	for leg in legs:
+		if _was_proposed.has(leg):
+			continue
+		_was_proposed[leg] = true
+		var points := RouteSurvey.normal_waypoints(terrain_service)
+		if points.is_empty() or map_display.get_planned_route(leg).size() > 2:
+			continue
+		if leg == GameEnums.RunPhase.ASCENT:
+			points = HighCamp.climb_along(points, HighCamp.place_on(terrain_service))
+		map_display.copy_line(points, leg)
+		followed_guide[leg] = RouteSurvey.STYLE_IDS[RouteSurvey.Style.NORMAL]
 
 
 func _update_leg_buttons() -> void:
@@ -439,11 +479,19 @@ func _on_leg_pressed(leg: GameEnums.RunPhase) -> void:
 func _refresh_guidebook() -> void:
 	if guide_list == null:
 		return
+	set_process(false)
 	for child in guide_list.get_children():
 		child.queue_free()
 	guide_routes.clear()
-	if terrain_service == null or terrain_service.chunks.is_empty():
-		_set_guide_note("The guidebook is on the shelf: waiting for the map.")
+	if terrain_service == null or not terrain_service.is_loaded() or not RouteSurvey.is_drawn(terrain_service):
+		if terrain_service != null:
+			RouteSurveyor.of(terrain_service)
+		if map_display != null:
+			map_display.set_guide_lines([] as Array[Dictionary], -1)
+		_show_guide_card()
+		_tell_guide_progress()
+		# (_process looks when it is there)
+		set_process(true)
 		return
 
 	var mountain_db := ServiceLocator.get_service("MountainDatabase") as MountainDatabase
@@ -451,7 +499,7 @@ func _refresh_guidebook() -> void:
 	var knowledge := mountain_db.get_knowledge_level(mountain_id) if mountain_db != null else GameEnums.KnowledgeLevel.UNKNOWN
 
 	var hidden := 0
-	for route in RouteSurvey.survey(terrain_service):
+	for route in RouteSurvey.lines(terrain_service):
 		if not route.published and knowledge < HUT_BOOK_KNOWLEDGE:
 			hidden += 1
 			continue
@@ -486,6 +534,24 @@ func _refresh_guidebook() -> void:
 	if map_display != null:
 		map_display.set_guide_lines(lines, selected_guide)
 	_show_guide_card()
+
+
+## The guidebook is still being drawn: say how far it is, and open it once it is
+## there
+func _process(_delta: float) -> void:
+	if not is_visible_in_tree():
+		return
+	if terrain_service != null and terrain_service.is_loaded() and RouteSurvey.is_drawn(terrain_service):
+		_refresh_guidebook()
+	else:
+		_tell_guide_progress()
+
+
+func _tell_guide_progress() -> void:
+	if terrain_service == null or not terrain_service.is_loaded():
+		_set_guide_note("The guidebook is on the shelf: waiting for the map.")
+	else:
+		_set_guide_note("The guidebook is being drawn … %d %%" % int(RouteSurvey.get_progress(terrain_service) * 100.0))
 
 
 func _set_guide_note(text: String) -> void:
@@ -541,6 +607,19 @@ func _show_guide_card() -> void:
 			follow_button.text = "No way up this line on foot"
 
 
+## The guidebook line a leg's plan was copied from, as the text calls it
+func _followed_name(leg: int) -> String:
+	if not _is_the_normal_route(leg):
+		for route in guide_routes:
+			if route.id == followed_guide.get(leg):
+				return route.name
+	return "the normal route"
+
+
+func _is_the_normal_route(leg: int) -> bool:
+	return followed_guide.get(leg) == RouteSurvey.STYLE_IDS[RouteSurvey.Style.NORMAL]
+
+
 ## Copy the line being read onto the plan for the leg being edited
 func _on_follow_pressed() -> void:
 	if selected_guide < 0 or selected_guide >= guide_routes.size() or map_display == null:
@@ -549,9 +628,8 @@ func _on_follow_pressed() -> void:
 	var leg := get_active_leg()
 	var points := route.waypoints
 	if leg == GameEnums.RunPhase.ASCENT:
-		points = route.waypoints.duplicate()
-		points.reverse()
-	map_display.set_waypoints(points, leg)
+		points = HighCamp.climb_along(route.waypoints, HighCamp.place_on(terrain_service))
+	map_display.copy_line(points, leg)
 	followed_guide[leg] = route.id
 	_analyze_current_route()
 
@@ -686,7 +764,8 @@ func _update_route_info() -> void:
 	else:
 		elevation_label.text = "Descent: %.0fm" % current_analysis.total_elevation_change
 	if metrics != null:
-		time_label.text = "Book time: %s" % RouteMetrics.format_minutes(metrics.minutes)
+		# (the guidebook's own is for a light one)
+		time_label.text = "Book time: %s with this pack" % RouteMetrics.format_minutes(metrics.minutes)
 		grade_label.text = "Grade: %s (%s)" % [metrics.get_full_grade(), AlpineGrade.grade_word(metrics.grade_value)]
 		grade_label.add_theme_color_override("font_color", AlpineGrade.grade_color(metrics.grade_value).lightened(0.2))
 	else:
@@ -728,11 +807,18 @@ func _update_route_info() -> void:
 
 	# Recommendations
 	var notes: Array[String] = []
-	notes.append("Double-click the map to add waypoints, or take the pencil with Draw Route; or follow a line from the guidebook.")
+	if map_display != null and map_display.is_copied(leg):
+		notes.append("This is %s from the guidebook. For a line of your own double-click the map, or take the pencil with Draw Route." % _followed_name(leg))
+	else:
+		if map_display != null and map_display.get_planned_route(leg).size() <= 2:
+			notes.append("Nothing is drawn: this is the straight way, over whatever lies on it.")
+		notes.append("Double-click the map to add waypoints, or take the pencil with Draw Route; or follow a line from the guidebook.")
 	if route_mode == GameEnums.RouteMode.FULL_ROUTE:
-		notes.append("Plan both legs: the way up from base camp and the way down from the summit.")
+		notes.append("Plan both legs: the way up from the high camp and the way down from the summit.")
 	for recommendation in current_analysis.recommendations:
-		notes.append(str(recommendation))
+		# (there is no easier line than the normal route)
+		if recommendation != RoutePlanner.OTHER_LINE or not _is_the_normal_route(leg):
+			notes.append(str(recommendation))
 	recommendations_label.text = "\n".join(notes)
 
 	# Viability
@@ -757,21 +843,34 @@ func _day_plan_text() -> String:
 		var summit_at := start + up.minutes / 60.0
 		var home_at := summit_at + down.minutes / 60.0
 		lines.append("Alpine start %s · summit ~%s · back ~%s" % [_clock(start), _clock(summit_at), _clock(home_at)])
-		lines.append("Sunset %s · %s of daylight to spare" % [_clock(sunset), _hours_text(sunset - home_at)])
-		# Turn around in time to get down at book pace with a margin, padded
-		# for a tired descent
-		var turnaround := sunset - TURNAROUND_MARGIN - down.minutes / 60.0 * 1.5
-		lines.append("Turnaround: %s. Not on top by then? Go down." % _clock(maxf(turnaround, start)))
+		lines.append("Sunset %s · %s" % [_clock(sunset), _daylight_text(sunset - home_at)])
+		var turnaround := turnaround_hour(sunset, down.minutes)
+		if turnaround >= summit_at:
+			lines.append("Turnaround: %s. Not on top by then? Go down." % _clock(turnaround))
+		else:
+			lines.append("Too long for one day: when you get to the summit it is too late to be down by dark.")
 	else:
 		var home_at := start + down.minutes / 60.0
 		lines.append("Start %s · back ~%s · sunset %s" % [_clock(start), _clock(home_at), _clock(sunset)])
-		lines.append("%s of daylight to spare" % _hours_text(sunset - home_at).capitalize())
+		lines.append(_daylight_text(sunset - home_at))
 	return "\n".join(lines)
+
+
+## When to be on the summit at the latest, to be down well before dark
+static func turnaround_hour(sunset: float, minutes_down: float) -> float:
+	return sunset - TURNAROUND_MARGIN - minutes_down / 60.0 * TIRED_DESCENT
 
 
 func _clock(hours: float) -> String:
 	var h := fposmod(hours, 24.0)
-	return "%02d:%02d" % [int(h), int(fmod(h * 60.0, 60.0))]
+	return "%02d:%02d%s" % [int(h), int(fmod(h * 60.0, 60.0)), " the next day" if hours >= 24.0 else ""]
+
+
+## Hours between coming home at the book's pace, which is a walker's, and sunset
+func _daylight_text(hours: float) -> String:
+	if hours < 0.0:
+		return "%s after dark, at the book's pace" % RouteMetrics.format_minutes(-hours * 60.0)
+	return "%s of daylight to spare" % RouteMetrics.format_minutes(hours * 60.0)
 
 
 func _hours_text(hours: float) -> String:
@@ -819,7 +918,11 @@ func _logbook_text() -> String:
 	var route_name: String = last.get("route", "")
 	if route_name.is_empty():
 		route_name = "own line"
-	return "Logbook: best %d pts · last %s, %s, %d pts" % [best, route_name, last.get("grade", "?"), int(last.get("total", 0))]
+	var best_text := "best %d pts" % best
+	if best <= 0 and last.get("old_map", false):
+		best_text = "no score on this map yet"
+	return "Logbook: %s · last %s, %s, %d pts%s" % [best_text, route_name, last.get("grade", "?"), int(last.get("total", 0)),
+		" (old map)" if last.get("old_map", false) else ""]
 
 
 func _get_or_create_label(parent: Control, label_name: String) -> Label:
@@ -923,7 +1026,8 @@ func _input(event: InputEvent) -> void:
 	if not visible:
 		return
 
-	# With the pencil in hand on the map, both of these are for the map
+	# With the pencil in hand on the map, both of these are for the map; with the
+	# focus on the strip beside it, the zoom is
 	var drawing := map_display != null and map_display.is_drawing
 
 	if event.is_action_pressed("ui_cancel"):
@@ -939,12 +1043,23 @@ func _input(event: InputEvent) -> void:
 	# LB/RB or Page Up/Down: the next page of the plan (guidebook, bulletin)
 	var step := UIFocus.page_step(event)
 	var pages := find_child("Tabs", true, false) as TabContainer
-	if step != 0 and drawing:
-		map_display.zoom_at_pencil(step)
+	if step != 0 and map_display != null and map_display.is_in_hand():
+		map_display.zoom_in_hand(step)
 		get_viewport().set_input_as_handled()
 	elif step != 0 and pages != null:
 		UIFocus.turn_page(pages, step)
 		get_viewport().set_input_as_handled()
+	elif map_display != null and _is_erase(event):
+		map_display.take_back()
+		get_viewport().set_input_as_handled()
+
+
+## Backspace, or X on a pad: rub out the last waypoint
+static func _is_erase(event: InputEvent) -> bool:
+	var key := event as InputEventKey
+	var button := event as InputEventJoypadButton
+	return key != null and key.pressed and key.keycode == KEY_BACKSPACE \
+		or button != null and button.pressed and button.button_index == JOY_BUTTON_X
 
 
 # =============================================================================
@@ -1025,7 +1140,17 @@ func _build_ui() -> void:
 	var topo_display := TopoMapDisplay.new()
 	topo_display.name = "TopoMapDisplay"
 	topo_display.set_anchors_preset(Control.PRESET_FULL_RECT)
+	topo_display.offset_left = MAP_STRIP_WIDTH + 8.0
 	map_container.add_child(topo_display)
+
+	# The whole mountain beside it: where the window is, and the way to move it
+	# for whoever has no mouse. (On the far side of the map: up and down between
+	# the plan and its buttons do not stray to it)
+	var strip := topo_display.make_strip()
+	strip.set_anchors_preset(Control.PRESET_LEFT_WIDE)
+	strip.offset_right = MAP_STRIP_WIDTH
+	strip.offset_top = 8.0
+	map_container.add_child(strip)
 
 	# Info panel (right side): title, legs, then the plan and the guidebook
 	var info_panel := VBoxContainer.new()
@@ -1200,7 +1325,7 @@ func _build_ui() -> void:
 	# Slope-angle shading on the map (the classes avalanche maps print)
 	var slope_panel := PanelContainer.new()
 	slope_panel.name = "SlopePanel"
-	slope_panel.position = Vector2(12, 10)
+	slope_panel.position = Vector2(MAP_STRIP_WIDTH + 20.0, 10)
 	var slope_style := StyleBoxFlat.new()
 	slope_style.bg_color = Color(0.08, 0.09, 0.12, 0.72)
 	slope_style.set_corner_radius_all(5)
@@ -1216,7 +1341,7 @@ func _build_ui() -> void:
 	slope_check.text = "Slope angle"
 	slope_check.button_pressed = true
 	slope_bar.add_child(slope_check)
-	for band in TopoMapDisplay.SLOPE_CLASSES:
+	for band in TopoMapGenerator.SLOPE_CLASSES:
 		var chip := ColorRect.new()
 		chip.custom_minimum_size = Vector2(14, 14)
 		chip.color = Color(band.color, 0.9)

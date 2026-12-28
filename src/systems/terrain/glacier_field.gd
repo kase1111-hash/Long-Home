@@ -3,17 +3,18 @@ extends RefCounted
 ## A glacier on the mountain and its crevasses, as built by
 ## ProceduralMountainGenerator.
 ##
-## The glacier is a tongue of ice lying in the flank beside the normal route:
-## a smooth surface flowing down the fall line, icefalls where the rock steps
-## are, lateral moraines along its edges. Below the equilibrium line
-## (ela_elevation) it is bare ice; above, snow-covered.
+## The glacier is a tongue of ice across the whole way down, a stretch of it
+## (MountainIce lays it): a smooth surface flowing down the fall line, lateral
+## moraines along its edges. Below the equilibrium line (ela_elevation) it is
+## bare ice; above, snow-covered.
 ##
 ## Crevasses open where the ice is stretched: transverse rows across the
-## glacier where it steepens (icefalls), chevrons at the margins where the
-## edges drag, and the bergschrund at its head. Open ones are cut into the
-## terrain; bridged ones are hidden under snow with only a faint sag, and a
-## bridge can give way under the climber (CrevasseSystem), at which point the
-## terrain is carved open (TerrainService.carve_crevasse_section).
+## glacier, open by turns to the left and to the right so that one goes down in
+## a slalom, chevrons at the margins where the edges drag, and the bergschrund
+## at its head. Open ones are cut into the terrain; bridged ones are hidden under
+## snow with only a faint sag, and a bridge can give way under the climber
+## (CrevasseSystem), at which point the terrain is carved open
+## (TerrainService.carve_crevasse_section).
 
 # =============================================================================
 # DATA
@@ -120,7 +121,8 @@ var snout_elevation: float = 0.0
 var crevasses: Array[Crevasse] = []
 
 ## Coverage (0-1) and moraine height (metres) on the terrain sample grid
-var grid_size: int = 0
+var grid_width: int = 0
+var grid_depth: int = 0
 var grid_min: Vector2 = Vector2.ZERO
 var cell_size: float = 2.0
 var weights: PackedFloat32Array = PackedFloat32Array()
@@ -220,19 +222,19 @@ func _key(p: Vector2) -> Vector2i:
 	return Vector2i(int(floor(p.x / BUCKET)), int(floor(p.y / BUCKET)))
 
 
-## Bilinear sample of a grid stored like the terrain heights (row-major, z * size + x)
+## Bilinear sample of a grid stored like the terrain heights (row-major, z * grid_width + x)
 func _sample(grid: PackedFloat32Array, p: Vector2) -> float:
-	if grid_size <= 1 or grid.size() != grid_size * grid_size:
+	if grid_width <= 1 or grid_depth <= 1 or grid.size() != grid_width * grid_depth:
 		return 0.0
 	var fx := (p.x - grid_min.x) / cell_size
 	var fz := (p.y - grid_min.y) / cell_size
-	if fx < 0.0 or fz < 0.0 or fx > float(grid_size - 1) or fz > float(grid_size - 1):
+	if fx < 0.0 or fz < 0.0 or fx > float(grid_width - 1) or fz > float(grid_depth - 1):
 		return 0.0
-	var x0 := mini(int(fx), grid_size - 2)
-	var z0 := mini(int(fz), grid_size - 2)
+	var x0 := mini(int(fx), grid_width - 2)
+	var z0 := mini(int(fz), grid_depth - 2)
 	var tx := fx - float(x0)
 	var tz := fz - float(z0)
-	var i := z0 * grid_size + x0
+	var i := z0 * grid_width + x0
 	var top := lerpf(grid[i], grid[i + 1], tx)
-	var bottom := lerpf(grid[i + grid_size], grid[i + grid_size + 1], tx)
+	var bottom := lerpf(grid[i + grid_width], grid[i + grid_width + 1], tx)
 	return lerpf(top, bottom, tz)

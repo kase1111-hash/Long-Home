@@ -7,6 +7,102 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (bigger, harder mountains)
+
+- **The five mountains are far bigger**: 600 to 1350 metres down over 1.7 to 3.9 kilometres of
+  descent (all five used to be 640 m squares), and they get harder from The Knife Edge to The Long
+  Way Down. Some run north, some south.
+- **Each has its own chain of challenges on the way down**: narrow couloirs between rock walls,
+  cliff bands with one way through, glaciers to slalom down between crevasses, gates between trees or
+  boulders, icy pitches with gentle snow below to stop on, and forks with a short steep way and a
+  longer gentle one. There is no easy way round them. Between them lie long open runs.
+- **Lips** in the bowls throw skis and snowboard into the air for up to a second. Come over them
+  fast and land clean.
+- **The full route sets out from a high camp** about 600 m below the summit: climb to the top, then
+  come all the way down to base camp. Back at the high camp without the summit counts as turning
+  back.
+- **The planning map moves along the mountain** with the wheel, by dragging, with the arrow keys or
+  a gamepad, and zooms with Ctrl and the wheel, Page Up/Down or `LB`/`RB`. A strip beside every map
+  shows the whole mountain, your line and where you are on it.
+- A descent set aside on the old mountains can still be continued: you are as far along on the new
+  one, with the same body, pack, clock and weather. Your path, plan and replay start from there, and
+  it sets no records.
+- `tests/test_stretches.gd`, `test_ground_mesh.gd`, `test_streaming.gd`, `test_long_walk.gd`,
+  `test_old_runs.gd`, `smoke_lip.gd`, `smoke_line.gd` and `map_studio.gd`.
+
+### Changed (bigger, harder mountains)
+
+- **Records start afresh**, because the mountains are other ones. Your old best times and scores are
+  kept and shown as "old map".
+- Trees, boulders and ice blocks cover the whole of each mountain: open snow and rock high up,
+  scattered trees below the treeline, forest further down. The trees seen in the distance are the
+  very trees you come to later, and the biggest blocks are on the map.
+- The whole mountain is there to be seen from the first moment, from the summit to base camp. One
+  sees further, up to 6 km; valleys and massifs lie all round, and distant peaks fade into the haze
+  or the falling snow. The peaks beyond the map stand in other places than before.
+- Climbers walk faster, and tire and cool at a rate that fits the longer way: a steady walk down even
+  the longest mountain is possible and ends tired. Climbing keeps you warm, and turns and skids on
+  skis and board take less strength. Standing about in a bitter wind is as dangerous as ever.
+- **Avalanches go by the ground you cross**, not by the time you spend on it: a slope is as dangerous
+  on foot as on skis or a board. Natural ones come down in the part of the mountain where you are, and
+  the last day's lie along the whole route to be read.
+- Maps show the mountains in their true, long shape. The map in your hands and the one in the pause
+  menu show the part round you, and the guidebook's card begins with the pitch you are at.
+- The guidebook is drawn while you choose your day, so neither the start nor the end of a run waits
+  for it. The day plan says when the book has you home after dark.
+- A plan begins with the normal route already on the map, with its times and its grade. Your first
+  mark starts a line of your own, and Backspace or `X` on a gamepad takes the last mark back.
+- Long routes are scored fairly: height counts up to 1500 m, and a few small slips cost less on a way
+  of several kilometres.
+- The weather changes at a pace that fits the longer way down, on the longer mountains you reach the
+  summit a little earlier in the day, and the achievements for long descents, long days, long runs
+  and getting home after dark fit the bigger mountains.
+- A recording holds two hours. A longer day loses every other picture of its older half, never its
+  end.
+- **Rock shows its shape in the shade.** Boulders and cliffs are lit by the snow round them, the wind
+  has blown the edges of the snow on them bare, and snow lies along the ledges of a wall. Blocks as big
+  as a house are split into bigger plates. Ice that hangs on steep rock is pale and runs down in
+  runnels; ice you can stand on is clear and blue.
+- **With the sun low the shade is blue** and the glow stays over the horizon, in the evening and in the
+  morning. It is as bright as before.
+- The mountain page says how far down it goes, how long the line is and about how long it takes on
+  foot.
+- In the browser the page stays alive while a mountain is made ready, and the note says how far it
+  is. A mountain needs about a third of the memory for its size, and only what is near you is worked
+  out in full. A new day on the same mountain starts from fresh snow without loading it again.
+- Setting out in the browser no longer stands still for several seconds at a time: the land all round
+  and the last day's avalanches are made a little at a time, and what the graphics card has to get
+  ready is asked of it one thing after the other. The wait does not count in your time.
+- Trees and rocks that are too far away to be seen are no longer handed to the graphics card.
+
+### Fixed (bigger, harder mountains)
+
+- A small hop on skis or a snowboard no longer ends in a fall because you were going fast, nor does one
+  in a slide hurt for that: how hard you land is told by the slope you come down on. On level ground
+  it is as hard as before.
+- Below 8 m/s nobody falls on skis or a snowboard without a cause: it takes ice, rock, worn out legs
+  or a hard skid. "Too fast" used to throw careful riders as well, now and then.
+- A bank that rises in front of you turns the speed you have and adds none. Skis, board or a slide at
+  9 m/s could be thrown up to 10 m into the air by one.
+- On Storm Peak the first gate below the last bench is seen in time: it stood hidden by the edge
+  of the bench until you were about 30 m from it.
+- Snow at the foot of a cliff no longer reaches up the rock in white points.
+- Spray, falling flakes and the cloud of an avalanche no longer glow in the dark.
+- The replay's camera no longer gets stuck behind a snow bank that rises behind the climber.
+- In a run that was set aside, edges cut out of the snow are still snow when you come back.
+- Trees and boulders far from the climber go down with the ground too when an avalanche takes it.
+- The tent at the high camp stands on free ground, with no boulder in it, and its platform of snow
+  goes down to the slope.
+- Whoever falls through a snow bridge always lands on its snow, close to the wall too, and with a
+  broken leg the climb out goes at a crawl instead of taking minutes for every few metres.
+- Whoever falls into a crevasse on skis or a board is told to take them off before the crampons.
+- Whoever turns back below the summit sees how far they have come down from there.
+- The map check in the pause menu tells the time to the minute, and the daylight left until sunset.
+- The turnaround time of a full route leaves you time to get to the summit on the long mountains too, and
+  the plan says so when a line is too long for one day. The summit has one time there, the plan's own.
+- A damaged save no longer stops the game. Ways and places in it that lie nowhere on the mountain are
+  left out, and a climber who was saved in such a place stands where the run began.
+
 ### Added (after play-testing)
 
 - **Uphill on skis and on a snowboard.** `W` side-steps, herringbones or hops up a slope of up to

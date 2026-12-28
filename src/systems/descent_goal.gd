@@ -1,11 +1,13 @@
 class_name DescentGoal
 extends Node3D
-## Base camp: the end of the descent (and, on a full route, the start).
+## Base camp: the end of the descent.
 ##
 ## Built from primitives only (no imported assets): a tent, a flag pole, a
 ## warm light and a tall translucent beam so the goal can be picked out from
 ## the summit. Every physics frame during DESCENT it checks whether the
-## player has walked into the camp and completes the run once.
+## player has walked into the camp and completes the run once. On a full route
+## that has not been to the summit yet, the camp that counts is the one it set
+## out from (HighCamp): coming back to it is turning back.
 ##
 ## Goal placement comes from TerrainService (goal_position / goal_radius).
 ## When the terrain has no goal yet, the lowest corner of the terrain bounds
@@ -28,7 +30,7 @@ const FALL_MARGIN := 100.0
 ## Inset from the terrain edge when falling back to a bounds corner
 const BOUNDS_INSET := 0.08
 
-## Full route: how far beyond the camp the climber must have gone before
+## Full route: how far beyond the high camp the climber must have gone before
 ## walking back in counts as a retreat (metres)
 const LEAVE_MARGIN := 25.0
 
@@ -57,7 +59,8 @@ var has_fired: bool = false
 ## Explicit player reference (main sets this; ServiceLocator is the fallback)
 var player_ref: Node3D = null
 
-## Full route: the climber has set off from camp (so coming back is a retreat)
+## Full route: the climber has set off from the high camp (so coming back is a
+## retreat)
 var has_left_camp: bool = false
 
 var _terrain: TerrainService = null
@@ -99,13 +102,16 @@ func _physics_process(_delta: float) -> void:
 
 	var run := GameStateManager.current_run
 	if run != null and run.is_full_route() and not run.summit_reached:
-		# A full route starts here: camp only ends the run as a retreat,
-		# once the climber has set off and come back without the summit
-		var distance := get_distance_to_goal(pos)
-		if distance > goal_radius + LEAVE_MARGIN:
+		# A camp only ends the run as a retreat, once the climber has set off
+		# and come back without the summit. (Whoever goes on down past the high
+		# camp has turned back too, and is home at base camp.)
+		var distance := HighCamp.distance_from(run.high_camp, pos)
+		if distance > HighCamp.RADIUS + LEAVE_MARGIN:
 			has_left_camp = true
-		elif has_left_camp and distance < goal_radius:
-			_arrive_retreat()
+		elif has_left_camp and distance < HighCamp.RADIUS:
+			_arrive_retreat("Back at the high camp. The summit will wait.")
+		if not has_fired and get_distance_to_goal(pos) < goal_radius:
+			_arrive_retreat("Base camp. The summit will wait.")
 		return
 
 	if get_distance_to_goal(pos) < goal_radius:
@@ -195,15 +201,15 @@ func _arrive() -> void:
 	GameStateManager.complete_run(outcome, "Reached base camp")
 
 
-## Back in camp without the summit: home safe, the summit will wait
-func _arrive_retreat() -> void:
+## Back in a camp without the summit: safe, the summit will wait
+func _arrive_retreat(words: String) -> void:
 	has_fired = true
 	var run := GameStateManager.current_run
-	EventBus.diegetic_message.emit("Back at base camp. The summit will wait.", 4.0)
+	EventBus.diegetic_message.emit(words, 4.0)
 	var outcome := GameEnums.ResolutionType.CLEAN_RETURN
 	if run != null and run.body_state != null and not run.body_state.injuries.is_empty():
 		outcome = GameEnums.ResolutionType.INJURED_RETURN
-	print("[DescentGoal] Retreated to base camp before the summit")
+	print("[DescentGoal] Turned back before the summit")
 	GameStateManager.complete_run(outcome, "Retreated before the summit")
 
 
@@ -225,21 +231,21 @@ func _find_player() -> Node3D:
 
 func _build_camp() -> void:
 	# Main tent, door facing the summit side (-X of camp is arbitrary; keep it simple)
-	var tent := _make_tent(3.2, 2.4, 1.8, TENT_COLOR)
+	var tent := make_tent(3.2, 2.4, 1.8, TENT_COLOR)
 	tent.position = Vector3(0.0, 0.0, 0.0)
 	add_child(tent)
 
 	# Smaller second tent
-	var tent_b := _make_tent(2.4, 1.9, 1.4, TENT_DOOR_COLOR)
+	var tent_b := make_tent(2.4, 1.9, 1.4, TENT_DOOR_COLOR)
 	tent_b.position = Vector3(4.5, 0.0, 2.5)
 	tent_b.rotation.y = deg_to_rad(35.0)
 	add_child(tent_b)
 
 	# Supply crates
-	var crate := _make_box(Vector3(0.8, 0.6, 0.8), CRATE_COLOR)
+	var crate := make_box(Vector3(0.8, 0.6, 0.8), CRATE_COLOR)
 	crate.position = Vector3(-2.6, 0.3, 1.8)
 	add_child(crate)
-	var crate_b := _make_box(Vector3(0.6, 0.5, 0.9), CRATE_COLOR)
+	var crate_b := make_box(Vector3(0.6, 0.5, 0.9), CRATE_COLOR)
 	crate_b.position = Vector3(-2.0, 0.25, 2.6)
 	crate_b.rotation.y = deg_to_rad(20.0)
 	add_child(crate_b)
@@ -252,12 +258,12 @@ func _build_camp() -> void:
 	pole_mesh.bottom_radius = 0.05
 	pole_mesh.height = POLE_HEIGHT
 	pole_mesh.radial_segments = 8
-	pole_mesh.material = _make_material(POLE_COLOR, 0.4)
+	pole_mesh.material = make_material(POLE_COLOR, 0.4)
 	pole.mesh = pole_mesh
 	pole.position = Vector3(2.2, POLE_HEIGHT * 0.5, -1.5)
 	add_child(pole)
 
-	var flag := _make_box(Vector3(1.1, 0.65, 0.03), FLAG_COLOR)
+	var flag := make_box(Vector3(1.1, 0.65, 0.03), FLAG_COLOR)
 	flag.name = "Flag"
 	flag.position = Vector3(2.2 + 0.58, POLE_HEIGHT - 0.4, -1.5)
 	add_child(flag)
@@ -300,7 +306,7 @@ func _build_camp() -> void:
 
 
 ## Triangular-prism tent: ridge along Z, open ends filled with triangles
-func _make_tent(length: float, width: float, height: float, color: Color) -> MeshInstance3D:
+static func make_tent(length: float, width: float, height: float, color: Color) -> MeshInstance3D:
 	var half_w := width * 0.5
 	var half_l := length * 0.5
 
@@ -333,28 +339,28 @@ func _make_tent(length: float, width: float, height: float, color: Color) -> Mes
 	var instance := MeshInstance3D.new()
 	instance.name = "Tent"
 	instance.mesh = mesh
-	var material := _make_material(color, 0.85)
+	var material := make_material(color, 0.85)
 	material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	instance.material_override = material
 	return instance
 
 
-func _add_tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3) -> void:
+static func _add_tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3) -> void:
 	st.add_vertex(a)
 	st.add_vertex(b)
 	st.add_vertex(c)
 
 
-func _make_box(size: Vector3, color: Color) -> MeshInstance3D:
+static func make_box(size: Vector3, color: Color) -> MeshInstance3D:
 	var instance := MeshInstance3D.new()
 	var box := BoxMesh.new()
 	box.size = size
-	box.material = _make_material(color, 0.9)
+	box.material = make_material(color, 0.9)
 	instance.mesh = box
 	return instance
 
 
-func _make_material(color: Color, roughness: float) -> StandardMaterial3D:
+static func make_material(color: Color, roughness: float) -> StandardMaterial3D:
 	var material := StandardMaterial3D.new()
 	material.albedo_color = color
 	material.roughness = roughness

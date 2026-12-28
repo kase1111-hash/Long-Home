@@ -312,7 +312,7 @@ enum KnowledgeLevel {
 
 enum RouteMode {
 	DESCENT,       # Start on the summit, get home
-	FULL_ROUTE     # Start at base camp: climb to the summit, then get home
+	FULL_ROUTE     # Start at the high camp: climb to the summit, then get home
 }
 
 enum RunPhase {

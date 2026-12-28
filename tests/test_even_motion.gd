@@ -25,7 +25,9 @@ extends SceneTree
 ## project classes are reached dynamically (see smoke_goal.gd).
 
 const MOUNTAIN := "knife_edge"
-const SEARCH_RADIUS := 200.0
+## A slope is looked for round a place so many metres down the line: the bowl
+const SEARCH_AT := 240
+const SEARCH_RADIUS := 60.0
 const PICTURES := 77
 ## Seconds each of them is watched for
 const WATCHED := 2.0
@@ -38,6 +40,9 @@ const EVEN := 0.1
 const STEADY := 0.2
 ## Metres a foot that stands flat may go in a second, and its ankle over the sole
 const STANDS := 0.02
+## ...and what a place 3000 m up can be off by itself: numbers there go in steps
+## of a quarter of a millimetre
+const GRAIN := 0.0003
 const ANKLE := 0.105
 
 ## Looks at the picture when everything in it has been moved
@@ -94,8 +99,10 @@ func _run() -> void:
 	if run == null:
 		_finish("")
 		return
-	# A slip shakes the camera, and an avalanche may come down: not what is looked at
+	# A slip shakes the camera and takes a foot along, and an avalanche may come
+	# down: not what is looked at
 	_pivot.motion_scale = 0.0
+	_player.posture.micro_slip_probability_scale = 0.0
 	(_locator.get_service("AvalancheSystem") as Node).trigger_scale = 0.0
 	var watcher := Watcher.new()
 	watcher.look = _look
@@ -165,7 +172,8 @@ func _check_feet() -> void:
 			if not before["flat"][side] or not now["flat"][side]:
 				continue
 			steps += 1
-			fastest = maxf(fastest, (now["feet"][side] as Vector3).distance_to(before["feet"][side]) / float(now["delta"]))
+			var went := (now["feet"][side] as Vector3).distance_to(before["feet"][side])
+			fastest = maxf(fastest, maxf(went - GRAIN, 0.0) / float(now["delta"]))
 			off_ground = maxf(off_ground, absf(float(now["over_ground"][side])))
 	_expect(steps > 10 and fastest < STANDS, "a foot that stands on the ground stays there (%.3f m/s at most, in %d pictures)" % [fastest, steps])
 	_expect(off_ground < 0.02, "and on it (%.0f mm off at most)" % (off_ground * 1000.0))
@@ -275,7 +283,7 @@ func _check_replay(run: Object) -> void:
 	await _set_off("skiing", run)
 	await _seconds(2.0)
 	var recording: Object = (_locator.get_service("RecordingService") as Node).get_current_recording()
-	var frames: Array = recording.frames
+	var frames: Array = range(recording.frame_count()).map(func(i: int) -> Object: return recording.get_frame(i))
 	# As it was recorded: speed between two frames against the speed
 	var changes := 0.0
 	var speeds := 0.0
@@ -397,11 +405,11 @@ func _trembling() -> float:
 func _find_run() -> Object:
 	var snow := [
 		int(_enums.SurfaceType["SNOW_FIRM"]), int(_enums.SurfaceType["SNOW_SOFT"]),
-		int(_enums.SurfaceType["SNOW_PACKED"]),
+		int(_enums.SurfaceType["SNOW_PACKED"]), int(_enums.SurfaceType["SNOW_POWDER"]),
 	]
-	var cells: Array = _terrain.find_cells(_player.global_position, SEARCH_RADIUS, func(cell: Object) -> bool:
+	var cells: Array = _terrain.find_cells(_terrain.corridor[SEARCH_AT], SEARCH_RADIUS, func(cell: Object) -> bool:
 		return cell.slope_angle >= 24.0 and cell.slope_angle <= 30.0 \
-			and int(cell.surface_type) in snow and cell.distance_to_cliff > 80.0)
+			and int(cell.surface_type) in snow and cell.distance_to_cliff > 20.0)
 	for cell in cells:
 		var at: Vector3 = cell.position
 		var below: Object = cell

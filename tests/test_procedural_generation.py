@@ -9,6 +9,7 @@ Tests the terrain generation pipeline without Godot runtime:
 - Terrain zone classification
 - Cliff detection and exit zone identification
 - Full procedural generation pipeline
+- A long rectangle of chunks, laid out in stretches from the summit to the camp
 """
 
 import math
@@ -539,6 +540,58 @@ def generate_cliff_heightmap(resolution: int, base_height: float = 3000.0,
 
     return heightmap
 
+# Stretches of a short mountain: how long each is (metres), the slope of the
+# line through it, and that of the walls beside it (degrees over open ground: 0)
+STRETCHES = [
+    ("run", 128.0, 18.0, 0.0),
+    ("couloir", 128.0, 31.0, 76.0),
+    ("bench", 64.0, 8.0, 0.0),
+    ("run", 192.0, 20.0, 0.0),
+]
+# Half the width of the snow in the couloir (metres)
+COULOIR_HALF_WIDTH = 10.0
+
+def generate_stretches_heightmap(across: int, down: int, cell_size: float,
+                                 top: float, summit_far: bool = False) -> List[float]:
+    """Heightmap of a rectangle, across x down samples, row by row.
+
+    The summit is at the first row, or at the last one if summit_far.
+    """
+    heights = [0.0] * (across * down)
+    line = top
+    for row in range(down):
+        s = row * cell_size
+        slope, wall = 0.0, 0.0
+        start = 0.0
+        for _name, length, line_slope, wall_slope in STRETCHES:
+            if start <= s < start + length:
+                slope, wall = line_slope, wall_slope
+            start += length
+        z = down - 1 - row if summit_far else row
+        for x in range(across):
+            off = abs((x - (across - 1) * 0.5) * cell_size)
+            beside = max(off - COULOIR_HALF_WIDTH, 0.0) if wall > 0.0 else 0.0
+            heights[z * across + x] = line + min(beside, 16.0) * math.tan(math.radians(wall))
+        line -= math.tan(math.radians(slope)) * cell_size
+    return heights
+
+def cut_into_chunks(heights: List[float], chunks_x: int, chunks_z: int,
+                    resolution: int, chunk_size: float) -> Dict[Tuple[int, int], TerrainChunk]:
+    """The chunks of a rectangle of ground, analysed"""
+    across = chunks_x * resolution
+    out: Dict[Tuple[int, int], TerrainChunk] = {}
+    for cz in range(chunks_z):
+        for cx in range(chunks_x):
+            data: List[float] = []
+            for z in range(resolution):
+                first = (cz * resolution + z) * across + cx * resolution
+                data.extend(heights[first:first + resolution])
+            chunk = TerrainChunk(Vector2i(cx, cz), chunk_size, resolution)
+            chunk.load_heightmap(data, resolution)
+            chunk.analyze()
+            out[(cx, cz)] = chunk
+    return out
+
 # =============================================================================
 # TEST SUITE
 # =============================================================================
@@ -588,6 +641,9 @@ def run_tests() -> bool:
 
     # Test 9: Full pipeline integration
     results.append(test_full_pipeline())
+
+    # Test 10: A long rectangle of chunks, both ways round
+    results.append(test_long_rectangle())
 
     # Print results
     print()
@@ -970,6 +1026,66 @@ def test_full_pipeline() -> TestResult:
             if cell.requires_rope and not (cell.is_cliff or cell.slope_angle >= SLOPE_THRESHOLDS["rappel_min"]):
                 result.fail(f"Cell requires rope but slope is only {cell.slope_angle:.1f}°")
                 return result
+
+    return result
+
+def test_long_rectangle() -> TestResult:
+    """A mountain longer than it is wide, cut into chunks: the way down holds
+    what its stretches promise, and the walls of the couloir are cliffs"""
+    result = TestResult("Long Rectangle of Stretches")
+    chunks_x, chunks_z, resolution, chunk_size = 2, 8, 32, 64.0
+    cell_size = chunk_size / resolution
+    across, down = chunks_x * resolution, chunks_z * resolution
+    drop = sum(length * math.tan(math.radians(slope)) for _n, length, slope, _w in STRETCHES)
+    middle = across // 2
+
+    for summit_far in (False, True):
+        way = "down towards -z" if summit_far else "down towards +z"
+        heights = generate_stretches_heightmap(across, down, cell_size, 3000.0, summit_far)
+        if len(heights) != across * down:
+            result.fail(f"{way}: {len(heights)} samples, expected {across * down}")
+            return result
+        chunks = cut_into_chunks(heights, chunks_x, chunks_z, resolution, chunk_size)
+
+        # Every sample lies where it belongs, whichever side is the longer one
+        for z in range(0, down, 7):
+            for x in range(0, across, 5):
+                cell = chunks[(x // resolution, z // resolution)].get_cell(Vector2i(x % resolution, z % resolution))
+                if cell.elevation != heights[z * across + x]:
+                    result.fail(f"{way}: sample ({x}, {z}) holds the height of another")
+                    return result
+                if abs(cell.position.x - (x + 0.5) * cell_size) > 0.001 or abs(cell.position.z - (z + 0.5) * cell_size) > 0.001:
+                    result.fail(f"{way}: sample ({x}, {z}) stands in another place")
+                    return result
+
+        # The line falls all the way, by what the stretches add up to
+        rows = list(range(down - 1, -1, -1)) if summit_far else list(range(down))
+        line = [heights[z * across + middle] for z in rows]
+        if any(after >= before for before, after in zip(line, line[1:])):
+            result.fail(f"{way}: the line climbs on its way down")
+        if abs((line[0] - line[-1]) - drop) > 2.0:
+            result.fail(f"{way}: the line falls {line[0] - line[-1]:.0f} m, expected {drop:.0f} m")
+
+        # Each stretch: as steep as it is said to be, with cliffs only beside
+        # the couloir (rows at the seams of chunks see no neighbour, so not those)
+        start = 0.0
+        for name, length, slope, wall in STRETCHES:
+            first, last = int(start / cell_size), int((start + length) / cell_size)
+            start += length
+            cliffs = 0
+            for row in range(first + 3, last - 3):
+                z = rows[row]
+                if z % resolution in (0, resolution - 1):
+                    continue
+                cell = chunks[(middle // resolution, z // resolution)].get_cell(Vector2i(middle % resolution + 1, z % resolution))
+                if abs(cell.slope_angle - slope) > 1.0 or cell.is_cliff:
+                    result.fail(f"{way}: the line through the {name} is {cell.slope_angle:.1f} degrees, expected {slope:.1f}")
+                    return result
+                for x in range(1, resolution - 1):
+                    if chunks[(0, z // resolution)].get_cell(Vector2i(x, z % resolution)).is_cliff:
+                        cliffs += 1
+            if (cliffs > 0) != (wall > 0.0):
+                result.fail(f"{way}: {cliffs} cliff cells beside the {name}")
 
     return result
 

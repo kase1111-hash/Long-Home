@@ -160,6 +160,9 @@ func _save_phase(saves: Node) -> void:
 	var mountain_expect := {}
 	_expect(is_instance_valid(avalanches) and avalanches.active and avalanches.field != null, "the day's snowpack is on the mountain")
 	if is_instance_valid(avalanches) and avalanches.active and avalanches.field != null:
+		# (the last day's avalanches that are laid on the mountain on the way would
+		# go on changing it while it is being measured here)
+		avalanches.finish_recent_avalanches()
 		var recents: int = avalanches._settled.size()
 		var flow: Object = null
 		var tries := 0
@@ -204,7 +207,9 @@ func _save_phase(saves: Node) -> void:
 			break
 	_expect(mountain_expect.has("crevasse_id"), "a bridge was found to break")
 
-	# What the ground looks like now, where it changed most
+	# What the ground looks like now, where it changed most (once what the avalanche
+	# has left to be worked out is done)
+	terrain.flush_pending_meshes()
 	var changes: Dictionary = terrain.get_changes()
 	var heights: Dictionary = changes["heights"]
 	var keys: Array = heights.keys()
@@ -220,6 +225,12 @@ func _save_phase(saves: Node) -> void:
 	var bed_cells: Array = []
 	for key in (changes["beds"] as Array).slice(0, 6):
 		bed_cells.append(terrain.vertex_position(key))
+	# Edges cut out of snow are snow however steep they are
+	var cut_cells: Array = []
+	for key in changes["cut"]:
+		var at: Vector2 = terrain.vertex_position(key)
+		cut_cells.append([at, terrain.get_surface_at(Vector3(at.x, 0.0, at.y))])
+	mountain_expect["cut_cells"] = cut_cells
 	mountain_expect["changed"] = heights.size()
 	mountain_expect["samples"] = samples
 	mountain_expect["debris_cells"] = debris_cells
@@ -361,7 +372,7 @@ func _continue_phase(saves: Node) -> void:
 			kept = kept and incident["type"] == before[i][0] and is_equal_approx(incident["game_time"], before[i][1])
 		else:
 			since.append(incident["type"])
-	var by_chance: bool = since.all(func(type: String) -> bool: return type in ["fall", "avalanche_natural", "serac_fall"])
+	var by_chance: bool = since.all(func(type: String) -> bool: return type in ["fall", "micro_slip", "avalanche_natural", "serac_fall"])
 	_expect(run.decisions.size() == expect["decisions"] and kept and by_chance,
 		"the day's decisions and incidents are the ones made (%d, %d; %s since)" % [run.decisions.size(), before.size(), since])
 	_expect(run.start_conditions.climb_id == expect["climb_id"] and run.start_conditions.weather_id == "front" \
@@ -408,6 +419,14 @@ func _continue_phase(saves: Node) -> void:
 		if cell == null or not cell.avalanche_bed:
 			beds_ok = false
 	_expect(beds_ok, "the bed the slab slid off is still a bed")
+	var cuts_astray := 0
+	for entry in left.get("cut_cells", []):
+		var at: Vector2 = entry[0]
+		if terrain.get_surface_at(Vector3(at.x, 0.0, at.y)) != int(entry[1]):
+			cuts_astray += 1
+	_expect(not (left.get("cut_cells", []) as Array).is_empty() and cuts_astray == 0
+		and (terrain.get_changes()["cut"] as Array).size() == (left.get("cut_cells", []) as Array).size(),
+		"and what was cut out of snow is what it was (%d of %d places astray)" % [cuts_astray, (left.get("cut_cells", []) as Array).size()])
 	# (but for one that is on its way down now)
 	_expect(avalanches._settled.size() == int(left.get("settled", -1)) and avalanches._visuals.size() == avalanches._settled.size() + avalanches.flows.size(),
 		"every avalanche that had run is there to be read, and none was added (%d)" % avalanches._settled.size())
@@ -424,6 +443,7 @@ func _continue_phase(saves: Node) -> void:
 		var crevasse_system: Object = _locator.get_service("CrevasseSystem")
 		_expect((crevasse_system.to_save()["probe_holes"] as PackedVector2Array).size() == int(left.get("probe_holes", -1)), "the probe hole beside it is still there")
 	_expect((run.get_meta("planned_route", PackedVector3Array()) as PackedVector3Array).size() == expect["planned"], "the planned line is still the plan")
+	_expect(run.has_meta("plan_measured_descent"), "and is measured before anybody looks at the card")
 	_expect(not saves.has_suspended_run(), "the save is used up")
 	_expect(root.get_viewport().get_camera_3d() == player.camera_pivot.camera, "the view is the climber's own")
 	_expect(_main.get("descent_hud") != null and (_main.get("world") as Node3D).visible, "the mountain and the HUD are there")

@@ -216,6 +216,8 @@ func _test_the_way_to_the_mountain() -> bool:
 	var pages: TabContainer = plan.find_child("Tabs", true, false)
 	for page in pages.get_tab_count():
 		_reach_all(plan, "plan, %s" % pages.get_tab_title(pages.current_tab))
+		var above: Control = plan.confirm_button.find_valid_focus_neighbor(SIDE_TOP)
+		_expect(above != null and pages.is_ancestor_of(above), "and up from the way down the mountain is the plan, not the strip of the map (%s)" % _name(above))
 		await _press(JOY_BUTTON_RIGHT_SHOULDER)
 	await _go_to(plan.weather_picker)
 	for page in pages.get_tab_count():
@@ -227,16 +229,24 @@ func _test_the_way_to_the_mountain() -> bool:
 	await _go_to(plan.draw_button)
 	await _press(JOY_BUTTON_A)
 	_has_focus(map, "A on Draw Route takes the pencil up on the map")
-	_expect(map.waypoints.is_empty(), "and marks nothing yet")
+	_expect(map.is_copied() and map.waypoints.size() > 2, "with the normal route still on it (%d waypoints)" % map.waypoints.size())
+	var notes: Label = plan.route_info_panel.get_node("RecommendationsLabel")
+	var planner: GDScript = load("res://src/ui/planning/route_planner.gd")
+	plan.current_analysis.recommendations.append(planner.OTHER_LINE)
+	plan._update_route_info()
+	_expect(notes.text.contains("the normal route") and not notes.text.contains("alternative"),
+		"and nobody advises another line than the easiest (%s)" % notes.text.replace("\n", " / "))
 	var zoom: float = map.zoom
 	await _press(JOY_BUTTON_RIGHT_SHOULDER)
-	_expect(map.zoom > zoom and map.waypoints.is_empty(), "RB looks closer")
+	_expect(map.zoom > zoom and map.is_copied(), "RB looks closer and marks nothing")
 	await _push_stick(JOY_AXIS_LEFT_Y, 1.0, 0.3)
 	await _press(JOY_BUTTON_A)
 	await _push_stick(JOY_AXIS_LEFT_X, 1.0, 0.3)
 	await _press(JOY_BUTTON_A)
 	_expect(map.waypoints.size() == 2 and map.waypoints[1].x > map.waypoints[0].x and map.waypoints[0].y > map.summit_position.y,
-		"the stick moves it and A marks waypoints (%s)" % str(map.waypoints))
+		"the stick moves it and A marks waypoints of a new line (%s)" % str(map.waypoints))
+	await _press(JOY_BUTTON_X)
+	_expect(map.waypoints.size() == 1, "X takes the last one back")
 	_has_focus(map, "the focus stays on the map meanwhile")
 	await _press(JOY_BUTTON_B)
 	_state_is("PLANNING", "B puts the pencil down")
@@ -244,6 +254,8 @@ func _test_the_way_to_the_mountain() -> bool:
 	await _go_to(plan.clear_button)
 	await _press(JOY_BUTTON_A)
 	_expect(map.waypoints.is_empty(), "and Clear Route rubs the line out")
+	plan.refresh()
+	_expect(map.waypoints.is_empty(), "for good")
 
 	await _go_to(plan.confirm_button)
 	await _press(JOY_BUTTON_A, 1.5)
@@ -282,10 +294,14 @@ func _test_pause_menu() -> void:
 		var opener: Button = menu.get(row[0])
 		for way_back in [JOY_BUTTON_B, JOY_BUTTON_START]:
 			await _go_to(opener)
+			_state_manager.current_run.current_time = 13.61
 			await _press(JOY_BUTTON_A)
 			var screen: Control = _main.get(row[1])
 			_expect(screen != null and screen.visible and not menu.visible, "A on %s opens it" % opener.text)
 			_reach_all(screen, opener.text)
+			if opener == menu.map_button:
+				var says: Array = screen.info_content.find_children("*", "Label", true, false).map(func(label: Label) -> String: return label.text)
+				_expect("13:36" in says, "the map check says what the time is (13:36 in %s)" % [says])
 			await _press(way_back, 0.4)
 			_expect(not screen.visible and menu.visible and paused, "%s is left with %s" % [opener.text, "B" if way_back == JOY_BUTTON_B else "Start"])
 			_has_focus(opener, "and the focus is back on %s" % opener.text)
@@ -459,10 +475,13 @@ func _test_second_day() -> void:
 	await _go_to(_main.get("planning_screen").confirm_button)
 	await _press(JOY_BUTTON_A, 1.5)
 	_state_is("DESCENT", "a second day is reached the same way")
-	# (a run is only set aside once the climber stands on the snow)
-	var until := Time.get_ticks_msec() + 20000
+	# (a run is only set aside once the climber stands on the snow, and while none
+	# of it moves: on a dangerous day a slope may go by itself, for half a minute)
+	_locator.get_service("AvalancheSystem").natural_scale = 0.0
+	var until := Time.get_ticks_msec() + 90000
 	while not (_main.get_suspend_block_reason() as String).is_empty() and Time.get_ticks_msec() < until:
 		await process_frame
+	_expect((_main.get_suspend_block_reason() as String).is_empty(), "and nothing is in the way of leaving it (%s)" % _main.get_suspend_block_reason())
 	await _press(JOY_BUTTON_START)
 	await _go_to((_main.get("pause_menu") as Control).save_quit_button)
 	await _press(JOY_BUTTON_A, 0.6)

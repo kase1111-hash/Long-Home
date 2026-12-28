@@ -37,7 +37,7 @@ const SUSTAINED_WINDOW := 10
 ## Sustainable pace as a fraction of flat-out (stops, route finding, breathing)
 const PACE := 0.85
 ## Walking speed on the flat (m/s real time, PlayerController.base_walk_speed)
-const BASE_WALK_SPEED := 2.4
+const BASE_WALK_SPEED := 3.2
 ## Pace on a glacier: route finding round crevasses, probing ahead
 const GLACIER_PACE := 0.85
 ## Average of the downclimbing placement pulse (0.3 + 0.7 * mean sin^2)
@@ -117,6 +117,28 @@ class Pitch:
 		}
 
 
+## Adds up the metres of a stretch that comes and goes along a line
+class Tally:
+	## All of them, and the longest single one. A gap shorter than BRIDGED does
+	## not part it
+	var metres: float = 0.0
+	var longest: float = 0.0
+	var _run: float = 0.0
+	var _gap: float = 0.0
+	const BRIDGED := 8.0
+
+	func go_on(is_there: bool, distance: float) -> void:
+		if is_there:
+			metres += distance
+			_run += distance
+			_gap = 0.0
+			longest = maxf(longest, _run)
+			return
+		_gap += distance
+		if _gap >= BRIDGED:
+			_run = 0.0
+
+
 class Result:
 	## Resampled line (y = ground)
 	var points: PackedVector3Array = PackedVector3Array()
@@ -138,12 +160,18 @@ class Result:
 	var max_slope: float = 0.0
 	## Steepest ~20 m stretch walked, climbed or skied (deg, abseils excluded)
 	var sustained_slope: float = 0.0
+	## Half of the line is less steep than this (deg, abseils excluded)
+	var median_slope: float = 0.0
 	## Horizontal metres of each kind
 	var metres_by_kind: Dictionary = {}
+	## Horizontal metres at downclimbing angles, on steep ice and on a glacier,
+	## in all and in the longest single stretch (that is what grades a line)
 	var steep_metres: float = 0.0
 	var ice_metres: float = 0.0
-	## Horizontal metres on a glacier
 	var glacier_metres: float = 0.0
+	var longest_steep: float = 0.0
+	var longest_ice: float = 0.0
+	var longest_glacier: float = 0.0
 	var exposed_metres: float = 0.0
 	var exposure: float = 0.0
 	var snow_fraction: float = 0.0
@@ -164,10 +192,11 @@ class Result:
 	var min_rope_length: float = 0.0
 	## Avalanche terrain (the ground itself, not the day's snowpack):
 	## horizontal metres on open snow slopes of 30-50 deg (where slabs start),
-	## per aspect (AvalancheConditions sectors), the steepest of them, metres
-	## in the paths below such slopes, and the ATES class (1 Simple,
-	## 2 Challenging, 3 Complex)
+	## on the longest of them, per aspect (AvalancheConditions sectors), the
+	## steepest of them, metres in the paths below such slopes, and the ATES
+	## class (1 Simple, 2 Challenging, 3 Complex)
 	var avalanche_metres: float = 0.0
+	var longest_avalanche_slope: float = 0.0
 	var avalanche_aspect_metres: PackedFloat32Array = PackedFloat32Array([0, 0, 0, 0, 0, 0, 0, 0])
 	var avalanche_max_slope: float = 0.0
 	var runout_metres: float = 0.0
@@ -231,302 +260,47 @@ static func travel_mode_for(state: int, slide_control: int) -> int:
 # MEASUREMENT
 # =============================================================================
 
-## Measure a line. options:
+## Measure a line, in one piece (RouteMeasurement does it a little at a time).
+## options:
 ##   rope_length    float  rope carried (abseil = half of it); default 60
 ##   has_crampons   bool   pace and footing with crampons where they help; default true
 ##   weight_modifier float pack weight pace factor; default 0.95
 ##   modes          PackedByteArray  travel mode per input point (travelled lines)
 ##   rappels_made   int    abseils actually made (travelled lines); -1 = from the terrain
 static func measure(line: PackedVector3Array, terrain: TerrainService, options: Dictionary = {}) -> Result:
-	var result := Result.new()
-	if line.size() < 2 or terrain == null:
-		return result
-
-	var rope_length: float = options.get("rope_length", DEFAULT_ROPE_LENGTH)
-	if rope_length <= 0.0:
-		rope_length = DEFAULT_ROPE_LENGTH
-	var max_rappel := rope_length * 0.5
-	var has_crampons: bool = options.get("has_crampons", true)
-	var weight_modifier: float = options.get("weight_modifier", 0.95)
-	var input_modes: PackedByteArray = options.get("modes", PackedByteArray())
-	var rappels_made: int = options.get("rappels_made", -1)
-
-	var modes := PackedByteArray()
-	_resample(line, input_modes, terrain, result, modes)
-	var n := result.points.size()
-	if n < 2:
-		return result
-
-	result.start_elevation = result.points[0].y
-	result.end_elevation = result.points[n - 1].y
-	result.ascending = result.end_elevation > result.start_elevation
-
-	# --- per-step classification and timing -------------------------------
-	var steps := n - 1
-	var geo_kinds := PackedByteArray()
-	var kinds := PackedByteArray()
-	var slopes := PackedFloat32Array()
-	var surfaces := PackedInt32Array()
-	var exposed := PackedByteArray()
-	var on_glacier := PackedByteArray()
-	var step_seconds := PackedFloat32Array()
-	geo_kinds.resize(steps)
-	kinds.resize(steps)
-	slopes.resize(steps)
-	surfaces.resize(steps)
-	exposed.resize(steps)
-	on_glacier.resize(steps)
-	step_seconds.resize(steps)
-
-	var boots := GameEnums.Footwear.BOOTS
-	var crampons := GameEnums.Footwear.CRAMPONS
-	var snow_metres := 0.0
-
-	for i in range(steps):
-		var a := result.points[i]
-		var b := result.points[i + 1]
-		var mid := (a + b) * 0.5
-		var cell := terrain.get_cell_at(mid)
-		var slope := 0.0
-		var surface := GameEnums.SurfaceType.SNOW_FIRM
-		var rope := false
-		var cliff_distance := 1000.0
-		var slope_dir := Vector3.ZERO
-		var glacier_cell := false
-		if cell != null:
-			slope = cell.slope_angle
-			surface = cell.surface_type
-			rope = cell.requires_rope
-			cliff_distance = cell.distance_to_cliff
-			slope_dir = cell.slope_direction
-			glacier_cell = cell.is_glacier
-		on_glacier[i] = 1 if glacier_cell else 0
-		slopes[i] = slope
-		surfaces[i] = surface
-
-		var geo := Kind.WALK
-		if rope:
-			geo = Kind.RAPPEL
-		elif slope >= GameEnums.SLOPE_THRESHOLDS.downclimb_min:
-			geo = Kind.DOWNCLIMB
-		elif slope >= GameEnums.SLOPE_THRESHOLDS.slide_min:
-			# Where a slip turns into a slide
-			geo = Kind.STEEP
-		geo_kinds[i] = geo
-
-		var kind := geo
-		if not modes.is_empty():
-			match int(modes[i]):
-				MODE_ADRIFT:
-					kind = Kind.ADRIFT
-				MODE_ROPE:
-					kind = Kind.RAPPEL
-				MODE_GLIDE:
-					kind = Kind.GLIDE
-				_:
-					# On foot over rope ground (a short step taken without
-					# the rope) counts as downclimbing it
-					if geo == Kind.RAPPEL:
-						kind = Kind.DOWNCLIMB
-		kinds[i] = kind
-
-		var horizontal := Vector2(b.x - a.x, b.z - a.z).length()
-		var dy := b.y - a.y
-		result.surface_length += sqrt(horizontal * horizontal + dy * dy)
-		if dy < 0.0:
-			result.height_loss -= dy
-		else:
-			result.height_gain += dy
-
-		if TractionModel.is_snow(surface):
-			snow_metres += horizontal
-
-		var is_exposed := (
-			cliff_distance < EXPOSURE_CLIFF_DISTANCE
-			and slope >= GameEnums.SLOPE_THRESHOLDS.walkable_max
-			and kind != Kind.RAPPEL
-		)
-		exposed[i] = 1 if is_exposed else 0
-
-		# Book time: foot travel over the geometry (rope pitches are timed per abseil)
-		step_seconds[i] = 0.0
-		if geo != Kind.RAPPEL and horizontal > 0.0001:
-			var heading := Vector3(b.x - a.x, 0.0, b.z - a.z) / horizontal
-			var along := heading.dot(slope_dir) if slope_dir != Vector3.ZERO else 0.0
-			var across := sqrt(maxf(0.0, 1.0 - along * along))
-			var steepness := tan(deg_to_rad(minf(slope, 85.0)))
-			var surface_distance := sqrt(horizontal * horizontal + dy * dy)
-			var speed := 0.0
-			if geo == Kind.DOWNCLIMB:
-				var climb := TractionModel.downclimb_speed(slope, surface, boots)
-				if has_crampons:
-					climb = maxf(climb, TractionModel.downclimb_speed(slope, surface, crampons))
-				speed = climb * CLIMB_PULSE_MEAN
-				if dy > 0.0 and along < -0.3:
-					speed *= 0.6  # Climbing up
-				elif absf(along) < 0.5:
-					speed *= 0.8  # Across the face
-			else:
-				var surface_speed := TractionModel.walk_surface_speed(surface, boots)
-				if has_crampons:
-					surface_speed = maxf(surface_speed, TractionModel.walk_surface_speed(surface, crampons))
-				var grade := dy / horizontal
-				var cross := steepness * across
-				speed = BASE_WALK_SPEED * surface_speed * TractionModel.tobler_factor(grade, cross, surface) * weight_modifier
-			speed *= PACE
-			if glacier_cell:
-				speed *= GLACIER_PACE
-			step_seconds[i] = surface_distance / maxf(speed, 0.05)
-
-	result.snow_fraction = snow_metres / maxf(result.distances[n - 1], 0.001)
-	result.length = result.distances[n - 1]
-
-	# --- pitches -----------------------------------------------------------
-	result.pitches = _build_pitches(result, kinds, slopes, surfaces, exposed, max_rappel)
-	for pitch in result.pitches:
-		for i in range(pitch.first_sample, pitch.last_sample):
-			if on_glacier[i] == 1:
-				pitch.glacier = true
-				break
-
-	# Timing per pitch (rope pitches by abseil, from the geometry)
-	var total_seconds := 0.0
-	for pitch in result.pitches:
-		var seconds := 0.0
-		for i in range(pitch.first_sample, pitch.last_sample):
-			seconds += step_seconds[i]
-		# Abseil time comes from the geometric rope ground inside the pitch
-		var geo_rope := _geo_rope_runs(result, geo_kinds, pitch.first_sample, pitch.last_sample)
-		for height in geo_rope:
-			if height < MIN_RAPPEL_HEIGHT:
-				# A short step: climbed, at downclimbing pace
-				seconds += height / (0.3 * PACE)
-				continue
-			var count := int(ceil(height / max_rappel))
-			for _k in range(count):
-				var drop := height / float(count)
-				seconds += RAPPEL_ANCHOR_SEARCH + RAPPEL_SETUP + drop / RAPPEL_SPEED + RAPPEL_PULL
-			if result.ascending and height >= MIN_BLOCKING_HEIGHT:
-				result.ascent_blocked = true
-		pitch.minutes = seconds * GameEnums.TIME_SCALE / 60.0
-		total_seconds += seconds
-	result.minutes = total_seconds * GameEnums.TIME_SCALE / 60.0
-
-	# --- totals ------------------------------------------------------------
-	for kind_key in Kind.values():
-		result.metres_by_kind[kind_key] = 0.0
-	var counted_rappels := 0
-	for pitch in result.pitches:
-		result.metres_by_kind[pitch.kind] = float(result.metres_by_kind.get(pitch.kind, 0.0)) + pitch.length
-		if pitch.kind == Kind.RAPPEL:
-			counted_rappels += pitch.rappels
-			result.rappel_height += pitch.get_height()
-			result.longest_rappel = maxf(result.longest_rappel, pitch.longest_rappel)
-
-	var voluntary_metres := 0.0
-	var adrift_drop := 0.0
-	for i in range(steps):
-		var horizontal := result.distances[i + 1] - result.distances[i]
-		result.max_slope = maxf(result.max_slope, slopes[i])
-		if kinds[i] == Kind.ADRIFT:
-			# Signed height covered out of control, in the line's direction
-			var step_dy := result.points[i + 1].y - result.points[i].y
-			adrift_drop += step_dy if result.ascending else -step_dy
-			continue
-		voluntary_metres += horizontal
-		if kinds[i] == Kind.DOWNCLIMB or (kinds[i] == Kind.GLIDE and slopes[i] >= GameEnums.SLOPE_THRESHOLDS.downclimb_min):
-			result.steep_metres += horizontal
-		if surfaces[i] == GameEnums.SurfaceType.ICE and slopes[i] >= GameEnums.SLOPE_THRESHOLDS.slide_min and kinds[i] != Kind.RAPPEL:
-			result.ice_metres += horizontal
-		if exposed[i] == 1:
-			result.exposed_metres += horizontal
-		if on_glacier[i] == 1:
-			result.glacier_metres += horizontal
-	result.exposure = result.exposed_metres / maxf(voluntary_metres, 1.0)
-	result.controlled_vertical = maxf(0.0, result.get_vertical() - adrift_drop)
-	result.sustained_slope = _sustained_slope(slopes, kinds)
-
-	result.rappels = counted_rappels if rappels_made < 0 else rappels_made
-	result.rope_required = counted_rappels > 0
-	if result.longest_rappel > 0.0:
-		result.min_rope_length = maxf(30.0, ceilf(result.longest_rappel * 2.0 / 10.0) * 10.0)
-
-	result.crampons_advised = result.ice_metres > 5.0 or _hard_snow_metres(result, slopes, surfaces, kinds) > 20.0
-
-	result.grade_value = AlpineGrade.grade_value(
-		result.sustained_slope, result.steep_metres, result.rappels, result.exposure, result.ice_metres,
-		result.glacier_metres
-	)
-	result.grade = AlpineGrade.grade_name(result.grade_value)
-	result.commitment = AlpineGrade.commitment(result.minutes)
-	result.step_kinds = kinds
-	_measure_avalanche_terrain(result, terrain, slopes, surfaces)
-	return result
+	var work := RouteMeasurement.new()
+	work.begin(line, terrain, options)
+	while not work.step(1 << 62):
+		pass
+	return work.result
 
 
 const ATES_NAMES: Array[String] = ["", "Simple", "Challenging", "Complex"]
 ## Avalanche terrain: open snow slopes between these angles (deg)
 const AVALANCHE_MIN_SLOPE := 30.0
 const AVALANCHE_MAX_SLOPE := 50.0
+## One such slope longer than this makes a line Complex by itself (metres)
+const ATES_OPEN_SLOPE := 150.0
 
 
-## Avalanche terrain along the line, and its ATES class. The Avalanche
-## Terrain Exposure Scale rates a route by how much of it lies in or below
-## avalanche start zones: Simple (low angle or forest, the odd runout),
-## Challenging (well-defined paths and start zones, with ways to limit the
-## exposure), Complex (large open slopes, overlapping paths, terrain traps,
-## crevassed icefalls; little way to limit it).
-static func _measure_avalanche_terrain(result: Result, terrain: TerrainService, slopes: PackedFloat32Array, surfaces: PackedInt32Array) -> void:
-	var steps := slopes.size()
-	for i in range(steps):
-		var horizontal := result.distances[i + 1] - result.distances[i]
-		var mid := (result.points[i] + result.points[i + 1]) * 0.5
-		var slope := slopes[i]
-		var snow := TractionModel.is_snow(surfaces[i])
-		if snow and slope >= AVALANCHE_MIN_SLOPE and slope <= AVALANCHE_MAX_SLOPE and not _forested(terrain, mid):
-			result.avalanche_metres += horizontal
-			result.avalanche_max_slope = maxf(result.avalanche_max_slope, slope)
-			var cell := terrain.get_cell_at(mid)
-			if cell != null and cell.slope_direction.length_squared() > 0.0001:
-				var sector := AvalancheConditions.aspect_of(Vector2(cell.slope_direction.x, cell.slope_direction.z))
-				result.avalanche_aspect_metres[sector] += horizontal
-		elif i % 4 == 0 and _below_avalanche_slope(terrain, mid):
-			result.runout_metres += minf(horizontal * 4.0, result.length - result.distances[i])
+## The class of a line. The Avalanche Terrain Exposure Scale rates a route by
+## how much of it lies in or below avalanche start zones: Simple (low angle or
+## forest, the odd runout), Challenging (well-defined paths and start zones, with
+## ways to limit the exposure), Complex (large open slopes, overlapping paths,
+## terrain traps, crevassed icefalls; little way to limit it). A share of the
+## line counts, not metres in all: a route is not Complex for being long. One
+## slope that is wide open counts by itself.
+static func ates_class(result: Result) -> int:
 	var length := maxf(result.length, 1.0)
 	var start_share := result.avalanche_metres / length
 	var runout_share := result.runout_metres / length
-	if result.avalanche_metres < 15.0 and runout_share < 0.1 and result.glacier_metres < 40.0:
-		result.ates = 1
-	elif result.avalanche_metres > 150.0 or start_share > 0.3 or runout_share > 0.45 or result.glacier_metres > 150.0:
-		result.ates = 3
-	else:
-		result.ates = 2
-
-
-## Dense trees anchor the snowpack
-static func _forested(terrain: TerrainService, p: Vector3) -> bool:
-	if terrain.scatter == null:
-		return false
-	return terrain.scatter.count_trees_near(p, 5.0, 2.0) >= 3
-
-
-## Is a point in the path of an avalanche slope above it? Walk up the fall
-## line: 24 m or more of open steep snow within 120 m means yes
-static func _below_avalanche_slope(terrain: TerrainService, p: Vector3) -> bool:
-	var point := p
-	var steep := 0
-	for _k in range(20):
-		var cell := terrain.get_cell_at(point)
-		if cell == null or cell.slope_direction.length_squared() < 0.0001:
-			return false
-		if TractionModel.is_snow(cell.surface_type) and cell.slope_angle >= AVALANCHE_MIN_SLOPE and cell.slope_angle <= AVALANCHE_MAX_SLOPE + 10.0:
-			steep += 1
-			if steep >= 4:
-				return true
-		point -= cell.slope_direction.normalized() * 6.0
-		if not terrain.has_terrain_at(point):
-			return false
-	return false
+	var glacier_share := result.glacier_metres / length
+	if (result.longest_avalanche_slope > ATES_OPEN_SLOPE or start_share > 0.3
+			or runout_share > 0.45 or glacier_share > 0.33):
+		return 3
+	if start_share < 0.03 and result.longest_avalanche_slope < 30.0 and runout_share < 0.1 and glacier_share < 0.09:
+		return 1
+	return 2
 
 
 ## "Challenging (ATES 2) · 120 m of 30-50° slopes facing N, NE"
@@ -539,47 +313,9 @@ static func avalanche_line(metrics: Result) -> String:
 	return text
 
 
-## Resample the line every SAMPLE_STEP horizontal metres onto the ground,
-## carrying the travel mode of the source segment
-static func _resample(
-	line: PackedVector3Array,
-	input_modes: PackedByteArray,
-	terrain: TerrainService,
-	result: Result,
-	modes: PackedByteArray
-) -> void:
-	var has_modes := input_modes.size() == line.size()
-	var travelled := 0.0
-	var next_sample := 0.0
-	for i in range(line.size() - 1):
-		var a := line[i]
-		var b := line[i + 1]
-		var seg := Vector2(b.x - a.x, b.z - a.z).length()
-		if seg < 0.0001:
-			continue
-		while next_sample <= travelled + seg:
-			var t := (next_sample - travelled) / seg
-			var p := a.lerp(b, t)
-			p.y = terrain.get_height_at(p)
-			result.points.append(p)
-			result.distances.append(next_sample)
-			if has_modes:
-				modes.append(input_modes[i])
-			next_sample += SAMPLE_STEP
-		travelled += seg
-	# Always end exactly on the last point
-	var last := line[line.size() - 1]
-	if result.distances.is_empty() or travelled - result.distances[result.distances.size() - 1] > 0.25:
-		last.y = terrain.get_height_at(last)
-		result.points.append(last)
-		result.distances.append(travelled)
-		if has_modes:
-			modes.append(input_modes[line.size() - 1])
-
-
 ## Group steps into pitches: runs of one kind, short runs folded into the
 ## run before them, rope runs too short to abseil turned into downclimbing
-static func _build_pitches(
+static func build_pitches(
 	result: Result,
 	kinds: PackedByteArray,
 	slopes: PackedFloat32Array,
@@ -670,7 +406,7 @@ static func _build_pitches(
 
 
 ## Heights of the geometric rope runs between two samples
-static func _geo_rope_runs(result: Result, geo_kinds: PackedByteArray, first: int, last: int) -> Array[float]:
+static func rope_runs(result: Result, geo_kinds: PackedByteArray, first: int, last: int) -> Array[float]:
 	var heights: Array[float] = []
 	var i := first
 	while i < last:
@@ -686,7 +422,7 @@ static func _geo_rope_runs(result: Result, geo_kinds: PackedByteArray, first: in
 
 
 ## Steepest mean slope over SUSTAINED_WINDOW consecutive voluntary, non-rope steps
-static func _sustained_slope(slopes: PackedFloat32Array, kinds: PackedByteArray) -> float:
+static func sustained_slope_of(slopes: PackedFloat32Array, kinds: PackedByteArray) -> float:
 	var eligible := PackedFloat32Array()
 	var best := 0.0
 	for i in range(slopes.size()):
@@ -697,6 +433,18 @@ static func _sustained_slope(slopes: PackedFloat32Array, kinds: PackedByteArray)
 			continue
 		eligible.append(slopes[i])
 	return maxf(best, _window_max(eligible))
+
+
+## The slope that half of the voluntary, non-rope steps stay under
+static func median_slope_of(slopes: PackedFloat32Array, kinds: PackedByteArray) -> float:
+	var eligible := PackedFloat32Array()
+	for i in range(slopes.size()):
+		if kinds[i] != Kind.RAPPEL and kinds[i] != Kind.ADRIFT:
+			eligible.append(slopes[i])
+	if eligible.is_empty():
+		return 0.0
+	eligible.sort()
+	return eligible[eligible.size() / 2]
 
 
 static func _window_max(values: PackedFloat32Array) -> float:
@@ -714,7 +462,7 @@ static func _window_max(values: PackedFloat32Array) -> float:
 
 
 ## Metres of firm or packed snow at 25 deg or more (crampon ground)
-static func _hard_snow_metres(result: Result, slopes: PackedFloat32Array, surfaces: PackedInt32Array, kinds: PackedByteArray) -> float:
+static func hard_snow_metres(result: Result, slopes: PackedFloat32Array, surfaces: PackedInt32Array, kinds: PackedByteArray) -> float:
 	var metres := 0.0
 	for i in range(slopes.size()):
 		if kinds[i] == Kind.RAPPEL or slopes[i] < GameEnums.SLOPE_THRESHOLDS.walkable_max:

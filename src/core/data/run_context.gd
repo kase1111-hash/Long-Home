@@ -100,7 +100,8 @@ var travel_mode: int = 0
 # ROUTE MODE (full route: up, then down)
 # =============================================================================
 
-## Descent only, or the full route from base camp to the summit and back
+## Descent only, or the full route: from the high camp to the summit, and down
+## to base camp
 @export var route_mode: GameEnums.RouteMode = GameEnums.RouteMode.DESCENT
 
 ## Which way the climber is heading
@@ -114,6 +115,14 @@ var travel_mode: int = 0
 
 ## path_history index at the summit (-1 = not yet)
 @export var summit_path_index: int = -1
+
+## Full route: the high camp the climber set out from, on the ground (HighCamp)
+@export var high_camp: Vector3 = Vector3.ZERO
+
+## The shape the ground had when this run began (TerrainService.GROUND_SHAPE).
+## A run that began on another one is brought over (OldGround); what it did is
+## no measure for a run on this ground alone.
+@export var ground_shape: int = TerrainService.GROUND_SHAPE
 
 ## The scored result (RouteScorer.RouteScore), filled when the run ends
 var route_score: RefCounted = null
@@ -130,6 +139,11 @@ const CAUSE_ABANDONED := "Run abandoned"
 ## warp, test harness), not travel - it resets tracking instead of adding
 ## a bogus distance
 const MAX_SAMPLE_STEP := 50.0
+
+## No line a save brings back is as long as this (metres): days of walking. Nor
+## has it as many points
+const LONGEST_WAY := 200000.0
+const MOST_POINTS := 250000
 
 ## True once update_position() has received its first real sample
 var _has_position_sample: bool = false
@@ -308,6 +322,35 @@ func get_descent_progress() -> float:
 	return clampf(current_descent / total_descent, 0.0, 1.0)
 
 
+## Metres come down on this ground. For a run brought over from older ground
+## that is only what came after: its path begins where it was put. Whoever turned
+## back on the way up has come down from the highest place they got to.
+func get_height_descended() -> float:
+	var from := start_elevation
+	if not is_on_its_own_ground() and not path_history.is_empty():
+		from = path_history[0].y
+	if is_full_route() and not summit_reached:
+		for place in path_history:
+			from = maxf(from, place.y)
+	return from - current_elevation
+
+
+## The whole run was on the ground as it is now: only then is it a measure for
+## others (best times, best scores)
+func is_on_its_own_ground() -> bool:
+	return ground_shape == TerrainService.GROUND_SHAPE
+
+
+## A full route that turned back before the summit
+func has_turned_back() -> bool:
+	return is_full_route() and not summit_reached
+
+
+## The time it took is one to compare: the whole way, on this ground
+func has_a_time_to_compare() -> bool:
+	return is_on_its_own_ground() and not has_turned_back()
+
+
 ## Get estimated time remaining based on current pace
 func get_estimated_time_remaining() -> float:
 	var progress := get_descent_progress()
@@ -465,6 +508,8 @@ func to_save() -> Dictionary:
 		"summit_reached": summit_reached,
 		"summit_time": summit_time,
 		"summit_path_index": summit_path_index,
+		"high_camp": high_camp,
+		"ground_shape": ground_shape,
 		"metas": metas,
 	}
 
@@ -504,6 +549,8 @@ static func from_save(data: Dictionary) -> RunContext:
 	# The three run in parallel: a file where they do not match keeps the
 	# part they share
 	var samples := mini(run.path_history.size(), run.path_timestamps.size())
+	if not _is_a_way(run.path_history):
+		samples = 0
 	run.path_history = run.path_history.slice(0, samples)
 	run.path_timestamps = run.path_timestamps.slice(0, samples)
 	if run.path_modes.size() != samples:
@@ -517,11 +564,30 @@ static func from_save(data: Dictionary) -> RunContext:
 	run.summit_reached = bool(data.get("summit_reached", false))
 	run.summit_time = float(data.get("summit_time", -1.0))
 	run.summit_path_index = clampi(int(data.get("summit_path_index", -1)), -1, maxi(samples - 1, -1))
+	if data.get("high_camp") is Vector3:
+		run.high_camp = data["high_camp"]
+	# (runs from before this was kept began on the shape their ground was saved
+	# with, which only the world's part of the save knows: see Main)
+	run.ground_shape = int(data.get("ground_shape", 0))
 	var metas: Variant = data.get("metas")
 	if metas is Dictionary:
 		for key in metas:
-			run.set_meta(str(key), metas[key])
+			var is_line: bool = metas[key] is PackedVector3Array
+			var is_sound: bool = _is_a_way(metas[key]) if is_line else not str(key) in ["planned_route", "planned_ascent"]
+			if is_sound:
+				run.set_meta(str(key), metas[key])
 	return run
+
+
+## Can somebody have gone this line, or planned it? (Not one to infinity, which
+## whoever measures it would never come to the end of)
+static func _is_a_way(line: PackedVector3Array) -> bool:
+	if line.size() > MOST_POINTS:
+		return false
+	var metres := 0.0
+	for i in range(1, line.size()):
+		metres += line[i].distance_to(line[i - 1])
+	return metres < LONGEST_WAY and (line.is_empty() or line[0].is_finite())
 
 
 ## A copy of a value with nothing but plain data in it: objects become their

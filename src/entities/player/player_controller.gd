@@ -81,6 +81,17 @@ const FLOOR_MAX_SLOPE := 60.0
 ## Floor snap while walking, and while a slide or skis own the motion
 const WALK_SNAP_LENGTH := 0.3
 const MOTOR_SNAP_LENGTH := 0.6
+## A lip lets go of skis and board that come to its edge faster than LIP_SPEED
+## (m/s); a body that slides keeps to the snow. It is one where the ground
+## LIP_AHEAD metres on lies LIP_STEP metres lower than the slope as a whole falls
+## away by (measured from LIP_REACH metres behind to as far in front): more than a
+## drift or a roll of snow does.
+const LIP_SPEED := 6.0
+const LIP_AHEAD := 2.2
+const LIP_STEP := 1.1
+const LIP_REACH := 11.0
+## Off a lip one may be in the air so long (seconds) before it is a fall
+const LIP_AIR_TIME := 1.4
 
 ## Airborne time and sink rate that turn a hop into a fall
 const FALL_START_TIME := 0.35
@@ -142,7 +153,7 @@ const MESSAGE_REPEAT_GAP := 4.0
 # =============================================================================
 
 @export_group("Movement")
-@export var base_walk_speed: float = 2.4
+@export var base_walk_speed: float = 3.2
 @export var base_run_speed: float = 4.0
 @export var downclimb_speed: float = 1.0
 @export var traverse_speed: float = 1.2
@@ -202,6 +213,9 @@ var is_grounded: bool = true
 
 ## Seconds since the climber last had ground under them
 var air_time: float = 0.0
+
+## In the air off a lip, or just about to be
+var _left_a_lip: bool = false
 
 ## Current stability value (0-1)
 var stability: float = 1.0
@@ -424,6 +438,9 @@ func _apply_physics(delta: float) -> void:
 			velocity.z *= max(0, 1.0 - friction_force)
 
 	floor_snap_length = MOTOR_SNAP_LENGTH if motor else WALK_SNAP_LENGTH
+	if current_state == GameEnums.PlayerMovementState.SKIING and is_at_a_lip():
+		floor_snap_length = 0.0
+		_left_a_lip = true
 	# In the groove between a rock and a steep face the only way on leads up it
 	floor_block_on_wall = not clinging
 
@@ -461,6 +478,8 @@ func _apply_physics(delta: float) -> void:
 		if touched_down or settled_fall:
 			_on_landed(pre_velocity)
 		air_time = 0.0
+		if is_on_floor() and floor_snap_length > 0.0:
+			_left_a_lip = false
 	else:
 		air_time += delta
 		_check_fall_start()
@@ -652,8 +671,10 @@ func _keep_off_the_edge() -> void:
 	kept.z = clampf(motion.z, minf((low.z + EDGE_ROOM - global_position.z) * EDGE_EASE, 0.0), maxf((high.z - EDGE_ROOM - global_position.z) * EDGE_EASE, 0.0))
 	if kept == motion:
 		return
-	# It goes down no faster than the rest of its speed takes it along the ground
-	velocity = Vector3(kept.x, maxf(velocity.y, TractionModel.onto_slope_plane(kept, normal).y), kept.z)
+	# It goes down no faster than the rest of its speed takes it along the ground,
+	# and up no faster than it was
+	var along := TractionModel.onto_slope_plane(kept, normal, motion.length())
+	velocity = Vector3(kept.x, maxf(velocity.y, along.y), kept.z)
 	if _distance_to_edge(global_position) < EDGE_ROOM + EDGE_SEEN:
 		_say_turn_back()
 
@@ -958,7 +979,7 @@ func _check_fall_start() -> void:
 	match current_state:
 		GameEnums.PlayerMovementState.SKIING:
 			# Air is part of skiing; only a real drop is a fall
-			min_time = 1.0
+			min_time = LIP_AIR_TIME if _left_a_lip else 1.0
 			min_sink = -9.0
 		GameEnums.PlayerMovementState.SLIDING:
 			min_time = 0.5
@@ -969,9 +990,19 @@ func _check_fall_start() -> void:
 
 
 func _on_landed(pre_velocity: Vector3) -> void:
-	var normal := get_floor_normal() if is_on_floor() else Vector3.UP
+	var normal := Vector3.UP
+	if is_on_floor():
+		normal = get_floor_normal()
+	elif is_motor_driven() and terrain_service != null:
+		# Skis, board and a slide touch down a hand's breadth before the body does. How
+		# hard is told by the slope they come down on: going down with it is no blow
+		normal = terrain_service.get_normal_at(global_position)
 	var impact := maxf(0.0, -pre_velocity.dot(normal))
 	var surface := current_cell.surface_type if current_cell else GameEnums.SurfaceType.ROCK_DRY
+	var crevasses := ServiceLocator.get_service("CrevasseSystem") as CrevasseSystem
+	if crevasses != null and crevasses.is_on_a_fallen_bridge():
+		# (the cell is wider than the slot: it can read as the ice of the wall)
+		surface = GameEnums.SurfaceType.SNOW_SOFT
 	var cushioned := impact / TractionModel.landing_softness(surface)
 	landed.emit(cushioned)
 
@@ -1278,6 +1309,22 @@ func _set_gear_state(state: GearState) -> void:
 		start = GameEnums.Footwear.CRAMPONS
 	if start != footwear:
 		_set_footwear(start)
+
+
+## Riding fast over the edge of a lip, where the ground falls away from skis and board
+func is_at_a_lip() -> bool:
+	var along := Vector3(velocity.x, 0.0, velocity.z)
+	var speed := along.length()
+	if speed < LIP_SPEED or not is_on_skis() or terrain_service == null:
+		return false
+	along /= speed
+	var here := terrain_service.get_height_at(global_position)
+	var step := here - terrain_service.get_height_at(global_position + along * LIP_AHEAD)
+	if step < LIP_STEP:
+		return false
+	var behind := terrain_service.get_height_at(global_position - along * LIP_REACH)
+	var before := terrain_service.get_height_at(global_position + along * LIP_REACH)
+	return step - (behind - before) * LIP_AHEAD / (2.0 * LIP_REACH) > LIP_STEP
 
 
 func is_on_skis() -> bool:

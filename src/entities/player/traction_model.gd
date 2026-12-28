@@ -21,8 +21,9 @@ extends RefCounted
 
 const GRAVITY := 9.8
 
-## Extra friction a moving stance needs per m/s (braking each step downhill)
-const SPEED_GRIP_DEMAND := 0.04
+## Extra friction a moving stance needs per m/s (braking each step downhill).
+## About a tenth at a full walk on the flat (PlayerController.base_walk_speed)
+const SPEED_GRIP_DEMAND := 0.03
 
 ## Air and snow drag on a sliding body (1/m): v_terminal = sqrt(a / drag)
 const BODY_DRAG := 0.008
@@ -351,7 +352,7 @@ static func walk_surface_speed(surface: GameEnums.SurfaceType, footwear: GameEnu
 	var crampons := footwear == GameEnums.Footwear.CRAMPONS
 	match surface:
 		GameEnums.SurfaceType.SNOW_SOFT:
-			return 0.75
+			return 0.9
 		GameEnums.SurfaceType.SNOW_POWDER:
 			return 0.6
 		GameEnums.SurfaceType.ICE:
@@ -513,13 +514,16 @@ static func ski_sink_drag(surface: GameEnums.SurfaceType, is_board: bool) -> flo
 ## move_and_slide drops the vertical part of the velocity, so a slide down a
 ## slope comes back horizontal and a plain projection would shrink it every
 ## tick. Lifting the horizontal part onto the plane keeps what the slide set
-## (and whatever a collision took off it).
-static func onto_slope_plane(velocity: Vector3, normal: Vector3) -> Vector3:
+## (and whatever a collision took off it). A bank that rises in front of one
+## turns the way one goes and adds no speed: going up, it is no faster than had,
+## the speed before it (m/s)
+static func onto_slope_plane(velocity: Vector3, normal: Vector3, had: float = INF) -> Vector3:
 	if normal.y < 0.05:
 		return velocity - normal * velocity.dot(normal)
 	var horizontal := Vector3(velocity.x, 0.0, velocity.z)
 	var lift := -horizontal.dot(normal) / normal.y
-	return horizontal + Vector3(0.0, lift, 0.0)
+	var along := horizontal + Vector3(0.0, lift, 0.0)
+	return along.limit_length(maxf(had, horizontal.length())) if lift > 0.0 else along
 
 # =============================================================================
 # FALLS

@@ -18,7 +18,9 @@ extends SceneTree
 
 const MOUNTAIN := "knife_edge"
 const SPEED_UP := 4.0
-const SEARCH_RADIUS := 200.0
+## Looked for round a place so many metres down the line: the bowl
+const SEARCH_AT := 240
+const SEARCH_RADIUS := 60.0
 ## Over somebody who stands still: how far the view may be from the way it is
 ## slowly going (degrees), and how much of that may be quicker than about 0.4 Hz
 const WANDERS := 0.25
@@ -313,8 +315,12 @@ func _look(delta: float) -> void:
 	var ahead := -eye.basis.z
 	var pitch := asin(clampf(ahead.y, -1.0, 1.0))
 	var yaw := atan2(-ahead.x, -ahead.z)
+	# How far the picture moves sideways, not how far the compass does
+	var across := 0.0
 	if not _pictures.is_empty():
-		yaw = _pictures[-1]["yaw"] + wrapf(yaw - float(_pictures[-1]["yaw"]), -PI, PI)
+		var turned := wrapf(yaw - float(_pictures[-1]["yaw"]), -PI, PI)
+		yaw = _pictures[-1]["yaw"] + turned
+		across = (_pictures[-1]["view"] as Vector3).y + rad_to_deg(turned) * cos(pitch)
 	var lean := asin(clampf(eye.basis.y.dot(ahead.cross(Vector3.UP).normalized()), -1.0, 1.0))
 	var climber := _drawn(_player).origin + Vector3.UP
 	var there := eye.affine_inverse() * climber
@@ -325,8 +331,7 @@ func _look(delta: float) -> void:
 		"above": rad_to_deg(asin(clampf(way.y / maxf(way.length(), 0.01), -1.0, 1.0))),
 		"framed": there.z < 0.0 and absf(there.y) < edge and absf(there.x) < edge * 16.0 / 9.0,
 		"seen": _drone.controller._can_see_subject_from(eye.origin),
-		# How far the picture moves, not how far the compass does
-		"view": Vector3(rad_to_deg(pitch), rad_to_deg(yaw) * cos(pitch), rad_to_deg(lean)),
+		"view": Vector3(rad_to_deg(pitch), across, rad_to_deg(lean)),
 	})
 
 
@@ -454,11 +459,11 @@ func _flat(direction: Vector3) -> Vector3:
 func _find_run() -> Object:
 	var snow := [
 		int(_enums.SurfaceType["SNOW_FIRM"]), int(_enums.SurfaceType["SNOW_SOFT"]),
-		int(_enums.SurfaceType["SNOW_PACKED"]),
+		int(_enums.SurfaceType["SNOW_PACKED"]), int(_enums.SurfaceType["SNOW_POWDER"]),
 	]
-	var cells: Array = _terrain.find_cells(_player.global_position, SEARCH_RADIUS, func(cell: Object) -> bool:
+	var cells: Array = _terrain.find_cells(_terrain.corridor[SEARCH_AT], SEARCH_RADIUS, func(cell: Object) -> bool:
 		return cell.slope_angle >= 24.0 and cell.slope_angle <= 30.0 \
-			and int(cell.surface_type) in snow and cell.distance_to_cliff > 80.0)
+			and int(cell.surface_type) in snow and cell.distance_to_cliff > 20.0)
 	for cell in cells:
 		var at: Vector3 = cell.position
 		var below: Object = cell
