@@ -13,7 +13,9 @@ extends Node
 ##   carve); past the grip they skid, and the skid scrubs speed
 ## A/D (or Q/E) turn the skis: quickly when slow, but at speed a hard turn is
 ## a skid. S pivots the skis across the direction of travel for a hockey stop
-## or a sideslip. W tucks, or poles and skates on the flat. Straight-lining a
+## or a sideslip. W tucks, or poles and skates on the flat, and works its way up
+## a slope: side-steps and a herringbone on skis, hops on a board, slow and hard
+## on the legs, but enough to get out from behind a boulder. Straight-lining a
 ## 35 degree slope reaches 40 m/s, so speed is controlled the way a skier
 ## controls it: by turning across the fall line and by skidding.
 ##
@@ -36,9 +38,25 @@ const POLE_ACCEL := 1.6
 const POLE_TOP_SPEED := 4.0
 const BOARD_SKATE_ACCEL := 0.6
 const BOARD_SKATE_TOP_SPEED := 1.5
-## Side-stepping or herringboning back up a gentle slope (m/s)
-const CLIMB_SPEED := 0.35
-const CLIMB_MAX_SLOPE := 25.0
+## One push sets a skier at rest moving at once (m/s). With a rock or a trunk to
+## push off from that works on any ground and any slope; elsewhere they only
+## scrape along on rock and slip on ice, at so much of the usual pace
+const PUSH_OFF_SPEED := 0.5
+const BAD_GROUND_PUSH := 0.7
+## Side-stepping, herringboning or hopping uphill (m/s): up to CLIMB_EASY_GRADE
+## degrees along the skis, slower the steeper, and at CLIMB_MAX_GRADE. Steeper
+## than that nobody gets up. Every metre of height tires the legs
+const CLIMB_SPEED := 0.4
+const CLIMB_SPEED_STEEP := 0.22
+const CLIMB_EASY_GRADE := 15.0
+const CLIMB_MAX_GRADE := 40.0
+const CLIMB_FATIGUE_PER_METRE := 0.012
+## W stops skis that run backwards down the hill (m/s^2) no faster than this (m/s);
+## a faster run backwards has to be turned out of. Without it skis pointing uphill
+## stay where they are while this slow
+const BACKSLIDE_BRAKE := 14.0
+const BACKSLIDE_CAUGHT := 2.0
+const BACKSLIDE_HELD := 1.0
 ## Hard cap on speed (m/s)
 const MAX_SPEED := 32.0
 ## Static friction of a ski at rest on its edges (a few degrees off the
@@ -49,6 +67,12 @@ const CRASH_RATE_AT_10 := 0.002
 const CRASH_SPEED_SCALE := 4.0
 ## Seconds without control after a tumble on the spot
 const CRASH_RECOVERY := 1.5
+## Hanging between a rock and the slope with no floor underneath, and still for
+## this long (seconds), a skier pushes off from what holds them
+const WEDGED_AFTER := 0.2
+const WEDGED_HEIGHT := 1.0
+## Getting up, the skis point where there is this much room ahead (metres)
+const ROOM_AHEAD := 1.3
 ## Base damage per metre skied over rock
 const ROCK_DAMAGE_PER_METRE := 0.01
 
@@ -81,6 +105,7 @@ var _crash_cooldown: float = 0.0
 var _recovery: float = 0.0
 var _warned_rock: bool = false
 var _rock_distance: float = 0.0
+var _hanging: float = 0.0
 
 
 # =============================================================================
@@ -108,6 +133,7 @@ func _enter() -> void:
 	_warned_rock = false
 	_recovery = 0.0
 	_crash_cooldown = 0.0
+	_hanging = 0.0
 	var facing := player.get_facing_direction()
 	facing.y = 0.0
 	facing = facing.normalized() if facing.length_squared() > 0.01 else Vector3.FORWARD
@@ -120,6 +146,21 @@ func _enter() -> void:
 		heading = across if across.dot(facing) >= 0.0 else -across
 	else:
 		heading = facing
+	if moving.length() <= 1.0:
+		_point_into_the_open()
+
+
+## At rest right in front of a tree or a rock the skis are put down the other
+## way across the slope, or upwards past it
+func _point_into_the_open() -> void:
+	var up := heading.cross(Vector3.UP)
+	var cell := player.current_cell
+	if cell != null and up.dot(cell.slope_direction) > 0.0:
+		up = -up
+	for way: Vector3 in [heading, -heading, heading + up, up - heading, up]:
+		if player.has_room_towards(way.normalized(), ROOM_AHEAD):
+			heading = way.normalized()
+			return
 
 
 # =============================================================================
@@ -131,11 +172,14 @@ func physics_step(delta: float) -> void:
 	if player.current_state != GameEnums.PlayerMovementState.SKIING:
 		return
 	_crash_cooldown = maxf(0.0, _crash_cooldown - delta)
-	_recovery = maxf(0.0, _recovery - delta)
+	if _recovery > 0.0:
+		_recovery = maxf(0.0, _recovery - delta)
+		if _recovery <= 0.0:
+			player.step_clear()
+			_point_into_the_open()
 
 	var cell := player.current_cell
 	var surface := cell.surface_type if cell else GameEnums.SurfaceType.SNOW_FIRM
-	var slope := cell.slope_angle if cell else 0.0
 
 	var input := player.input_handler.move_input
 	var steer := clampf(input.x + player.input_handler.get_lean_input(), -1.0, 1.0)
@@ -146,7 +190,8 @@ func physics_step(delta: float) -> void:
 	braking = input.y > 0.5
 
 	var velocity := player.velocity
-	if not player.is_on_floor():
+	var wedged := _is_wedged(delta)
+	if not player.is_on_floor() and not wedged:
 		# In the air: the skis keep their line, the air drags, gravity is the controller's
 		speed = velocity.length()
 		if speed > 0.01:
@@ -155,7 +200,7 @@ func physics_step(delta: float) -> void:
 		_face_heading(delta)
 		return
 
-	var normal := player.get_floor_normal()
+	var normal := cell.normal if wedged else player.get_floor_normal()
 	velocity = TractionModel.onto_slope_plane(velocity, normal)
 	speed = velocity.length()
 
@@ -200,14 +245,14 @@ func physics_step(delta: float) -> void:
 	if resting and absf(gravity_along) <= STATIC_GLIDE * normal_accel:
 		v_along = 0.0
 
-	# Poling and skating on the flat, side-stepping up a gentle slope
-	if tucked and absf(gravity_along) < 1.0:
-		var push := BOARD_SKATE_ACCEL if is_board else POLE_ACCEL
-		var top := BOARD_SKATE_TOP_SPEED if is_board else POLE_TOP_SPEED
-		if v_along < top:
-			v_along = minf(v_along + push * delta, top)
-	elif input.y < -0.5 and gravity_along < 0.0 and speed < 1.5 and slope < CLIMB_MAX_SLOPE:
-		v_along = move_toward(v_along, CLIMB_SPEED, 2.0 * delta)
+	# So do skis pointing uphill as far as their edges bite, opened to a V
+	if v_along < 0.0 and v_along > -BACKSLIDE_HELD and gravity_along < 0.0 \
+			and -gravity_along <= TractionModel.ski_edge_grip(surface, is_board) * normal_accel:
+		v_along = 0.0
+
+	# Poling and skating on the flat, side-stepping up a slope
+	if tucked:
+		v_along = _push_along(v_along, gravity_along, surface, delta)
 
 	# --- Across the skis: the edges
 	var grip := TractionModel.ski_brake_grip(surface) if braking else TractionModel.ski_edge_grip(surface, is_board)
@@ -241,6 +286,50 @@ func physics_step(delta: float) -> void:
 	_check_surface(surface, delta)
 	if player.current_state == GameEnums.PlayerMovementState.SKIING:
 		_check_crash(surface, delta)
+
+
+## W at low speed: the new speed along the skis. gravity_along: what gravity adds
+## to it (m/s^2, negative uphill)
+func _push_along(v_along: float, gravity_along: float, surface: GameEnums.SurfaceType, delta: float) -> float:
+	var on_snow := TractionModel.is_skiable(surface)
+	if absf(gravity_along) < 1.0 and on_snow:
+		var push := BOARD_SKATE_ACCEL if is_board else POLE_ACCEL
+		var top := BOARD_SKATE_TOP_SPEED if is_board else POLE_TOP_SPEED
+		if v_along < top:
+			v_along = minf(v_along + push * delta, top)
+	var grade := rad_to_deg(asin(clampf(-gravity_along / TractionModel.GRAVITY, -1.0, 1.0)))
+	var pace := climb_pace(grade) if grade > 0.0 else PUSH_OFF_SPEED
+	if not on_snow or surface == GameEnums.SurfaceType.ICE:
+		pace *= BAD_GROUND_PUSH
+	if player.is_against_something():
+		pace = PUSH_OFF_SPEED
+	if player.body_state != null:
+		pace *= player.body_state.get_movement_modifier()
+	if v_along >= pace or v_along < -BACKSLIDE_CAUGHT:
+		return v_along
+	if grade > 0.0:
+		player.add_fatigue(CLIMB_FATIGUE_PER_METRE * pace * sin(deg_to_rad(grade)) * delta)
+	return pace if v_along >= 0.0 else minf(v_along + BACKSLIDE_BRAKE * delta, pace)
+
+
+## How fast W climbs up a grade along the skis (m/s; 0 when it is too steep)
+static func climb_pace(grade: float) -> float:
+	if grade > CLIMB_MAX_GRADE:
+		return 0.0
+	# (the first steps up are taken as fast as a push on the flat)
+	if grade < CLIMB_EASY_GRADE:
+		return lerpf(PUSH_OFF_SPEED, CLIMB_SPEED, clampf(grade / CLIMB_EASY_GRADE, 0.0, 1.0))
+	return lerpf(CLIMB_SPEED, CLIMB_SPEED_STEEP, (grade - CLIMB_EASY_GRADE) / (CLIMB_MAX_GRADE - CLIMB_EASY_GRADE))
+
+
+## Held up by a rock and the slope at once, with neither flat enough to be floor
+func _is_wedged(delta: float) -> bool:
+	if player.is_on_floor() or player.current_cell == null \
+			or player.smooth_velocity.length() > 0.5 or player.get_height_above_terrain() > WEDGED_HEIGHT:
+		_hanging = 0.0
+		return false
+	_hanging += delta
+	return _hanging > WEDGED_AFTER
 
 
 ## Turn the skis: A/D pivot them (quick when slow, gentler at speed); S

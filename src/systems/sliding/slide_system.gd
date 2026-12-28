@@ -46,8 +46,15 @@ const ARREST_INPUT_GRACE := 0.3
 ## Below this speed for this long the slide is over
 const STOP_SPEED := 0.3
 const STOP_HOLD_TIME := 0.3
-## Faces steeper than this turn a slide into a fall
+## So is one that has got no further than this (metres) in so many seconds, held by
+## a rock or by the edge of the map while gravity goes on pulling
+const HELD_WITHIN := 0.15
+const HELD_TIME := 0.6
+## Faces steeper than this turn a slide into a fall, once the body has left the
+## ground at more than this speed (m/s). Still on it, or stopped by something, it
+## goes on sliding or comes to rest
 const FALL_FACE_SLOPE := 60.0
+const FALL_FACE_SPEED := 3.0
 
 # =============================================================================
 # CONFIGURATION
@@ -143,6 +150,8 @@ var _pending_uncontrolled: bool = false
 var _pending_cause: String = "glissade"
 var _stopped_by_arrest: bool = false
 var _still_time: float = 0.0
+var _held_place: Vector3 = Vector3.INF
+var _held_time: float = 0.0
 var _warned_crampons: bool = false
 
 
@@ -288,6 +297,8 @@ func begin_slide() -> void:
 	arrest_cooldown = 0.0
 	_stopped_by_arrest = false
 	_still_time = 0.0
+	_held_place = Vector3.INF
+	_held_time = 0.0
 
 	# Initialize state from current conditions
 	_initialize_slide_state()
@@ -624,7 +635,8 @@ func _check_automatic_outcomes(delta: float) -> void:
 			return
 
 	# Onto a face too steep to slide on: it becomes a fall
-	if current_state.slope_angle >= FALL_FACE_SLOPE and not TractionModel.is_snow(current_state.surface_type):
+	if current_state.slope_angle >= FALL_FACE_SLOPE and not TractionModel.is_snow(current_state.surface_type) \
+			and current_state.speed >= FALL_FACE_SPEED and not player.is_on_floor():
 		_launch_into_fall()
 		return
 
@@ -633,7 +645,12 @@ func _check_automatic_outcomes(delta: float) -> void:
 		_still_time += delta
 	else:
 		_still_time = 0.0
-	if _still_time >= STOP_HOLD_TIME:
+	if player.global_position.distance_to(_held_place) > HELD_WITHIN:
+		_held_place = player.global_position
+		_held_time = 0.0
+	else:
+		_held_time += delta
+	if _still_time >= STOP_HOLD_TIME or _held_time >= HELD_TIME:
 		var outcome := GameEnums.SlideOutcome.CLEAN_STOP
 		if is_uncontrolled and not _stopped_by_arrest and slide_distance > 8.0:
 			outcome = GameEnums.SlideOutcome.TUMBLE_STOP
