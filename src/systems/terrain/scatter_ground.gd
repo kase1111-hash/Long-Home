@@ -119,6 +119,7 @@ var _surfaces: PackedByteArray = PackedByteArray()
 var _seed: int = 0
 var _summit: Vector2 = Vector2.INF
 var _camp: Vector2 = Vector2.INF
+var _high_camp: Vector2 = Vector2.INF
 ## The direct ways down the forks, one after the other; where each begins; and
 ## the first and the last point close to a node (for the nodes that have any)
 var _forks: PackedVector2Array = PackedVector2Array()
@@ -172,6 +173,10 @@ func read(service: TerrainService, seed_value: int, climate: float, treeline_hei
 	_summit = _place_of(service.start_position)
 	_camp = _place_of(service.goal_position)
 	_read_route(service)
+
+
+func keep_the_high_camp_free(camp: Vector3) -> void:
+	_high_camp = _place_of(camp)
 
 
 static func _place_of(p: Vector3) -> Vector2:
@@ -511,7 +516,7 @@ func nearest_on_lines(p: Vector2, need: float) -> Vector2:
 	return nearest
 
 
-## Clear of the lines, the lips, the gates, the summit, base camp and the edge of
+## Clear of the lines, the lips, the gates, the summit, both camps and the edge of
 ## the world?
 func is_clear(p: Vector2, kind: int, collider_radius: float, footprint: float) -> bool:
 	var margin := footprint + 3.0
@@ -528,6 +533,10 @@ func is_clear(p: Vector2, kind: int, collider_radius: float, footprint: float) -
 		if kind == Kind.CONIFER or kind == Kind.SNAG or kind == Kind.LOG:
 			keep = TerrainScatter.BASE_CAMP_TREE_CLEARANCE + collider_radius
 		if p.distance_squared_to(_camp) < keep * keep:
+			return false
+	if _high_camp != Vector2.INF:
+		var keep := (TerrainScatter.HIGH_CAMP_CLEARANCE if solid else TerrainScatter.HIGH_CAMP_SMALL_CLEARANCE) + footprint
+		if p.distance_squared_to(_high_camp) < keep * keep:
 			return false
 	if solid and not _node_strips.is_empty():
 		for strip: Strip in _node_strips.get(node_of(p), []):

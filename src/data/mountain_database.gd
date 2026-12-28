@@ -394,7 +394,7 @@ func _create_builtin_mountains() -> void:
 	var couloir := MountainData.new()
 	couloir.id = "the_couloir"
 	couloir.name = "The Couloir"
-	couloir.description = "A steep gully descent requiring technical skills. Ice and hard snow with mandatory rope sections."
+	couloir.description = "A steep gully descent requiring technical skills. Ice and hard snow, and cliff bands to rope down or to find a way round."
 	couloir.region = "High Peaks"
 	couloir.summit_elevation = 4500.0
 	couloir.base_elevation = 3000.0

@@ -168,6 +168,17 @@ static func lines(terrain: TerrainService) -> Array[GuideRoute]:
 	return routes
 
 
+## The normal route as waypoints for a plan, known before the book is drawn (none
+## on a mountain that was not built round a line)
+static func normal_waypoints(terrain: TerrainService) -> PackedVector3Array:
+	if terrain == null or terrain.corridor.size() < 3:
+		return PackedVector3Array()
+	var line := PackedVector3Array([terrain.start_position])
+	line.append_array(RouteDrawing.along_corridor(terrain.corridor))
+	line.append(terrain.goal_position)
+	return simplify(line, WAYPOINT_TOLERANCE)
+
+
 ## Forget the guidebook (tests)
 static func clear_cache() -> void:
 	_drawing = null

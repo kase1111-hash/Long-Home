@@ -11,8 +11,10 @@ extends Node3D
 ##   HighCamp.climb_along(line, camp)      the part of a line above it, going up
 ##   HighCamp.share_climbed(run, terrain)  how much of the climb is done
 ##
-## A run keeps the place it began from (RunContext.high_camp): snow that slides
-## over the camp later does not move it.
+## The shape of the ground alone decides where it stands, before anything grows on
+## the mountain: TerrainScatter asks for the place when it begins and leaves it
+## free. A run keeps the place it began from (RunContext.high_camp): snow that
+## slides over the camp later does not move it.
 
 # =============================================================================
 # CONSTANTS
@@ -61,11 +63,12 @@ static var _place_key := ""
 ## Where the high camp stands on the mountain that is loaded, on the ground.
 ## Base camp when the mountain has no line to look along.
 static func place_on(terrain: TerrainService) -> Vector3:
-	if terrain == null or not terrain.is_loaded():
+	if terrain == null or terrain.grid == null or terrain.grid.is_empty():
 		return Vector3.ZERO
 	if terrain.corridor.size() < 2:
 		return terrain.goal_position
-	var key := "%d:%s:%d" % [terrain.get_instance_id(), terrain.current_mountain, terrain.fresh_serial]
+	# (by the ground as it was loaded: a new day on it begins with the same)
+	var key := "%d:%s:%d" % [terrain.get_instance_id(), terrain.current_mountain, terrain.load_serial]
 	if key != _place_key:
 		_place = _look_for_it(terrain)
 		_place_key = key
@@ -122,17 +125,10 @@ static func _slope_of_pad(terrain: TerrainService, at: Vector3) -> float:
 	return steepest
 
 
-## Nothing in the way of a tent: no ice with holes in it, no edge near, no
-## boulder or tree to walk into
+## Ground for a tent: no ice with holes in it, and no edge near
 static func _is_free(terrain: TerrainService, at: Vector3) -> bool:
 	var cell := terrain.get_cell_at(at)
-	if cell == null or cell.is_glacier or cell.requires_rope or cell.distance_to_cliff < MIN_CLIFF_DISTANCE:
-		return false
-	if terrain.scatter != null:
-		for object in terrain.scatter.get_objects_near(at, PAD_RADIUS):
-			if object.collider_radius > 0.0:
-				return false
-	return true
+	return cell != null and not cell.is_glacier and not cell.requires_rope and cell.distance_to_cliff >= MIN_CLIFF_DISTANCE
 
 
 # =============================================================================

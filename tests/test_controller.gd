@@ -229,16 +229,16 @@ func _test_the_way_to_the_mountain() -> bool:
 	await _go_to(plan.draw_button)
 	await _press(JOY_BUTTON_A)
 	_has_focus(map, "A on Draw Route takes the pencil up on the map")
-	_expect(map.waypoints.is_empty(), "and marks nothing yet")
+	_expect(map.is_proposed() and map.waypoints.size() > 2, "with the normal route still on it (%d waypoints)" % map.waypoints.size())
 	var zoom: float = map.zoom
 	await _press(JOY_BUTTON_RIGHT_SHOULDER)
-	_expect(map.zoom > zoom and map.waypoints.is_empty(), "RB looks closer")
+	_expect(map.zoom > zoom and map.is_proposed(), "RB looks closer and marks nothing")
 	await _push_stick(JOY_AXIS_LEFT_Y, 1.0, 0.3)
 	await _press(JOY_BUTTON_A)
 	await _push_stick(JOY_AXIS_LEFT_X, 1.0, 0.3)
 	await _press(JOY_BUTTON_A)
 	_expect(map.waypoints.size() == 2 and map.waypoints[1].x > map.waypoints[0].x and map.waypoints[0].y > map.summit_position.y,
-		"the stick moves it and A marks waypoints (%s)" % str(map.waypoints))
+		"the stick moves it and A marks waypoints of a new line (%s)" % str(map.waypoints))
 	_has_focus(map, "the focus stays on the map meanwhile")
 	await _press(JOY_BUTTON_B)
 	_state_is("PLANNING", "B puts the pencil down")
@@ -246,6 +246,8 @@ func _test_the_way_to_the_mountain() -> bool:
 	await _go_to(plan.clear_button)
 	await _press(JOY_BUTTON_A)
 	_expect(map.waypoints.is_empty(), "and Clear Route rubs the line out")
+	plan.refresh()
+	_expect(map.waypoints.is_empty(), "for good")
 
 	await _go_to(plan.confirm_button)
 	await _press(JOY_BUTTON_A, 1.5)

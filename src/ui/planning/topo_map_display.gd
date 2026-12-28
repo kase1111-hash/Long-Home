@@ -60,6 +60,9 @@ var full_route: bool = false
 var active_leg: GameEnums.RunPhase = GameEnums.RunPhase.DESCENT
 var _ascent_waypoints: Array[Vector2] = []
 var _descent_waypoints: Array[Vector2] = []
+## Legs whose waypoints are a proposal and nobody's choice (see propose): the
+## first mark of the player's own begins a new line
+var _proposed: Dictionary = {}
 
 ## Guidebook lines pencilled on the map: {"points": PackedVector3Array, "color": Color}
 var guide_lines: Array[Dictionary] = []
@@ -144,6 +147,7 @@ func _on_terrain_loaded(_mountain_id: String) -> void:
 	# Waypoints and guide lines belong to the previous mountain's map
 	_ascent_waypoints.clear()
 	_descent_waypoints.clear()
+	_proposed.clear()
 	waypoints = _descent_waypoints if active_leg == GameEnums.RunPhase.DESCENT else _ascent_waypoints
 	set_guide_lines([] as Array[Dictionary], -1)
 	_read_mountain()
@@ -280,7 +284,7 @@ func take_pencil() -> void:
 	is_drawing = true
 	focus_mode = Control.FOCUS_ALL
 	grab_focus()
-	var last: Vector2 = waypoints.back() if not waypoints.is_empty() else get_planned_route()[0]
+	var last: Vector2 = waypoints.back() if not waypoints.is_empty() and not is_proposed() else get_planned_route()[0]
 	if not Rect2(Vector2.ZERO, size).grow(-40.0).has_point(world_to_map(last)):
 		centre_on(last)
 	_pencil = world_to_map(last).clamp(Vector2.ZERO, size)
@@ -326,6 +330,9 @@ func _process(delta: float) -> void:
 # =============================================================================
 
 func _add_waypoint(world_pos: Vector2) -> void:
+	if is_proposed():
+		waypoints.clear()
+		_proposed.erase(active_leg)
 	waypoints.append(world_pos)
 	waypoint_placed.emit(world_pos)
 	_redraw_route()
@@ -340,6 +347,7 @@ func remove_waypoint(index: int) -> void:
 
 func clear_waypoints() -> void:
 	waypoints.clear()
+	_proposed.erase(active_leg)
 	_redraw_route()
 
 
@@ -347,6 +355,7 @@ func clear_waypoints() -> void:
 func clear_all_waypoints() -> void:
 	_ascent_waypoints.clear()
 	_descent_waypoints.clear()
+	_proposed.clear()
 	_redraw_route()
 
 
@@ -369,9 +378,21 @@ func set_active_leg(leg: GameEnums.RunPhase) -> void:
 func set_waypoints(points: PackedVector3Array, leg: int = -1) -> void:
 	var target := _leg_waypoints(leg)
 	target.clear()
+	_proposed.erase(active_leg if leg < 0 else leg)
 	for p in points:
 		target.append(Vector2(p.x, p.z))
 	_redraw_route()
+
+
+## The same as a proposal: whoever then marks a waypoint begins a line of their own
+func propose(points: PackedVector3Array, leg: int) -> void:
+	set_waypoints(points, leg)
+	_proposed[leg] = true
+
+
+## Is a leg's plan (default: of the leg being edited) still only the proposal?
+func is_proposed(leg: int = -1) -> bool:
+	return _proposed.has(active_leg if leg < 0 else leg)
 
 
 ## Guidebook lines to pencil on the map (summit to base), and which to bold

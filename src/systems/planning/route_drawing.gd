@@ -432,17 +432,23 @@ func _keep_away(_until: int) -> bool:
 ## The normal route on a mountain that was built round one
 func _take_corridor(_until: int) -> bool:
 	_style = RouteSurvey.Style.NORMAL
-	var corridor := _terrain.corridor
-	var points := PackedVector3Array([_summit])
+	_line = PackedVector3Array([_summit])
+	for point in along_corridor(_terrain.corridor):
+		_line.append(_on_ground(point))
+	_line.append(_base)
+	return true
+
+
+## The points of a corridor that the normal route goes by, without its ends
+static func along_corridor(corridor: PackedVector3Array) -> PackedVector3Array:
+	var points := PackedVector3Array()
 	var walked := 0.0
 	for i in range(1, corridor.size() - 1):
 		walked += Vector2(corridor[i].x - corridor[i - 1].x, corridor[i].z - corridor[i - 1].z).length()
 		if walked >= LINE_STEP:
-			points.append(_on_ground(corridor[i]))
+			points.append(corridor[i])
 			walked = 0.0
-	points.append(_base)
-	_line = points
-	return true
+	return points
 
 
 func _measure(until: int) -> bool:

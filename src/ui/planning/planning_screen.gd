@@ -109,6 +109,10 @@ var selected_guide: int = -1
 ## Guidebook line copied onto each leg's plan (RunPhase -> route id)
 var followed_guide: Dictionary = {}
 
+## Legs that already had the normal route proposed on this mountain (RunPhase ->
+## true): it does not come back once it was cleared or drawn over
+var _was_proposed: Dictionary = {}
+
 ## The day chosen: how the climb went and the weather window (ids in
 ## StartConditions.CLIMBS and WEATHER_WINDOWS). Kept between visits.
 var climb_id: String = StartConditions.DEFAULT_CLIMB
@@ -147,6 +151,7 @@ func _ready() -> void:
 
 func _on_terrain_loaded(_mountain_id: String) -> void:
 	followed_guide.clear()
+	_was_proposed.clear()
 	selected_guide = -1
 	_refresh_all.call_deferred()
 
@@ -158,6 +163,7 @@ func refresh() -> void:
 
 func _refresh_all() -> void:
 	_read_route_mode()
+	_propose_the_normal_route()
 	_refresh_day()
 	_refresh_guidebook()
 	_refresh_bulletin()
@@ -303,6 +309,7 @@ func initialize(context: RunContext) -> void:
 	current_analysis = null
 	route_valid = false
 	followed_guide.clear()
+	_was_proposed.clear()
 	if confirm_button:
 		confirm_button.disabled = true
 
@@ -424,6 +431,27 @@ func _read_route_mode() -> void:
 	if confirm_button != null:
 		confirm_button.text = "Leave High Camp" if full else "Begin Descent"
 	_update_leg_buttons()
+
+
+## A plan begins as most parties' does: down the normal route, and up it on a full
+## route. (The straight way from the summit to base camp goes over every cliff.)
+func _propose_the_normal_route() -> void:
+	if map_display == null or terrain_service == null or not terrain_service.is_loaded():
+		return
+	var legs: Array[int] = [GameEnums.RunPhase.DESCENT]
+	if route_mode == GameEnums.RouteMode.FULL_ROUTE:
+		legs.append(GameEnums.RunPhase.ASCENT)
+	for leg in legs:
+		if _was_proposed.has(leg):
+			continue
+		_was_proposed[leg] = true
+		var points := RouteSurvey.normal_waypoints(terrain_service)
+		if points.is_empty() or map_display.get_planned_route(leg).size() > 2:
+			continue
+		if leg == GameEnums.RunPhase.ASCENT:
+			points = HighCamp.climb_along(points, HighCamp.place_on(terrain_service))
+		map_display.propose(points, leg)
+		followed_guide[leg] = RouteSurvey.STYLE_IDS[RouteSurvey.Style.NORMAL]
 
 
 func _update_leg_buttons() -> void:
@@ -763,7 +791,12 @@ func _update_route_info() -> void:
 
 	# Recommendations
 	var notes: Array[String] = []
-	notes.append("Double-click the map to add waypoints, or take the pencil with Draw Route; or follow a line from the guidebook.")
+	if map_display != null and map_display.is_proposed(leg):
+		notes.append("This is the normal route, as in the guidebook. For a line of your own double-click the map, or take the pencil with Draw Route.")
+	else:
+		if map_display != null and map_display.get_planned_route(leg).size() <= 2:
+			notes.append("Nothing is drawn: this is the straight way, over whatever lies on it.")
+		notes.append("Double-click the map to add waypoints, or take the pencil with Draw Route; or follow a line from the guidebook.")
 	if route_mode == GameEnums.RouteMode.FULL_ROUTE:
 		notes.append("Plan both legs: the way up from the high camp and the way down from the summit.")
 	for recommendation in current_analysis.recommendations:

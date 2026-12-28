@@ -109,9 +109,9 @@ As a first-person mountain survival experience, Long-Home combines realistic ter
    - From a terminal: `godot --path .`
 
 4. Play: **New Descent** → pick a mountain → choose your kit → look at the topo map
-   (double-click to add waypoints, or just **Begin Descent** on the direct line) and choose
-   the day → walk, slide and rope your way from the summit plateau down to the lit base camp
-   beacon. **Esc** pauses; **Save and Quit** there leaves the mountain as it is, and
+   (the normal route is on it already: double-click to draw a line of your own, or just
+   **Begin Descent**) and choose the day → walk, slide and rope your way from the summit
+   plateau down to the lit base camp beacon. **Esc** pauses; **Save and Quit** there leaves the mountain as it is, and
    **Continue** on the main menu takes you back to it.
    Reaching base camp ends the run and opens the resolution and post-game analysis.
 
