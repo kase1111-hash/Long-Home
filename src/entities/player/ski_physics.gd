@@ -66,9 +66,10 @@ const STATIC_GLIDE := 0.15
 const CRASH_RATE_AT_10 := 0.002
 const CRASH_SPEED_SCALE := 4.0
 ## Nobody falls for nothing: below the speed (m/s) at which the body begins to sway
-## (get_stability) it takes ice, tired legs or a skid of some violence
+## (get_stability) it takes ice, worn out legs or a skid of some violence. A careful
+## rider gets down the longest mountain with legs better than that (test_long_walk)
 const STEADY_SPEED := 8.0
-const STEADY_FATIGUE := 0.7
+const STEADY_FATIGUE := 0.85
 const STEADY_VIOLENCE := 0.25
 ## Seconds without control after a tumble on the spot
 const CRASH_RECOVERY := 1.5

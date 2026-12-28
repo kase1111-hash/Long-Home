@@ -245,10 +245,10 @@ func _check_ski_falls() -> void:
 	var firm: int = _surface["SNOW_FIRM"]
 	var slight: float = skis.skid_violence(7.5, 0.2, false)
 	var hard: float = skis.skid_violence(7.5, 0.8, false)
-	_expect(skis.crash_rate(7.5, slight, firm, 0.4) == 0.0, "at 7.5 m/s on good snow, skidding a little, nobody falls")
+	_expect(skis.crash_rate(7.5, slight, firm, 0.8) == 0.0, "at 7.5 m/s on good snow, skidding a little, nobody falls who has some strength left")
 	_expect(skis.crash_rate(7.5, hard, firm, 0.4) > 0.0, "a hard skid can throw one at that speed")
 	_expect(skis.crash_rate(7.5, slight, _surface["ICE"], 0.4) > 0.0, "so can ice")
-	_expect(skis.crash_rate(7.5, slight, firm, 0.9) > 0.0, "and tired legs")
+	_expect(skis.crash_rate(7.5, slight, firm, 0.9) > 0.0, "and legs that are worn out")
 	var minutes: float = 1.0 / skis.crash_rate(10.0, 0.0, firm, 0.0) / 60.0
 	_expect(minutes > 7.0 and minutes < 10.0, "at 10 m/s straight on one falls every %.0f minutes" % minutes)
 	_expect(skis.crash_rate(18.0, 0.0, firm, 0.0) > 5.0 * skis.crash_rate(10.0, 0.0, firm, 0.0), "going very fast is a gamble")
