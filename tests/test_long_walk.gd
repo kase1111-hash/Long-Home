@@ -230,20 +230,31 @@ func _check_standing_still() -> void:
 		"standing still at %.0f felt is hypothermia in about a quarter of an hour, and death within the half hour (%.0f and %.0f min)" % [BITTER, failing / 60.0, seconds / 60.0])
 
 
-## On skis the same way is a matter of minutes, and nearly nothing of this
+## On skis the same way is a matter of minutes, but the turns and skids take
+## their strength too: also a careful rider, who is at it for ten minutes, gets
+## down the longest mountain without a stop
 func _check_riding() -> void:
-	var gear: Object = (load("res://src/core/data/gear_state.gd") as GDScript).create_standard_loadout()
-	var body: Object = (load("res://src/core/data/body_state.gd") as GDScript).new()
-	body.fatigue = 0.3
-	body.hydration = 0.7
-	var managers := _managers(body, gear, BITTER)
-	managers.fatigue.current_slope = 20.0
-	var seconds := 0.0
-	while seconds * 8.0 < _database.get_mountain("long_way_down").get_line_length():
-		_live(managers, 8.0)
-		seconds += STEP
-	_free(managers)
-	_expect(body.fatigue < 0.4 and body.cold_exposure < 0.1, "eight minutes on skis cost little beside the turns themselves (%.2f, cold %.2f)" % [body.fatigue, body.cold_exposure])
+	var skis: GDScript = load("res://src/entities/player/ski_physics.gd")
+	var metres: float = _database.get_mountain("long_way_down").get_line_length()
+	var spent: Array[float] = []
+	# (metres a second, how hard the edges work, how much of the time they brake)
+	for rider: Vector3 in [Vector3(12.0, 0.7, 0.1), Vector3(6.0, 1.0, 0.3)]:
+		var gear: Object = (load("res://src/core/data/gear_state.gd") as GDScript).create_standard_loadout()
+		var body: Object = _conditions.create_for_day("steady", "settled", _database.get_mountain("long_way_down")).body_state
+		var before: float = body.fatigue
+		var managers := _managers(body, gear, BITTER)
+		managers.fatigue.current_slope = 20.0
+		var seconds := 0.0
+		while seconds * rider.x < metres:
+			_live(managers, rider.x)
+			body.add_fatigue(lerpf(skis.effort_rate(rider.y, 0.1, false), skis.effort_rate(rider.y, 0.5, true), rider.z) * STEP)
+			seconds += STEP
+		_free(managers)
+		spent.append(body.fatigue - before)
+		var said := "%.1f minutes at %.0f m/s take %.2f of the strength, cold %.2f" % [seconds / 60.0, rider.x, spent[-1], body.cold_exposure]
+		print("[test_long_walk] on skis down the longest: %s" % said)
+		_expect(body.fatigue < 0.85 and body.cold_exposure < 0.1, "whoever rides it from a steady climb has strength left: %s" % said)
+	_expect(spent[0] > 0.05 and spent[0] < spent[1] * 0.6, "and the longer it takes, the more it costs (%.2f, %.2f)" % [spent[0], spent[1]])
 
 
 # =============================================================================
