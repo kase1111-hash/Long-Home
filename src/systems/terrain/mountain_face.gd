@@ -206,7 +206,9 @@ func _coarse_row(z: int) -> void:
 	var ragged := plan.ragged[at]
 	var rolling := plan.rolling[at]
 	var turned := _turned[at]
-	var spine := _spine[at]
+	# The ridge goes on behind the summit, askew and in bends
+	var askew := 0.55 * s + 11.0 * sin(s / 16.0) if s < 0.0 else 0.0
+	var spine := _spine[at] + askew
 	var side := plan.side_right
 	var wall := plan.wall_right
 	var crest_left := _crest_at[0][at]
@@ -269,7 +271,7 @@ func _coarse_row(z: int) -> void:
 			var far := o * o / (o * o + 8100.0)
 			q += 46.0 * bent * far
 			if peak > 0.0:
-				h -= peak * 78.0 * (1.0 - exp(-away * 0.0062))
+				h -= peak * 78.0 * (1.0 - exp(-absf(u - askew) * 0.0062))
 				q -= ridge * _ridge_line[x]
 			h += 0.6 * _fine.get_noise_2d(v, s) * t
 		if q <= 0.0:

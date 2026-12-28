@@ -139,7 +139,7 @@ func _keep_row(z: int) -> void:
 			for x in range(_column(plateau.x - reach), _column(plateau.x + reach) + 1):
 				var away := Vector2(corner.x + float(x) * cell, s).distance_to(Vector2(plateau.x, plateau.y))
 				free[row + x] *= smoothstep(plateau.z, reach, away)
-	if ice.part != null and s > ice.head - ICE_CLEAR - ICE_FADE and s < ice.snout + ICE_CLEAR + ICE_FADE:
+	if ice.part != null and s > ice.head - ICE_CLEAR - ICE_FADE and s < ice.snout + MountainIce.BEYOND_SNOUT:
 		var middle := ice.middle(s)
 		var weights := ice.field.weights
 		var moraine := ice.field.moraine

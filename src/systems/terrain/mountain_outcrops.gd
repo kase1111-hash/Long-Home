@@ -17,7 +17,7 @@ const ROUTE_FADE := 2.0
 ## Out to here an outcrop is a stair one can walk over: no sample stands more
 ## than the low step over the one beside it, further off the other (metres)
 const LOW_DISTANCE := 14.2
-const LOW_STEP := 1.12
+const LOW_STEP := 1.04
 const STEP := 2.2
 ## Lower than this it is counted as a clear patch (metres), and on ground
 ## steeper than this (the grade: 38 deg) there is rock enough without it

@@ -980,8 +980,10 @@ func _check_lines(id: String, terrain: Object) -> void:
 	var styles: Array = routes.map(func(route: Object) -> String: return route.id)
 	_expect(styles.has("normal") and styles.has("direct") and styles.has("rib"), "%s: the normal route, a direct one and a rib are surveyed (%s)" % [id, ", ".join(styles)])
 	var sound := true
+	# One more rope to go down for every hundred metres or so
+	var most_rappels := maxi(6, roundi((terrain.start_position.y - terrain.goal_position.y) / 100.0))
 	for route in routes:
-		if route.metrics.minutes < 40.0 or route.metrics.rappels > 6:
+		if route.metrics.minutes < 40.0 or route.metrics.rappels > most_rappels:
 			sound = false
 			print("[test_landforms] %s: %s, %s, %.0f min, %d rappels" % [id, route.name, route.metrics.grade, route.metrics.minutes, route.metrics.rappels])
 	_expect(sound, "%s: every line can be gone down" % id)

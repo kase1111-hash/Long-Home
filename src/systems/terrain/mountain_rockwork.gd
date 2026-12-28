@@ -12,7 +12,7 @@ const SUMMIT_CLEAR := 20.0
 const CAMP_CLEAR := 26.0
 const PLATEAU_FADE := 10.0
 ## Clear of the ice: moraines reach this far from its edge (metres)
-const ICE_CLEAR := 12.0
+const ICE_CLEAR := 14.0
 const ICE_FADE := 5.0
 ## The way down is worked on in pieces of this length (metres)
 const PIECE := 64.0

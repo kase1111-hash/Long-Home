@@ -17,6 +17,10 @@ extends RefCounted
 const EDGE := 10.0
 const MORAINE_HEIGHT := 3.5
 const MORAINE_OFF := 5.0
+## They close in a bow round the snout from so far above it, and so far below it
+## there can be some of them
+const BOW := 26.0
+const BEYOND_SNOUT := 24.0
 ## How much the middle of the tongue stands over its edges (metres)
 const SWELL := 1.6
 ## The snow over a bridged crevasse lies this much lower (metres)
@@ -89,7 +93,10 @@ func half_width(s: float) -> float:
 
 ## Metres from the edge of the ice to a point beside it (0 on it)
 func distance(p: Vector2) -> float:
-	var beyond := maxf(maxf(head - p.y, p.y - snout), 0.0)
+	if p.y > snout - BOW:
+		# Round the snout
+		return maxf(p.distance_to(Vector2(middle(snout - BOW), snout - BOW)) - half_width(snout - BOW), 0.0)
+	var beyond := maxf(head - p.y, 0.0)
 	var inside := clampf(p.y, head + 22.0, snout - 30.0)
 	var beside := maxf(absf(p.x - middle(clampf(p.y, head, snout))) - half_width(inside), 0.0)
 	return sqrt(beyond * beyond + beside * beside)
@@ -104,7 +111,7 @@ func ice_step() -> float:
 	if part == null:
 		return 1.0
 	var first := maxi(int((head - 10.0 - ground.corner.y) / ground.cell), 1)
-	var last := mini(int((snout + 24.0 - ground.corner.y) / ground.cell), ground.depth - 2)
+	var last := mini(int((snout + BEYOND_SNOUT - ground.corner.y) / ground.cell), ground.depth - 2)
 	var to := mini(_at + 24, last - first + 1)
 	while _at < to:
 		_lay_row(first + _at)
@@ -120,8 +127,8 @@ func _lay_row(z: int) -> void:
 	var centre := middle(s)
 	var w := half_width(s)
 	# Round the snout the ridge of rubble closes in a bow
-	var tongue := half_width(snout - 26.0)
-	var bow := Vector2(middle(snout - 26.0), snout - 26.0)
+	var tongue := half_width(snout - BOW)
+	var bow := Vector2(middle(snout - BOW), snout - BOW)
 	var line := plan.line_v[clampi(int(s), 0, plan.line_v.size() - 1)]
 	var reach := maxf(w, tongue) + 24.0
 	var x0 := maxi(int((centre - reach - ground.corner.x) / ground.cell), 0)
@@ -259,7 +266,7 @@ func _scatter_crevasses() -> void:
 						_rng.randf_range(1.2, 2.8), _rng.randf_range(7.0, 12.0), _rng.randf() < (0.8 if s < bare_from else 0.2), pow(_rng.randf(), 0.8))
 			if _rng.randf() < 0.4:
 				var length := _rng.randf_range(9.0, 16.0)
-				var out := middle(s) + side * (w - 3.0)
+				var out := middle(s) + side * (w - 5.5)
 				if absf(out - _line(s)) > length + CLEAR:
 					_add(kinds.MARGINAL, PackedVector2Array([Vector2(out, s), Vector2(out - side * length * 0.7, s - length * 0.7)]),
 						_rng.randf_range(0.9, 1.8), _rng.randf_range(5.0, 9.0), _rng.randf() < (0.7 if s < bare_from else 0.2), pow(_rng.randf(), 0.8))

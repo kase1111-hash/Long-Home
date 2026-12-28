@@ -74,6 +74,8 @@ class Barrier:
 	var gap: float = 0.0
 	var gap_left: float = 9.0
 	var gap_right: float = 9.0
+	## It rises from the floor of the gap to its full height over so many metres
+	var gap_edge: float = 8.0
 	## How far down the line the way through reaches in all (metres)
 	var way: float = 40.0
 	var height: float = 16.0
@@ -493,6 +495,8 @@ func _shape_glacier(part: Part, open: float, i0: int, i1: int) -> void:
 		var barrier := _lock(part, ((upper + lower) * 0.5 - part.from) / part.length(), open - 9.0)
 		# hand > 0: open on the right, so the left side is shut there
 		var shut_left := hand * _alternate(row) > 0.0
+		# (no wall along the ice where the one passes into the other)
+		barrier.gap_edge = 26.0
 		barrier.left_down = (upper if shut_left else lower) - barrier.at
 		barrier.right_down = (lower if shut_left else upper) - barrier.at
 
@@ -770,7 +774,7 @@ func lay_brink(barrier: Barrier, columns: int, cell: float) -> void:
 		# Buttresses stand out of it and gullies run back into it
 		var prow := 1.0 - 2.0 * absf(noise.get_noise_2d(v / 46.0, 11.0))
 		brink[x] += minf(maxf(beyond, 0.0) / 14.0, 1.0) * (5.0 * prow + 4.0 * noise.get_noise_2d(v / 17.0, 17.0))
-		var share := smoothstep(-2.0, 6.0, beyond)
+		var share := smoothstep(6.0 - barrier.gap_edge, 6.0, beyond)
 		share *= clampf(0.88 + 0.42 * noise.get_noise_2d(v / 95.0, 29.0), least, 1.0)
 		var soft_at := lerpf(barrier.at, brink[x] + 16.0, smoothstep(4.0, 22.0, beyond))
 		var soft_way := lerpf(barrier.way, 44.0, smoothstep(4.0, 22.0, beyond))
