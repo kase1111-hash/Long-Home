@@ -137,6 +137,7 @@ func _run() -> void:
 		var climbed := int(hud._climbed_text(run))
 		var share := (player.global_position.y - camp.y) / (summit.y - camp.y) * 100.0
 		_expect(climbed > 50 and climbed < 80 and absf(climbed - share) < 2.0, "over half the height from there to the summit is over half the climb (%d %%, %.0f %% of the height)" % [climbed, share])
+	_check_effort(player, terrain)
 	_expect(timer.current_splits.size() == 1, "and the first split of it (%d)" % timer.current_splits.size())
 	await _walk(player, terrain, planned_up.slice(half))
 	await _wait(10)
@@ -272,6 +273,29 @@ func _partial(line: PackedVector3Array, metres: float) -> PackedVector3Array:
 		travelled += seg
 		out.append(line[i])
 	return out
+
+
+## Slow steps up a steep slope are hard work, the same steps down it are not:
+## it is what keeps a climber warm
+func _check_effort(player: Node3D, terrain: Object) -> void:
+	var body: Node = _locator.get_service("BodyConditionService") as Node
+	var steep: Object = player.current_cell
+	for i in range(0, terrain.corridor.size(), 5):
+		var cell: Object = terrain.get_cell_at(terrain.corridor[i])
+		if cell.slope_angle > 24.0:
+			steep = cell
+			break
+	var moving: Vector3 = player.velocity
+	var under: Object = player.current_cell
+	player.current_cell = steep
+	var levels: Array[float] = []
+	for way: float in [-0.4, 0.4]:
+		player.velocity = steep.slope_direction * way
+		body._physics_process(1.0)
+		levels.append(body.fatigue_manager.activity_level)
+	player.velocity = moving
+	player.current_cell = under
+	_expect(levels[0] > 0.8 and levels[1] < 0.4, "at 0.4 m/s up %.0f degrees a climber works hard, down it hardly (%.2f and %.2f)" % [steep.slope_angle, levels[0], levels[1]])
 
 
 func _count_label3d(node: Node) -> int:
