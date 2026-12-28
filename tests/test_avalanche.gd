@@ -223,6 +223,8 @@ func _check_field(terrain: Object) -> void:
 		if field.slope[i] < 30.0 or field.snow[i] == 0:
 			bad += 1
 	_expect(bad == 0, "start zones are snow slopes of 30 deg or more")
+	var ground: Rect2 = terrain.get_ground_rect().grow(-20.0)
+	_expect(Array(field.start_cells).all(func(i: int) -> bool: return ground.has_point(field.world_of(i))), "and none of them where the mapped mountain ends")
 	var steep_rock := 0
 	for i in range(field.slope.size()):
 		if field.snow[i] == 0 and field.dry[i] > 0.0:

@@ -785,7 +785,7 @@ func _day_plan_text() -> String:
 		var summit_at := start + up.minutes / 60.0
 		var home_at := summit_at + down.minutes / 60.0
 		lines.append("Alpine start %s · summit ~%s · back ~%s" % [_clock(start), _clock(summit_at), _clock(home_at)])
-		lines.append("Sunset %s · %s of daylight to spare" % [_clock(sunset), _hours_text(sunset - home_at)])
+		lines.append("Sunset %s · %s" % [_clock(sunset), _daylight_text(sunset - home_at)])
 		# Turn around in time to get down at book pace with a margin, padded
 		# for a tired descent
 		var turnaround := sunset - TURNAROUND_MARGIN - down.minutes / 60.0 * 1.5
@@ -793,13 +793,20 @@ func _day_plan_text() -> String:
 	else:
 		var home_at := start + down.minutes / 60.0
 		lines.append("Start %s · back ~%s · sunset %s" % [_clock(start), _clock(home_at), _clock(sunset)])
-		lines.append("%s of daylight to spare" % _hours_text(sunset - home_at).capitalize())
+		lines.append(_daylight_text(sunset - home_at))
 	return "\n".join(lines)
 
 
 func _clock(hours: float) -> String:
 	var h := fposmod(hours, 24.0)
-	return "%02d:%02d" % [int(h), int(fmod(h * 60.0, 60.0))]
+	return "%02d:%02d%s" % [int(h), int(fmod(h * 60.0, 60.0)), " the next day" if hours >= 24.0 else ""]
+
+
+## Hours between coming home at the book's pace, which is a walker's, and sunset
+func _daylight_text(hours: float) -> String:
+	if hours < 0.0:
+		return "%s after dark, at the book's pace" % RouteMetrics.format_minutes(-hours * 60.0)
+	return "%s of daylight to spare" % RouteMetrics.format_minutes(hours * 60.0)
 
 
 func _hours_text(hours: float) -> String:
