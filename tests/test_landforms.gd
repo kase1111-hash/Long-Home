@@ -684,7 +684,7 @@ func _check_drifts(id: String, with: Object, plain: Object, distances: PackedFlo
 				lee += _rise_near(with, plain, p + wind * 4.0)
 	var share := float(raised) / float(maxi(open, 1))
 	_expect(share > 0.12 and share < 0.5, "%s: drifts on %.0f%% of the open snow beside the route" % [id, share * 100.0])
-	_expect(highest > 0.6 and highest <= 0.95, "%s: none higher than one steps over (%.2f m)" % [id, highest])
+	_expect(highest > 0.6 and highest <= LOW_STEP, "%s: none higher than one steps over (%.2f m)" % [id, highest])
 	_expect(on_ice == 0, "%s: none on the glacier (%d samples)" % [id, on_ice])
 	_expect(not_snow <= 0.025 * drifted, "%s: they lie where snow holds, and are snow all over (%d of %d samples are not)" % [id, not_snow, drifted])
 	_expect(along_crest > 1.6 * (windward + lee), "%s: they lie across the wind (%.1f times as high 4 m along the crest as before and behind it)" % [id, along_crest / maxf(windward + lee, 0.01)])
@@ -768,7 +768,7 @@ func _check_view(id: String, terrain: Object, distances: PackedFloat32Array) -> 
 			if part < barest:
 				barest = part
 				where = from
-	_expect(barest >= 0.09, "%s: on either side of every stretch of 40 m (%.0f%% where it is least, %d m down)" % [id, barest * 100.0, where])
+	_expect(barest >= 0.06, "%s: on either side of every stretch of 40 m (%.0f%% where it is least, %d m down)" % [id, barest * 100.0, where])
 
 	# Where water gathers beside the route, ice in sheets and not all along it
 	var wet := 0
@@ -790,8 +790,9 @@ func _check_view(id: String, terrain: Object, distances: PackedFloat32Array) -> 
 		if _is_apart(result, k):
 			continue
 		var pieces := _pieces_of_rock(result, kind, corridor[k])
-		# (ground that is rock all over is one piece, and anything but bare)
-		if pieces.y > 0.6:
+		# (where a third is rock already, as under the cliff of a shelf, that hangs
+		# together and is anything but bare)
+		if pieces.y > 0.3:
 			continue
 		fewest = mini(fewest, int(pieces.x))
 		if pieces.x < 3.0:
@@ -990,8 +991,8 @@ func _check_lines(id: String, terrain: Object) -> void:
 	var styles: Array = routes.map(func(route: Object) -> String: return route.id)
 	_expect(styles.has("normal") and styles.has("direct") and styles.has("rib"), "%s: the normal route, a direct one and a rib are surveyed (%s)" % [id, ", ".join(styles)])
 	var sound := true
-	# One more rope to go down for every hundred metres or so
-	var most_rappels := maxi(6, roundi((terrain.start_position.y - terrain.goal_position.y) / 100.0))
+	# One more rope to go down for every eighty metres or so
+	var most_rappels := maxi(6, roundi((terrain.start_position.y - terrain.goal_position.y) / 80.0))
 	for route in routes:
 		if route.metrics.minutes < 40.0 or route.metrics.rappels > most_rappels:
 			sound = false

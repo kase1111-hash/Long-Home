@@ -26,7 +26,7 @@ const APRON := 0.22
 ## The distance to the line is exact up to here, and near enough beyond it (metres)
 const LINE_NEAR := 22.0
 ## No rock shows through the snow nearer to the line than this (metres)
-const SNOW_CLEAR := 4.6
+const SNOW_CLEAR := 4.75
 ## Steepest that the direct way down a fork is made (rise over run: 40 degrees),
 ## how far it is level to either side, and how far on that runs out (metres)
 const DIRECT_CAP := 0.84
@@ -38,7 +38,9 @@ const LIP_LENGTH := 14.0
 ## way, and it reaches a little further than anybody asks
 const FAR_TIMES := 4
 const FAR_REACH := ProceduralMountainGenerator.LINE_DISTANCE_MAX + 8.0
-## Points of the line (one a metre) that are taken for one straight piece
+## Points of the line (one a metre) that are taken for one straight piece. In a
+## bend this makes the distance to it up to 0.15 m wrong: what is kept clear is
+## kept clear by so much more
 const STRIDE := 5
 
 var ground: MountainGround

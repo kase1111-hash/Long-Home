@@ -12,7 +12,7 @@ extends MountainRockwork
 
 ## No height changes nearer to the line than this, and over the second an outcrop
 ## rises to its full height (metres)
-const ROUTE_CLEAR := 8.0
+const ROUTE_CLEAR := 8.2
 const ROUTE_FADE := 2.0
 ## Out to here an outcrop is a stair one can walk over: no sample stands more
 ## than the low step over the one beside it, further off the other (metres)
@@ -29,10 +29,13 @@ const CLOSE := 0.7
 const DIRECT_CLEAR := 7.0
 ## No bare ground nearer to the line than this (metres), nor to the middle of base
 ## camp, where the tents stand
-const PATCH_ROUTE_CLEAR := 4.6
+const PATCH_ROUTE_CLEAR := 4.75
 const PATCH_CAMP_CLEAR := 10.0
 ## Snow that is left between a clear patch and the next rock (metres)
 const PATCH_GAP := 2.5
+## Lying so far below what is round it, at the foot of a wall, a place is blown
+## full and not clear (metres)
+const PATCH_HOLLOW := -1.0
 ## On ground steeper than this (the grade: 38 deg) loose stones do not stay: a
 ## patch there is bedrock
 const PATCH_STONES_GRADE := 0.78
@@ -53,7 +56,11 @@ const NEAR_BANDS: Array[Vector4] = [
 ]
 const NEAR_WINDOW := 14.0
 ## Separate pieces of rock round every point of the line, 7 to 27 m away
-const NEAR_PIECES := 5
+const NEAR_PIECES := 6
+## No side of the line has less of its ground clear of snow than this share of it,
+## looked at from x to y metres off the line
+const SIDE_LEAST := 0.16
+const SIDE_BAND := Vector4(PATCH_ROUTE_CLEAR, 26.0, 0.0, 0.0)
 ## Places tried for outcrops and patches further off, for every hectare: near the
 ## way down, and the share of that far out on the flanks
 const FACE_TRIES := 10.0
@@ -154,9 +161,10 @@ func dress_step() -> float:
 
 
 ## From every point of the line a few separate pieces of rock are to be seen close
-## by. Counts the outcrops and patches made so far, which never touch each other,
-## and clears another patch wherever there are too few. Those below the snow line
-## do not count: the ground round them is rock as well.
+## by, on a shelf as well as elsewhere, and some on either side. Counts the
+## outcrops and patches made so far, which never touch each other, and clears
+## another patch wherever there are too few. Those below the snow line do not
+## count: the ground round them is rock as well.
 func gaps_step() -> float:
 	var s := float(_at) * 6.0
 	var to := minf(s + 60.0, plan.length)
@@ -165,8 +173,11 @@ func gaps_step() -> float:
 		if piece.y > s - 60.0 and piece.y < to + 60.0 and ground.sample(heights, piece) > snow_line:
 			separate.append(piece)
 	while s < to:
-		if _dress(s) >= 1.0:
+		if _dress(s) > 0.5:
 			_fill_gap(s, separate)
+			if _at % 2 == 0:
+				_fill_side(s, -1.0, separate)
+				_fill_side(s, 1.0, separate)
 		_at += 1
 		s = float(_at) * 6.0
 	if s < plan.length:
@@ -186,13 +197,26 @@ func _fill_gap(s: float, separate: Array[Vector2]) -> void:
 		if seen >= NEAR_PIECES:
 			break
 		var side := 1.0 if _rng.randf() < 0.5 else -1.0
-		var p := beside_line(s + _rng.randf_range(-15.0, 15.0), side, _rng.randf_range(7.0, 21.0))
-		# In a hollow only where nothing else is free
+		# In a hollow only where nothing else is free, and there as high as may be
+		var p := _windiest(s + _rng.randf_range(-10.0, 10.0), side, 7.0, 21.0, 1 if attempt < 24 else 4)
 		if attempt < 24 and ground.exposure(p) < 0.1:
 			continue
 		if ground.sample(heights, p) > snow_line and _clear_patch(p, 0.7) >= 12.0:
 			separate.append(p)
 			seen += 1
+
+
+## Patches on one side of the line where hardly any of the ground is clear, where
+## it stands out most in the wind
+func _fill_side(s: float, side: float, separate: Array[Vector2]) -> void:
+	var share := _covered_share(s, side, SIDE_BAND)
+	for _attempt in range(10):
+		if share >= SIDE_LEAST:
+			return
+		var p := _windiest(s, side, 7.0, 24.0, 4)
+		if ground.sample(heights, p) > snow_line and _clear_patch(p, 0.8) >= 12.0:
+			separate.append(p)
+			share = _covered_share(s, side, SIDE_BAND)
 
 
 ## An outcrop beside the route, more often close to it than further off. Fewer
@@ -223,16 +247,22 @@ func _dress_stretch(s: float, side: float) -> void:
 		for _try in range(4):
 			if wanted < 8.0:
 				break
-			# Of a few places the one that stands out most in the wind
-			var best := Vector2.ZERO
-			var most := -INF
-			for _k in range(6):
-				var p := beside_line(s + _rng.randf_range(-6.0, 6.0), side, _rng.randf_range(band.x + 1.0, band.y))
-				var exposure := ground.exposure(p) + _rng.randf_range(0.0, 0.15)
-				if exposure > most:
-					most = exposure
-					best = p
+			var best := _windiest(s, side, band.x + 1.0, band.y, 6)
 			wanted -= _clear_patch(best, _rng.randf_range(0.55, 0.85) if band.x < 15.0 else 0.95)
+
+
+## Of a few places beside the line the one that stands out most in the wind.
+## from, to: how far off the line they may be (metres)
+func _windiest(s: float, side: float, from: float, to: float, places: int) -> Vector2:
+	var best := Vector2.ZERO
+	var most := -INF
+	for _k in range(places):
+		var p := beside_line(s + _rng.randf_range(-6.0, 6.0), side, _rng.randf_range(from, to))
+		var exposure := ground.exposure(p) + _rng.randf_range(0.0, 0.15)
+		if exposure > most:
+			most = exposure
+			best = p
+	return best
 
 
 ## The summit and base camp are seen all round: patches on them and round
@@ -510,6 +540,8 @@ func _clear_patch(p: Vector2, scale: float) -> float:
 	if middle < 0 or is_covered(middle) or route[middle] < PATCH_ROUTE_CLEAR:
 		return 0.0
 	if p.distance_to(ground.camp) < PATCH_CAMP_CLEAR + half_width or not is_off_the_ice(p, 0.0) or _is_by_a_lip(p, half_length * 1.45):
+		return 0.0
+	if ground.exposure(p) < PATCH_HOLLOW:
 		return 0.0
 	var along := ground.fall_line(p).rotated(turn)
 	for reach_down: float in [-0.7, 0.0, 0.7]:
