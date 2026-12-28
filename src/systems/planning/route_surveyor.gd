@@ -14,6 +14,8 @@ extends Node
 ## note nothing moves; on the way down everything does
 const BUDGET_USEC := 7000
 const RIDING_BUDGET_USEC := 1500
+## Less than this is not worth beginning with
+const LEAST_USEC := 300
 
 var terrain: TerrainService = null
 var _printer: TopoMapGenerator = TopoMapGenerator.new()
@@ -47,7 +49,12 @@ func _process(_delta: float) -> void:
 		# (The mountain is being loaded, or put back as it was)
 		return
 	var riding := GameStateManager.current_state == GameEnums.GameState.DESCENT and not get_tree().paused
-	var until := Time.get_ticks_usec() + (RIDING_BUDGET_USEC if riding else BUDGET_USEC)
+	# (On the way down the ground ahead of the climber comes first: what it has
+	# taken of this frame is not there for the map)
+	var budget := RIDING_BUDGET_USEC - terrain.busy_usec if riding else BUDGET_USEC
+	if budget < LEAST_USEC:
+		return
+	var until := Time.get_ticks_usec() + budget
 	# The map first: that is what one looks at
 	if _printer.go_on(terrain, until) and RouteSurvey.go_on(terrain, until):
 		set_process(false)

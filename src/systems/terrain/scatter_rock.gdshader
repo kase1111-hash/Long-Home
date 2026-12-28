@@ -40,6 +40,8 @@ uniform float drawn_from = 0.0;
 uniform float drawn_to = 1000000.0;
 uniform float gone_at = 1000000.0;
 uniform float gone_per_metre = 1000000.0;
+// Where the ring ends for a block that is there with the detail of its chunk only
+uniform float passing_to = 1000000.0;
 
 // Pixels along the side of grain_texture (ScatterMeshes.GRAIN_SIZE)
 const float GRAIN_SIZE = 128.0;
@@ -60,15 +62,12 @@ vec3 as_light(vec3 color, bool on_screen) {
 }
 
 // See scatter_foliage.gdshader. A block that is there with the detail of its chunk
-// only (its mesh is drawn a trace narrower than high, ScatterRings.PASSING)
-// shrinks away before the last ring round the camera ends
+// only is drawn a trace narrower than high (ScatterRings.PASSING)
 float shown(vec3 origin, float size, float across) {
 	float away = distance(view_from, origin);
 	float gone = min(gone_at, gone_per_metre * size);
-	if (drawn_from > 0.0 && across < size * 0.999) {
-		gone = min(gone, drawn_to);
-	}
-	return step(drawn_from, away) * (1.0 - step(drawn_to, away)) * (1.0 - smoothstep(gone * 0.85, gone, away));
+	float to = across < size * 0.999 ? min(drawn_to, passing_to) : drawn_to;
+	return step(drawn_from, away) * (1.0 - step(to, away)) * (1.0 - smoothstep(gone * 0.85, gone, away));
 }
 
 void vertex() {

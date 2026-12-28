@@ -62,6 +62,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - In the browser the page stays alive while a mountain is made ready, and the note says how far it
   is. A mountain needs about a third of the memory for its size, and only what is near you is worked
   out in full. A new day on the same mountain starts from fresh snow without loading it again.
+- Setting out in the browser no longer stands still for ten seconds at a time: the land all round and
+  the last day's avalanches are made in slices, and the programs that draw things are linked one
+  after the other.
 
 ### Fixed (bigger, harder mountains)
 

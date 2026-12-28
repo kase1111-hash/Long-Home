@@ -39,8 +39,9 @@ const FADE_IN := 0.6
 ## hands over one of each with get_drawn_later() -> Array[GeometryInstance3D]
 const DRAW_AHEAD := &"draw_ahead"
 
-## What is new to see is brought in with one look in a picture, and with twice as
-## many in the next for as long as a picture is there in this time (milliseconds)
+## What is new to see is brought in with one look in a picture. Where that is only
+## new in lamplight or to another anti-aliasing, twice as many follow in the next
+## picture for as long as one is there in this time (milliseconds)
 const QUICK_PICTURE := 60
 
 ## Arrows, ticks and circles that Godot's own font does not have
@@ -436,10 +437,20 @@ func rehearse(world: Node) -> void:
 	stand_ins.append(near_lamp)
 	var lamps := world.find_children("*", "OmniLight3D", true, false).filter(
 			func(lamp: OmniLight3D) -> bool: return lamp.visible)
-	var things := world.find_children("*", "GeometryInstance3D", true, false)
+	# Something without a look of its own comes first: what throws a shadow is drawn
+	# into the shadow map by the program of such a thing
+	var plain := MeshInstance3D.new()
+	plain.mesh = BoxMesh.new()
+	(plain.mesh as BoxMesh).size = Vector3.ONE * 0.002
+	camera.add_child(plain)
+	plain.position = Vector3(0.0, 0.0, -2.0)
+	stand_ins.append(plain)
+	var things: Array[Node] = [plain]
+	things.append_array(world.find_children("*", "GeometryInstance3D", true, false))
 	if not world.is_ancestor_of(camera):
 		things.append_array(stand_ins)
 	var usual := view.msaa_3d
+	var is_first := true
 	for samples in _samples_to_draw(usual):
 		view.msaa_3d = samples as Viewport.MSAA
 		for is_lit in [false, true]:
@@ -448,7 +459,8 @@ func rehearse(world: Node) -> void:
 					lamp.visible = is_lit
 			if is_instance_valid(near_lamp):
 				near_lamp.visible = is_lit
-			await _bring_in(things, is_lit)
+			await _bring_in(things, is_lit, is_first)
+			is_first = false
 			for i in 2:
 				await get_tree().process_frame
 	view.msaa_3d = usual
@@ -459,10 +471,16 @@ func rehearse(world: Node) -> void:
 	Engine.max_physics_steps_per_frame = _steps_at_once
 
 
-## Have these drawn, a few looks more in every picture. Only what looks as nothing
-## has before is kept out of the picture until it is its turn
-func _bring_in(things: Array[Node], is_lit: bool) -> void:
+## Have these drawn, a look more in every picture, or a few if that is quick and
+## not all of it is new. Only what looks as nothing has before is kept out of the
+## picture until it is its turn
+func _bring_in(things: Array[Node], is_lit: bool, is_new: bool) -> void:
 	var waiting := {}
+	# (The ground is laid in pieces that come and go by themselves: until it is its
+	# turn it is held back as a whole)
+	var terrain := ServiceLocator.get_service("TerrainService") as TerrainService
+	var ground: Node3D = terrain.generator.mesh_parent if terrain != null and terrain.generator != null else null
+	var ground_key := []
 	for one: Variant in things:
 		var thing := one as GeometryInstance3D if is_instance_valid(one) else null
 		if thing == null or not thing.is_visible_in_tree():
@@ -478,11 +496,17 @@ func _bring_in(things: Array[Node], is_lit: bool) -> void:
 			waiting[key] = []
 		waiting[key].append(thing)
 		RenderingServer.instance_set_visible(thing.get_instance(), false)
+		if thing.get_parent() == ground:
+			ground_key = key
+	if not ground_key.is_empty():
+		ground.visible = false
 	get_tree().root.disable_3d = false
 	# (The sky has programs enough for the first picture)
 	var at_once := 0
 	while not waiting.is_empty():
 		for key: Array in waiting.keys().slice(0, at_once):
+			if key == ground_key and is_instance_valid(ground):
+				ground.visible = true
 			for thing: Variant in waiting[key]:
 				if is_instance_valid(thing):
 					RenderingServer.instance_set_visible(thing.get_instance(), thing.is_visible_in_tree())
@@ -490,7 +514,7 @@ func _bring_in(things: Array[Node], is_lit: bool) -> void:
 			waiting.erase(key)
 		var started := Time.get_ticks_msec()
 		await get_tree().process_frame
-		at_once = maxi(at_once * 2, 1) if Time.get_ticks_msec() - started < QUICK_PICTURE else 1
+		at_once = maxi(at_once * 2, 1) if Time.get_ticks_msec() - started < QUICK_PICTURE and not is_new else 1
 
 
 ## Something tiny that is drawn by the same program as the given one, or null if

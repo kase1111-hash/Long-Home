@@ -252,7 +252,9 @@ Obstacles are on physics layer 3 (`OBSTACLE_LAYER`
 = 4): the player's `collision_mask` is 5 (terrain + obstacles); the camera's rays use 1 only,
 which blocks and séracs over 1.4 m are on too; the drone's line of sight looks at all layers, and
 it keeps off the ground by the height map. `ScatterRings` draws the objects in rings round the
-camera and tells the foliage shader where the climber is, so that trees in between make way. When
+camera and tells the foliage shader where the climber is, so that trees in between make way.
+Blocks under 2.3 m are drawn as one of the two cheapest shapes from about 100 m on (`Look.MIDDLE`),
+and those under 1 m, which are gone by then, are not handed over. When
 heights change (`terrain_updated`), what stands on lowered ground comes down with it: change heights
 only through `apply_height_deltas`, `edit_heights` or `restore_changes`. A headless run does not
 compile shaders: after an edit of `scatter_rock.gdshader` or `scatter_foliage.gdshader` look at a
@@ -453,7 +455,11 @@ paused run that the page keeps, and the note before a long wait (`announce` / `d
 to the page through `window.longHome`. Browser facts it rests on:
 
 - There is one thread: while the game works, nothing is drawn. Put `announce` before anything
-  that takes over half a second. Sound survives only with stream playback and a long buffer.
+  that takes over half a second, and do it in slices: `Main._work_in_slices(work)` calls
+  `work(until_usec) -> bool` every frame until it says that it is done. What a descent begins with
+  (`HorizonRange`, `AvalancheSystem.lay_first`) is only begun by `terrain_loaded` and
+  `descent_ready` where `BrowserHost.in_slices` is set. Sound survives only with stream playback
+  and a long buffer.
 - Files under `user://` reach the browser's storage a frame later at the earliest, and a tab
   being closed has no more frames. What must survive that goes through `longHome.keepRun`.
 - No system fonts: a new symbol on a screen has to be in Godot's own font or in
@@ -461,7 +467,9 @@ to the page through `window.longHome`. Browser facts it rests on:
 - A shader is compiled when it is first drawn, which stops the game for a moment: `rehearse`
   draws every particle effect once before the descent starts, and whatever is in the group
   `draw_ahead` (join it with anything that has a material of its own and is hidden at first; what
-  makes such things later on joins too and hands over one of each with `get_drawn_later`).
+  makes such things later on joins too and hands over one of each with `get_drawn_later`). Until
+  then nothing of the world is drawn (`hide_world`); then one new look comes into each picture,
+  since every one takes about five programs.
 
 ## Common Commands
 

@@ -187,6 +187,8 @@ var _signs_left: int = MOST_SIGNS
 ## Where the climber was a physics frame ago (xz), and how far that is (metres)
 var _was_at: Vector2 = Vector2.INF
 var _moved: float = 0.0
+## The last frame in which snow was read or avalanches of the last day were laid
+var _worked_in: int = -1
 ## The last day's avalanches that are still to be laid on the mountain: the place
 ## on the route each is to be near. And the one that is being worked out: the cell
 ## it starts in, then the snow itself
@@ -332,13 +334,18 @@ func _physics_process(delta: float) -> void:
 	_measure_way()
 	_update_loading(delta)
 	_step_flows(delta)
-	if _recent_places.is_empty():
+	# (once for each picture: after a long one several physics frames follow each
+	# other, and would make the next as long)
+	if _worked_in == Engine.get_process_frames():
+		pass
+	elif _recent_places.is_empty():
 		field.go_on(_was_at, NATURAL_REACH + 80.0, Time.get_ticks_usec() + FIELD_BUDGET)
 	elif flows.is_empty():
 		# (the snow the climber could set off comes before any of it)
 		var until := Time.get_ticks_usec() + RECENT_BUDGET
 		if field.go_on(_was_at, NEAR_REACH, until):
 			_place_next_recent(until, false)
+	_worked_in = Engine.get_process_frames()
 
 	if caught_flow != null or buried:
 		_update_caught(delta)

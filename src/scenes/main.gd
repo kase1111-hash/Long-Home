@@ -773,7 +773,6 @@ func _show_planning() -> void:
 				if wait == _planning_waits and GameStateManager.current_state != GameEnums.GameState.DESCENT:
 					browser.done()
 				return
-			browser.done()
 		else:
 			_ensure_terrain_loaded(mountain.id)
 
@@ -794,6 +793,9 @@ func _show_planning() -> void:
 		planning_screen.refresh()
 
 	UIFocus.take(planning_screen.confirm_button)
+	if browser != null:
+		# (Making the screen takes a moment too)
+		browser.done()
 
 	print("[Main] Planning screen loaded")
 
