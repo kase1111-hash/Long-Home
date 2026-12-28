@@ -41,6 +41,9 @@ const HUT_BOOK_KNOWLEDGE := GameEnums.KnowledgeLevel.ATTEMPTED
 ## Safety margin kept before sunset when working out the turnaround (hours)
 const TURNAROUND_MARGIN := 1.0
 
+## The strip with the whole mountain beside the map (pixels)
+const MAP_STRIP_WIDTH := 200.0
+
 # =============================================================================
 # NODES
 # =============================================================================
@@ -187,7 +190,6 @@ func get_avalanche_conditions() -> AvalancheConditions:
 func _on_slope_toggled(enabled: bool) -> void:
 	if map_display != null:
 		map_display.show_slope_shading = enabled
-		map_display.queue_redraw()
 
 
 ## The avalanche lines of the plan: today's danger, the line's terrain, and
@@ -439,11 +441,19 @@ func _on_leg_pressed(leg: GameEnums.RunPhase) -> void:
 func _refresh_guidebook() -> void:
 	if guide_list == null:
 		return
+	set_process(false)
 	for child in guide_list.get_children():
 		child.queue_free()
 	guide_routes.clear()
-	if terrain_service == null or terrain_service.chunks.is_empty():
-		_set_guide_note("The guidebook is on the shelf: waiting for the map.")
+	if terrain_service == null or not terrain_service.is_loaded() or not RouteSurvey.is_drawn(terrain_service):
+		if terrain_service != null:
+			RouteSurveyor.of(terrain_service)
+		if map_display != null:
+			map_display.set_guide_lines([] as Array[Dictionary], -1)
+		_show_guide_card()
+		_tell_guide_progress()
+		# (_process looks when it is there)
+		set_process(true)
 		return
 
 	var mountain_db := ServiceLocator.get_service("MountainDatabase") as MountainDatabase
@@ -451,7 +461,7 @@ func _refresh_guidebook() -> void:
 	var knowledge := mountain_db.get_knowledge_level(mountain_id) if mountain_db != null else GameEnums.KnowledgeLevel.UNKNOWN
 
 	var hidden := 0
-	for route in RouteSurvey.survey(terrain_service):
+	for route in RouteSurvey.lines(terrain_service):
 		if not route.published and knowledge < HUT_BOOK_KNOWLEDGE:
 			hidden += 1
 			continue
@@ -486,6 +496,24 @@ func _refresh_guidebook() -> void:
 	if map_display != null:
 		map_display.set_guide_lines(lines, selected_guide)
 	_show_guide_card()
+
+
+## The guidebook is still being drawn: say how far it is, and open it once it is
+## there
+func _process(_delta: float) -> void:
+	if not is_visible_in_tree():
+		return
+	if terrain_service != null and terrain_service.is_loaded() and RouteSurvey.is_drawn(terrain_service):
+		_refresh_guidebook()
+	else:
+		_tell_guide_progress()
+
+
+func _tell_guide_progress() -> void:
+	if terrain_service == null or not terrain_service.is_loaded():
+		_set_guide_note("The guidebook is on the shelf: waiting for the map.")
+	else:
+		_set_guide_note("The guidebook is being drawn … %d %%" % int(RouteSurvey.get_progress(terrain_service) * 100.0))
 
 
 func _set_guide_note(text: String) -> void:
@@ -757,7 +785,7 @@ func _day_plan_text() -> String:
 		var summit_at := start + up.minutes / 60.0
 		var home_at := summit_at + down.minutes / 60.0
 		lines.append("Alpine start %s · summit ~%s · back ~%s" % [_clock(start), _clock(summit_at), _clock(home_at)])
-		lines.append("Sunset %s · %s of daylight to spare" % [_clock(sunset), _hours_text(sunset - home_at)])
+		lines.append("Sunset %s · %s" % [_clock(sunset), _daylight_text(sunset - home_at)])
 		# Turn around in time to get down at book pace with a margin, padded
 		# for a tired descent
 		var turnaround := sunset - TURNAROUND_MARGIN - down.minutes / 60.0 * 1.5
@@ -765,13 +793,20 @@ func _day_plan_text() -> String:
 	else:
 		var home_at := start + down.minutes / 60.0
 		lines.append("Start %s · back ~%s · sunset %s" % [_clock(start), _clock(home_at), _clock(sunset)])
-		lines.append("%s of daylight to spare" % _hours_text(sunset - home_at).capitalize())
+		lines.append(_daylight_text(sunset - home_at))
 	return "\n".join(lines)
 
 
 func _clock(hours: float) -> String:
 	var h := fposmod(hours, 24.0)
-	return "%02d:%02d" % [int(h), int(fmod(h * 60.0, 60.0))]
+	return "%02d:%02d%s" % [int(h), int(fmod(h * 60.0, 60.0)), " the next day" if hours >= 24.0 else ""]
+
+
+## Hours between coming home at the book's pace, which is a walker's, and sunset
+func _daylight_text(hours: float) -> String:
+	if hours < 0.0:
+		return "%s after dark, at the book's pace" % RouteMetrics.format_minutes(-hours * 60.0)
+	return "%s of daylight to spare" % RouteMetrics.format_minutes(hours * 60.0)
 
 
 func _hours_text(hours: float) -> String:
@@ -923,7 +958,8 @@ func _input(event: InputEvent) -> void:
 	if not visible:
 		return
 
-	# With the pencil in hand on the map, both of these are for the map
+	# With the pencil in hand on the map, both of these are for the map; with the
+	# focus on the strip beside it, the zoom is
 	var drawing := map_display != null and map_display.is_drawing
 
 	if event.is_action_pressed("ui_cancel"):
@@ -939,8 +975,8 @@ func _input(event: InputEvent) -> void:
 	# LB/RB or Page Up/Down: the next page of the plan (guidebook, bulletin)
 	var step := UIFocus.page_step(event)
 	var pages := find_child("Tabs", true, false) as TabContainer
-	if step != 0 and drawing:
-		map_display.zoom_at_pencil(step)
+	if step != 0 and map_display != null and map_display.is_in_hand():
+		map_display.zoom_in_hand(step)
 		get_viewport().set_input_as_handled()
 	elif step != 0 and pages != null:
 		UIFocus.turn_page(pages, step)
@@ -1025,7 +1061,17 @@ func _build_ui() -> void:
 	var topo_display := TopoMapDisplay.new()
 	topo_display.name = "TopoMapDisplay"
 	topo_display.set_anchors_preset(Control.PRESET_FULL_RECT)
+	topo_display.offset_left = MAP_STRIP_WIDTH + 8.0
 	map_container.add_child(topo_display)
+
+	# The whole mountain beside it: where the window is, and the way to move it
+	# for whoever has no mouse. (On the far side of the map: up and down between
+	# the plan and its buttons do not stray to it)
+	var strip := topo_display.make_strip()
+	strip.set_anchors_preset(Control.PRESET_LEFT_WIDE)
+	strip.offset_right = MAP_STRIP_WIDTH
+	strip.offset_top = 8.0
+	map_container.add_child(strip)
 
 	# Info panel (right side): title, legs, then the plan and the guidebook
 	var info_panel := VBoxContainer.new()
@@ -1200,7 +1246,7 @@ func _build_ui() -> void:
 	# Slope-angle shading on the map (the classes avalanche maps print)
 	var slope_panel := PanelContainer.new()
 	slope_panel.name = "SlopePanel"
-	slope_panel.position = Vector2(12, 10)
+	slope_panel.position = Vector2(MAP_STRIP_WIDTH + 20.0, 10)
 	var slope_style := StyleBoxFlat.new()
 	slope_style.bg_color = Color(0.08, 0.09, 0.12, 0.72)
 	slope_style.set_corner_radius_all(5)
@@ -1216,7 +1262,7 @@ func _build_ui() -> void:
 	slope_check.text = "Slope angle"
 	slope_check.button_pressed = true
 	slope_bar.add_child(slope_check)
-	for band in TopoMapDisplay.SLOPE_CLASSES:
+	for band in TopoMapGenerator.SLOPE_CLASSES:
 		var chip := ColorRect.new()
 		chip.custom_minimum_size = Vector2(14, 14)
 		chip.color = Color(band.color, 0.9)

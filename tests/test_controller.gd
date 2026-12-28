@@ -216,6 +216,8 @@ func _test_the_way_to_the_mountain() -> bool:
 	var pages: TabContainer = plan.find_child("Tabs", true, false)
 	for page in pages.get_tab_count():
 		_reach_all(plan, "plan, %s" % pages.get_tab_title(pages.current_tab))
+		var above: Control = plan.confirm_button.find_valid_focus_neighbor(SIDE_TOP)
+		_expect(above != null and pages.is_ancestor_of(above), "and up from the way down the mountain is the plan, not the strip of the map (%s)" % _name(above))
 		await _press(JOY_BUTTON_RIGHT_SHOULDER)
 	await _go_to(plan.weather_picker)
 	for page in pages.get_tab_count():

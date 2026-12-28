@@ -406,7 +406,9 @@ func _on_run_ended(run_context: RunContext, outcome: GameEnums.ResolutionType) -
 func _score_run(run: RunContext) -> void:
 	var routes: Array[RouteSurvey.GuideRoute] = []
 	if terrain_service != null and terrain_service.current_mountain == run.mountain_id:
-		routes = RouteSurvey.survey(terrain_service)
+		# (what is drawn of them: a run that was picked up again a moment ago does
+		# not wait at its end for the rest)
+		routes = RouteSurvey.lines(terrain_service)
 	var score := RouteScorer.score_run(run, terrain_service, routes)
 	run.route_score = score
 
@@ -915,6 +917,7 @@ func _initialize_descent_systems() -> void:
 
 	# 2. Initialize environment services
 	_setup_environment(run)
+	RouteCard.get_ready(run, terrain_service)
 
 	# 2b. Create gameplay simulation systems (body, sliding, rope, risk, fatal, tutorial)
 	_bootstrap_descent_systems()
@@ -962,6 +965,11 @@ func _setup_terrain(mountain_id: String) -> void:
 		await _load_in_slices(mountain_id, SETTING_OUT_TEXT, func() -> bool: return true)
 	else:
 		_ensure_terrain_loaded(mountain_id)
+
+	# The guidebook's lines, wanted by the maps and at the end of the run, are
+	# drawn while the game goes on (a run picked up again comes past no plan)
+	if terrain_service != null:
+		RouteSurveyor.of(terrain_service)
 
 	# Wait for terrain to be ready
 	await get_tree().process_frame

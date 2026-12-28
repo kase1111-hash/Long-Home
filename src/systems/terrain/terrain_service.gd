@@ -517,6 +517,26 @@ func is_analysed(coords: Vector2i) -> bool:
 	return chunks.has(coords) and (chunks[coords] as TerrainChunk).stage == TerrainChunk.Stage.ALL
 
 
+## The chunks in which something changes when these vertices (vertex_key) get
+## other heights
+func chunks_round(keys: Array) -> Array[Vector2i]:
+	var vertices: Array[Vector2i] = []
+	vertices.assign(keys)
+	var found: Array[Vector2i] = []
+	found.assign(_chunks_round(vertices).keys())
+	return found
+
+
+## Read the ground of chunks that will be edited, until this time
+## (Time.get_ticks_usec). True when it is all known: apply_height_deltas would
+## otherwise read it in one piece, a few milliseconds for each chunk.
+func read_ahead(coords: Array[Vector2i], until_usec: int) -> bool:
+	for each in coords:
+		if not TerrainChunk.work_on(chunks, each, TerrainChunk.Stage.SURFACES, surface_classifier, until_usec):
+			return false
+	return true
+
+
 ## Has the ground there its fine meshes, trees and stones?
 func has_detail(coords: Vector2i) -> bool:
 	return _detail.has_detail(coords)

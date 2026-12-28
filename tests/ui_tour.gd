@@ -555,7 +555,7 @@ func _check_map_replay(main_scene: Node) -> void:
 	var run: Object = _state_manager.current_run
 	_expect(replay.path_points_3d.size() >= 2 and replay.path_points_3d.size() == run.path_history.size(),
 		"with the line that was travelled (%d points)" % replay.path_points_3d.size())
-	_expect(replay.topo_texture != null, "drawn over the mountain's topo map")
+	_expect(replay.map_display.map_data != null, "drawn over the mountain's topo map")
 	_expect(replay.total_duration > 0.0, "and a day to play back (%.3f game hours)" % replay.total_duration)
 	await _wait(SETTLE * 2)
 	_shot("10b_map_replay.png")

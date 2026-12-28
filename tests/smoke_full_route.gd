@@ -57,6 +57,12 @@ func _run() -> void:
 	if planning == null:
 		_finish("no planning screen")
 		return
+	# The guidebook is drawn while one looks at the map
+	var drawing: GDScript = load("res://src/systems/planning/route_survey.gd")
+	for _i in range(2000):
+		if drawing.is_drawn(_main.get("terrain_service")):
+			break
+		await process_frame
 	planning.refresh()
 	await _wait(1)
 	_expect(planning.route_mode == _enums.RouteMode["FULL_ROUTE"], "planning knows it is a full route")

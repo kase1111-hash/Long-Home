@@ -160,6 +160,9 @@ func _save_phase(saves: Node) -> void:
 	var mountain_expect := {}
 	_expect(is_instance_valid(avalanches) and avalanches.active and avalanches.field != null, "the day's snowpack is on the mountain")
 	if is_instance_valid(avalanches) and avalanches.active and avalanches.field != null:
+		# (the last day's avalanches that are laid on the mountain on the way would
+		# go on changing it while it is being measured here)
+		avalanches.finish_recent_avalanches()
 		var recents: int = avalanches._settled.size()
 		var flow: Object = null
 		var tries := 0
@@ -440,6 +443,7 @@ func _continue_phase(saves: Node) -> void:
 		var crevasse_system: Object = _locator.get_service("CrevasseSystem")
 		_expect((crevasse_system.to_save()["probe_holes"] as PackedVector2Array).size() == int(left.get("probe_holes", -1)), "the probe hole beside it is still there")
 	_expect((run.get_meta("planned_route", PackedVector3Array()) as PackedVector3Array).size() == expect["planned"], "the planned line is still the plan")
+	_expect(run.has_meta("plan_measured_descent"), "and is measured before anybody looks at the card")
 	_expect(not saves.has_suspended_run(), "the save is used up")
 	_expect(root.get_viewport().get_camera_3d() == player.camera_pivot.camera, "the view is the climber's own")
 	_expect(_main.get("descent_hud") != null and (_main.get("world") as Node3D).visible, "the mountain and the HUD are there")

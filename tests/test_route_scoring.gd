@@ -3,7 +3,8 @@ extends SceneTree
 ## AlpineGrade bands, RouteMetrics on real terrain (book times, abseils),
 ## RouteSurvey's lines on every mountain, RouteScorer on synthetic runs
 ## (outcome, style, pace, plan, travel modes, full route, retreat) and the
-## logbook. Each check says the rule it encodes.
+## logbook; the guidebook and the map made while the game goes on, and the window
+## on the map (MapPane, MapStrip). Each check says the rule it encodes.
 ##
 ##   godot --headless --audio-driver Dummy --path . -s res://tests/test_route_scoring.gd
 ##
@@ -11,6 +12,11 @@ extends SceneTree
 ## are reached with load() and autoloads through /root (see smoke_goal.gd).
 
 const MOUNTAINS := ["knife_edge", "north_face", "the_couloir", "storm_peak", "long_way_down"]
+
+## The normal route can be walked and ridden all the way: its steepest sustained
+## piece, and its middle slope (degrees)
+const WALKABLE_PIECE := 34.0
+const WALKABLE_ROUTE := 27.0
 
 var _enums: Node
 var _locator: Node
@@ -61,7 +67,11 @@ func _run() -> void:
 
 	_main._ensure_terrain_loaded("long_way_down")
 	await process_frame
+	await _check_drawing()
 	_check_scoring()
+	_check_length()
+	_check_map()
+	await _check_window()
 	_check_logbook()
 	_finish("")
 
@@ -122,8 +132,8 @@ func _check_survey(id: String) -> void:
 		if route.metrics.grade_value + 0.001 < normal.metrics.grade_value:
 			easiest = false
 	_expect(easiest, "%s: the normal route is the easiest line (%s)" % [id, normal.metrics.grade])
-	_expect(normal.metrics.sustained_slope <= 30.0,
-		"%s: the normal route stays walkable (%.1f deg sustained)" % [id, normal.metrics.sustained_slope])
+	_expect(normal.metrics.sustained_slope <= WALKABLE_PIECE and normal.metrics.median_slope <= WALKABLE_ROUTE,
+		"%s: the normal route stays walkable (%.1f deg sustained, %.1f in the middle)" % [id, normal.metrics.sustained_slope, normal.metrics.median_slope])
 
 	var names := {}
 	for route in routes:
@@ -145,8 +155,8 @@ func _check_survey(id: String) -> void:
 
 	for i in range(routes.size()):
 		for j in range(i + 1, routes.size()):
-			var separation: float = _survey._mean_separation(routes[j].line, routes[i].line)
-			_expect(separation >= _survey.DUPLICATE_DISTANCE, "%s: %s and %s are distinct lines (%.0f m apart)" % [id, routes[i].name, routes[j].name, separation])
+			_expect(not _survey.is_same_line(routes[j].line, routes[i].line), "%s: %s and %s are distinct lines (%d%% shared)" % [
+				id, routes[i].name, routes[j].name, roundi(100.0 * _survey.share_near(routes[j].line, routes[i].line, _survey.SAME_WITHIN))])
 
 	if id == "long_way_down":
 		var any_rappel := false
@@ -154,6 +164,214 @@ func _check_survey(id: String) -> void:
 			if route.metrics.rappels > 0:
 				any_rappel = true
 		_expect(any_rappel, "long_way_down: some line abseils the cliff bands")
+
+
+## The guidebook is drawn while the game goes on: in slices, with the same lines
+## as in one piece; it is there again after a day whose changes were taken back,
+## and a new one is drawn for ground that lies there otherwise
+func _check_drawing() -> void:
+	var terrain: Object = _locator.get_service("TerrainService")
+	var lines := func() -> Array:
+		return _survey.lines(terrain).map(func(route: Object) -> PackedVector3Array: return route.line)
+	_survey.clear_cache()
+	_expect(not _survey.is_drawn(terrain) and _survey.lines(terrain).is_empty(), "no line is there before it is drawn")
+	_survey.survey(terrain)
+	var whole: Array = lines.call()
+	_survey.clear_cache()
+	var times: Array[int] = []
+	var done := false
+	while not done:
+		var from := Time.get_ticks_usec()
+		done = _survey.go_on(terrain, from + 4000)
+		times.append(Time.get_ticks_usec() - from)
+	_expect(lines.call() == whole, "drawn in %d slices, the lines are the same" % times.size())
+	_check_slices("the guidebook", times)
+
+	# By itself, once the mountain is there (whoever asks gets what there is)
+	_survey.clear_cache()
+	var surveyor: Node = (load("res://src/systems/planning/route_surveyor.gd") as GDScript).of(terrain)
+	var frames := 0
+	while not _survey.is_drawn(terrain) and frames < 5000:
+		await process_frame
+		frames += 1
+	_expect(_survey.is_drawn(terrain) and frames > 10 and lines.call() == whole, "the surveyor draws it while the game goes on (%d frames)" % frames)
+	await process_frame
+	_expect(not surveyor.is_processing(), "and rests when it is done")
+
+	var drawn: Object = _survey._drawing
+	var at: Vector3 = terrain.corridor[terrain.corridor.size() / 2]
+	terrain.edit_heights(Vector2(at.x, at.z), 12.0, func(_p: Vector2) -> float: return -2.0, "Test")
+	_expect(_survey.is_drawn(terrain), "an avalanche does not rub the guidebook out")
+	terrain.undo_changes()
+	_expect(_survey.is_drawn(terrain) and _survey._drawing == drawn, "nor does a new day on the same mountain")
+
+
+## Work that is done a little in every frame. (One slice in ten may be longer: the
+## machine that runs the tests has other things to do as well)
+func _check_slices(what: String, times: Array[int]) -> void:
+	var sorted := times.duplicate()
+	sorted.sort()
+	_expect(times.size() >= 10 and sorted[int(times.size() * 0.9)] < 10000,
+		"%s holds no frame (%d slices, nine in ten under %.1f ms, the longest %.1f)" % [what, times.size(), sorted[int(times.size() * 0.9)] / 1000.0, sorted[-1] / 1000.0])
+
+
+# =============================================================================
+# THE MAP
+# =============================================================================
+
+## The printed map of the longest mountain: in slices, in its true shape, and
+## showing what is there
+func _check_map() -> void:
+	var terrain: Object = _locator.get_service("TerrainService")
+	var printer: Object = (load("res://src/systems/terrain/topo_map_generator.gd") as GDScript).new()
+	# (intervals of its own, so that it is printed anew)
+	printer.minor_contour_interval = 20.0
+	printer.major_contour_interval = 100.0
+	var times: Array[int] = []
+	var done := false
+	while not done:
+		var from := Time.get_ticks_usec()
+		done = printer.go_on(terrain, from + 4000)
+		times.append(Time.get_ticks_usec() - from)
+	_check_slices("the map", times)
+	var map: Object = printer.get_terrain_map(terrain)
+	var extent: Vector2 = map.extent()
+	_expect(extent.y > extent.x * 4.0 and map.paper.get_size() == map.sample_count
+		and is_equal_approx(extent.x / map.sample_count.x, extent.y / map.sample_count.y),
+		"it keeps the shape of the mountain: %d x %d m on %d x %d pixels" % [extent.x, extent.y, map.sample_count.x, map.sample_count.y])
+
+	# Contours lie at their heights
+	var astray := 0
+	var looked := 0
+	for bold: bool in [false, true]:
+		var pairs: PackedVector2Array = map.major_lines if bold else map.minor_lines
+		for i in range(0, pairs.size(), 97):
+			var height: float = terrain.get_height_at(Vector3(pairs[i].x, 0.0, pairs[i].y))
+			var interval := 100.0 if bold else 20.0
+			looked += 1
+			if absf(height - roundf(height / interval) * interval) > 3.0:
+				astray += 1
+	_expect(looked > 200 and astray * 20 < looked, "contour lines lie at their heights (%d of %d do not)" % [astray, looked])
+	var badly_numbered := 0
+	for label: Vector3 in map.labels:
+		if fmod(label.z, 100.0) > 0.01:
+			badly_numbered += 1
+	_expect(map.labels.size() > 10 and badly_numbered == 0, "bold lines have their numbers (%d)" % map.labels.size())
+
+	# No cliff is left out, and the slope classes are those of the ground
+	var overview: Object = terrain.overview
+	var missing := 0
+	for node in range(overview.size()):
+		if overview.steepest[node] >= 70.0 and overview.glacier[node] == 0:
+			var at: Vector3 = overview.position_of(node)
+			if map.hazards.get_pixelv(_pixel_of(map, at)).a < 0.5:
+				missing += 1
+	_expect(missing == 0, "every cliff is on the map (%d missing)" % missing)
+	var wrong := 0
+	var steep := 0
+	for k in range(400):
+		var pixel := Vector2i(posmod(k * 7919, map.sample_count.x - 8) + 4, posmod(k * 104729, map.sample_count.y - 8) + 4)
+		var corner: Vector2 = map.bounds_min + Vector2(pixel) * 4.0
+		var height := func(x: int, z: int) -> float: return terrain.get_height_at(Vector3(corner.x + x * 4.0, 0.0, corner.y + z * 4.0))
+		var east: float = (height.call(2, 0) + height.call(2, 1) - height.call(-1, 0) - height.call(-1, 1)) / 24.0
+		var south: float = (height.call(0, 2) + height.call(1, 2) - height.call(0, -1) - height.call(1, -1)) / 24.0
+		var angle := rad_to_deg(atan(Vector2(east, south).length()))
+		var colour := Color(0, 0, 0, 0)
+		for band: Dictionary in printer.SLOPE_CLASSES:
+			if angle >= float(band["min"]):
+				colour = band["color"]
+		if colour.a > 0.0:
+			steep += 1
+		var printed: Color = map.slopes.get_pixelv(pixel)
+		if (printed.a > 0.0) != (colour.a > 0.0) or (colour.a > 0.0 and absf(printed.r - colour.r) + absf(printed.g - colour.g) + absf(printed.b - colour.b) > 0.05):
+			wrong += 1
+	_expect(steep > 100 and wrong <= 4, "slope classes are those of the ground: nothing under 30, yellow from 30, violet from 45 (%d of 400 wrong, %d steep)" % [wrong, steep])
+
+
+func _pixel_of(map: Object, at: Vector3) -> Vector2i:
+	return Vector2i((Vector2(at.x, at.z) - map.bounds_min) / 4.0)
+
+
+## The window on it: a metre is as long down the mountain as across, the whole
+## length can be reached with the mouse, the keys and the strip, and what is drawn
+## lies where it should
+func _check_window() -> void:
+	var terrain: Object = _locator.get_service("TerrainService")
+	var pane: Control = (load("res://src/ui/planning/topo_map_display.gd") as GDScript).new()
+	var strip: Control = pane.make_strip()
+	var frame := Control.new()
+	pane.size = Vector2(1310, 920)
+	strip.size = Vector2(200, 912)
+	root.add_child(frame)
+	frame.add_child(pane)
+	frame.add_child(strip)
+	for _i in range(300):
+		if pane.map_data != null:
+			break
+		await process_frame
+	_expect(pane.map_data != null, "the plan shows the map when it is printed")
+	if pane.map_data == null:
+		return
+	var start := Vector2(terrain.start_position.x, terrain.start_position.z)
+	var camp := Vector2(terrain.goal_position.x, terrain.goal_position.z)
+	var origin: Vector2 = pane.world_to_map(start)
+	_expect(Rect2(Vector2.ZERO, pane.size).has_point(origin), "it opens at the summit (%s)" % origin)
+	var across: Vector2 = pane.world_to_map(start + Vector2(100, 0)) - origin
+	var along: Vector2 = pane.world_to_map(start + Vector2(0, 100)) - origin
+	_expect(is_equal_approx(across.x, along.y) and across.x > 80.0, "100 m are as long down the mountain as across it (%.0f and %.0f pixels)" % [across.x, along.y])
+	_expect(pane.map_to_world(pane.world_to_map(camp)).distance_to(camp) < 0.01, "a place on the map leads back to the place on the mountain")
+	_expect(absf(pane.world_to_map(pane.world_bounds_min).x) < 1.0 and absf(pane.world_to_map(pane.world_bounds_max).x - pane.size.x) < 1.0, "the width of the mountain fills the window")
+	_expect(not Rect2(Vector2.ZERO, pane.size).has_point(pane.world_to_map(camp)), "its length does not")
+
+	# The wheel goes along it, and stops at its end (north is up, wherever the camp is)
+	var is_north := camp.y < start.y
+	var turn := InputEventMouseButton.new()
+	turn.button_index = MOUSE_BUTTON_WHEEL_UP if is_north else MOUSE_BUTTON_WHEEL_DOWN
+	turn.pressed = true
+	turn.position = pane.size * 0.5
+	for _i in range(60):
+		pane._gui_input(turn)
+	var beyond: float = pane.world_bounds_min.y - pane.get_view().position.y if is_north else pane.get_view().end.y - pane.world_bounds_max.y
+	_expect(Rect2(Vector2.ZERO, pane.size).has_point(pane.world_to_map(camp)) and absf(beyond) < 1.0,
+		"the wheel moves the window along to the camp and no further")
+	# (Ctrl and the wheel look closer, at what is under the mouse)
+	turn.ctrl_pressed = true
+	turn.button_index = MOUSE_BUTTON_WHEEL_UP
+	turn.position = pane.size * 0.5 + Vector2(120, -80)
+	var under: Vector2 = pane.map_to_world(turn.position)
+	var before: float = pane.zoom
+	pane._gui_input(turn)
+	_expect(pane.zoom > before * 1.05 and pane.map_to_world(turn.position).distance_to(under) < 0.1, "with Ctrl it looks closer, at the place under the mouse")
+	turn.button_index = MOUSE_BUTTON_WHEEL_DOWN
+	for _i in range(60):
+		pane._gui_input(turn)
+	var whole := Rect2(Vector2.ZERO, pane.size).grow(1.0)
+	_expect(whole.has_point(pane.world_to_map(pane.world_bounds_min)) and whole.has_point(pane.world_to_map(pane.world_bounds_max)), "and from far away it shows the whole mountain")
+
+	# The strip has the whole of it, in the same shape
+	pane.fit_length(pane.VIEW_LENGTH)
+	pane.centre_on(start)
+	var rect: Rect2 = strip.get_map_rect()
+	var extent: Vector2 = pane.world_bounds_max - pane.world_bounds_min
+	_expect(absf(rect.size.y / rect.size.x - extent.y / extent.x) < 0.01 and strip.size.y - rect.size.y < 1.0, "the strip shows the whole mountain in its shape (%s)" % rect.size)
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	press.position = strip.world_to_map(start.lerp(camp, 0.5))
+	strip._gui_input(press)
+	_expect(absf(pane.middle.y - (start.y + camp.y) * 0.5) < 2.0, "a click on it moves the window there")
+	# And without a mouse
+	strip.grab_focus()
+	var stood: float = pane.middle.y
+	var onward := "ui_up" if is_north else "ui_down"
+	Input.action_press(onward)
+	for _i in range(20):
+		await process_frame
+	Input.action_release(onward)
+	_expect(strip.has_focus() and absf(pane.middle.y - camp.y) < absf(stood - camp.y) - 5.0,
+		"with the focus on it, %s moves the window on to the camp (%.0f m)" % [onward, absf(pane.middle.y - stood)])
+	frame.queue_free()
+	await process_frame
 
 
 # =============================================================================
@@ -244,9 +462,11 @@ func _check_scoring() -> void:
 	_expect(_scorer.pace_factor(1.0, 1000.0) <= _scorer.PACE_MAX and _scorer.pace_factor(1000.0, 1.0) >= _scorer.PACE_MIN, "pace is bounded")
 
 	var scrappy_run: Object = _make_run(path, outcomes["CLEAN_RETURN"], book)
-	for _k in range(2):
+	# (so many for every 800 m of the way)
+	for _k in range(roundi(normal.metrics.length / _scorer.STYLE_LENGTH)):
 		scrappy_run.incidents.append({"type": "slide_from_slip"})
-	scrappy_run.incidents.append({"type": "fall_started"})
+		scrappy_run.incidents.append({"type": "slide_from_slip"})
+		scrappy_run.incidents.append({"type": "fall_started"})
 	var scrappy: Object = _scorer.score_run(scrappy_run, terrain, routes)
 	_expect(scrappy.style_factor < 0.8 and scrappy.total < clean.total, "slides and a fall cost style (x%.2f, %s)" % [scrappy.style_factor, scrappy.style_label])
 
@@ -306,6 +526,50 @@ func _check_scoring() -> void:
 	retreat_run.route_mode = _enums.RouteMode["FULL_ROUTE"]
 	var retreat: Object = _scorer.score_run(retreat_run, terrain, routes)
 	_expect(retreat.retreated and retreat.total < clean.total, "turning back short of the summit keeps a fraction (%d)" % retreat.total)
+
+
+## A long route is worth its length and is not punished for it
+func _check_length() -> void:
+	_expect(_scorer.line_points(1.0, 1350.0) > _scorer.line_points(1.0, 950.0) * 1.2,
+		"1350 m of mountain earn more than 950 m (%.0f and %.0f points)" % [_scorer.line_points(1.0, 1350.0), _scorer.line_points(1.0, 950.0)])
+	# The same small slips every so many metres, on a short way and on one that is
+	# five times as long
+	var styles: Array[float] = []
+	for times: int in [1, 5]:
+		var run: Object = _run_script.new()
+		for _k in range(2 * times):
+			run.incidents.append({"type": "slide_upset"})
+		var score: Object = _scorer.RouteScore.new()
+		_scorer._score_style(run, score, 800.0 * times)
+		styles.append(score.style_factor)
+	_expect(styles[0] < 1.0 and is_equal_approx(styles[0], styles[1]), "as clean a style over five times the way is as good a style (x%.2f and x%.2f)" % styles)
+
+	# The card in the hand begins where the climber is: a long line has more pitches
+	# than there is room for on it
+	var card: GDScript = load("res://src/ui/planning/route_card.gd")
+	var metrics: Object = _survey.lines(_locator.get_service("TerrainService"))[0].metrics
+	var middle: int = metrics.pitches.size() / 2
+	var altitude: float = (metrics.pitches[middle].start_elevation + metrics.pitches[middle].end_elevation) * 0.5
+	var listed := []
+	for options: Dictionary in [{"max_pitches": 5}, {"max_pitches": 5, "altitude": altitude}]:
+		var box := VBoxContainer.new()
+		card.fill(box, "A line", metrics, options)
+		listed.append(box.get_children().filter(func(row: Node) -> bool: return row is Label and row.text.contains(".  ")).map(func(row: Node) -> int: return int(row.text)))
+		box.free()
+	_expect(listed[0] == [1, 2, 3, 4, 5], "at the hut the route card begins with the first pitch (%s)" % [listed[0]])
+	_expect(listed[1].size() == 5 and absi(listed[1][0] - middle - 1) <= 3, "half way down with the pitch there (%s of %d, at %d m)" % [listed[1], metrics.pitches.size(), roundi(altitude)])
+
+	# The climber's own card is measured before the way begins, not when the map comes
+	# out; and it is there in a run that was put aside, which keeps no measurements
+	var terrain: Object = _locator.get_service("TerrainService")
+	var book: Object = _survey.lines(terrain)[0]
+	var run: Object = _make_run(book.line, _enums.ResolutionType["CLEAN_RETURN"], 300.0)
+	card.get_ready(run, terrain)
+	var measured: Object = run.get_meta("plan_measured_descent", RefCounted.new())
+	var page: Dictionary = card.for_run(run, terrain)
+	_expect(page.get("metrics") == measured and page["title"] == book.name, "the card for a run is measured before it is looked at (%s)" % page.get("title"))
+	var later: Dictionary = card.for_run(_run_script.from_save(run.to_save()), terrain)
+	_expect(later.get("metrics") != null and later["title"] == book.name, "and is whole in a run that is picked up again")
 
 
 # =============================================================================

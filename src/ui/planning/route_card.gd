@@ -18,6 +18,8 @@ const SCREEN_DIM := Color(0.62, 0.62, 0.66)
 ##   description  String  guidebook blurb under the title
 ##   ascending    bool    the line is climbed (pitch words change)
 ##   max_pitches  int     cap on listed pitches (default all)
+##   altitude     float   where the climber is: with a cap, the list begins with
+##                        the pitch at this height (default: with the first)
 ##   font_size    int     body size (default 13)
 static func fill(container: Control, title: String, metrics: RouteMetrics.Result, options: Dictionary = {}) -> void:
 	for child in container.get_children():
@@ -57,15 +59,29 @@ static func fill(container: Control, title: String, metrics: RouteMetrics.Result
 	container.add_child(avalanche)
 
 	var max_pitches: int = options.get("max_pitches", 99)
-	var shown := 0
-	for pitch in metrics.pitches:
-		if shown >= max_pitches:
-			container.add_child(_label("  … %d more" % (metrics.pitches.size() - shown), body_size - 1, dim))
-			break
-		shown += 1
-		var line := _label("%d.  %s  [%s]" % [shown, RouteMetrics.describe_pitch(pitch, ascending), RouteMetrics.format_minutes(pitch.minutes)], body_size - 1, ink)
+	var first := 0
+	if options.has("altitude"):
+		first = clampi(pitch_at(metrics, options["altitude"]), 0, maxi(metrics.pitches.size() - max_pitches, 0))
+	var end := mini(first + max_pitches, metrics.pitches.size())
+	if first > 0:
+		container.add_child(_label("  … %d before" % first, body_size - 1, dim))
+	for i in range(first, end):
+		var pitch := metrics.pitches[i]
+		var line := _label("%d.  %s  [%s]" % [i + 1, RouteMetrics.describe_pitch(pitch, ascending), RouteMetrics.format_minutes(pitch.minutes)], body_size - 1, ink)
 		line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		container.add_child(line)
+	if end < metrics.pitches.size():
+		container.add_child(_label("  … %d more" % (metrics.pitches.size() - end), body_size - 1, dim))
+
+
+## The pitch a climber with an altimeter is on: the last that begins at this height
+## or before it
+static func pitch_at(metrics: RouteMetrics.Result, altitude: float) -> int:
+	for i in range(metrics.pitches.size() - 1, 0, -1):
+		var begins := metrics.pitches[i].start_elevation
+		if (begins <= altitude) if metrics.ascending else (begins >= altitude):
+			return i
+	return 0
 
 
 ## "1h 34m · 526 m, down 205 m · 1 abseil"
@@ -108,23 +124,26 @@ static func _label(text: String, size: int, color: Color) -> Label:
 
 ## The card a climber carries for this run: the planned line for the leg
 ## they are on (ascent or descent), measured on the terrain and titled with
-## the guidebook line it follows. Cached on the run per leg.
+## the guidebook line it follows. Cached on the run per leg, once the guidebook
+## is there (until then it is just the climber's own line).
 static func for_run(run: RunContext, terrain: TerrainService) -> Dictionary:
 	if run == null or terrain == null:
 		return {}
 	var climbing := run.is_full_route() and run.phase == GameEnums.RunPhase.ASCENT
+	var metrics := _measured(run, terrain, climbing)
+	if metrics == null:
+		return {}
 	var cache_key := "route_card_ascent" if climbing else "route_card_descent"
 	if run.has_meta(cache_key):
-		return run.get_meta(cache_key)
-	var plan = run.get_meta("planned_ascent" if climbing else "planned_route", PackedVector3Array())
-	if not (plan is PackedVector3Array) or plan.size() < 2:
-		return {}
-	var metrics := RouteMetrics.measure(plan, terrain)
+		# (a run picked up again brings the words of it, but not what was measured)
+		var known: Dictionary = run.get_meta(cache_key)
+		if known.get("metrics") == metrics:
+			return known
+	var plan := _plan_of(run, climbing)
 	var title := "Your line"
 	var description := ""
 	var copied_id := str(run.get_meta("guide_route", "")) if not climbing else ""
-	var routes := RouteSurvey.survey(terrain)
-	for route in routes:
+	for route in RouteSurvey.lines(terrain):
 		var line := route.get_ascent_line() if climbing else route.line
 		var share := RouteSurvey.share_near(plan, line, 15.0)
 		if route.id == copied_id or share >= 0.95:
@@ -135,5 +154,34 @@ static func for_run(run: RunContext, terrain: TerrainService) -> Dictionary:
 		if share >= 0.8:
 			title = "Your line, near the %s" % route.name
 	var card := {"title": title, "metrics": metrics, "ascending": climbing, "description": description}
-	run.set_meta(cache_key, card)
+	if RouteSurvey.is_drawn(terrain):
+		run.set_meta(cache_key, card)
 	return card
+
+
+## Measure the plan before the climber sets out: a line down a whole mountain takes
+## longer than a map may that is pulled out on the way
+static func get_ready(run: RunContext, terrain: TerrainService) -> void:
+	if run == null or terrain == null:
+		return
+	_measured(run, terrain, false)
+	if run.is_full_route():
+		_measured(run, terrain, true)
+
+
+static func _plan_of(run: RunContext, climbing: bool) -> PackedVector3Array:
+	var plan: Variant = run.get_meta("planned_ascent" if climbing else "planned_route", PackedVector3Array())
+	return plan if plan is PackedVector3Array else PackedVector3Array()
+
+
+## The plan for a leg, measured once (null: there is none)
+static func _measured(run: RunContext, terrain: TerrainService, climbing: bool) -> RouteMetrics.Result:
+	var key := "plan_measured_ascent" if climbing else "plan_measured_descent"
+	if run.has_meta(key):
+		return run.get_meta(key) as RouteMetrics.Result
+	var plan := _plan_of(run, climbing)
+	if plan.size() < 2 or not terrain.is_loaded():
+		return null
+	var metrics := RouteMetrics.measure(plan, terrain)
+	run.set_meta(key, metrics)
+	return metrics
