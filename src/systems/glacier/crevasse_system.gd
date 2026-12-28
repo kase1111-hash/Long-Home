@@ -279,7 +279,9 @@ func _update_in_slot(slot: GlacierField.Crevasse, flat: Vector2, delta: float) -
 	if not (has_axe and points_on):
 		if not _told_trapped:
 			_told_trapped = true
-			if has_axe and player.gear_state.has_crampons():
+			if has_axe and player.gear_state.has_crampons() and player.is_on_skis():
+				player.say("Blue ice on every side. Out of your bindings ({skis_toggle}), crampons on ({crampons_toggle}), then climb.", 5.0)
+			elif has_axe and player.gear_state.has_crampons():
 				player.say("Blue ice on every side. Crampons on ({crampons_toggle}), then climb.", 4.0)
 			else:
 				player.say("Blue ice on every side, and nothing to climb it with. You shout.", 4.0)

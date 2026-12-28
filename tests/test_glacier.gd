@@ -543,6 +543,24 @@ func _check_falls(terrain: Object, system: Object, player: CharacterBody3D) -> v
 	_expect(system.is_in_crevasse() and blows.size() == 2 and blows[0] > 0.5 and is_equal_approx(blows[0], blows[1]),
 		"the snow of the bridge breaks the fall close to the wall too (%s of 4 m/s)" % str(blows))
 
+	# Crampons go on only once the skis are off
+	var words: Array[String] = []
+	var hear := func(message: String, _seconds: float) -> void: words.append(message)
+	var bus := root.get_node("EventBus")
+	bus.diegetic_message.connect(hear)
+	player.footwear = _enums.Footwear["SKIS"]
+	player.change_state(_enums.PlayerMovementState["SKIING"])
+	system._told_trapped = false
+	for _f in range(3):
+		await physics_frame
+	bus.diegetic_message.disconnect(hear)
+	player.footwear = _enums.Footwear["CRAMPONS"]
+	player.change_state(_enums.PlayerMovementState["STANDING"])
+	var controls: GDScript = load("res://src/systems/settings/controls_map.gd")
+	var off: String = "(%s)" % controls.prompt("skis_toggle")
+	_expect(words.any(func(message: String) -> bool: return message.contains(off)),
+		"whoever fell in on skis is told how to get them off (%s)" % str(words))
+
 
 ## A spent climber's points skate: they are back at the bottom in a moment, unhurt
 func _check_skating(system: Object, player: CharacterBody3D) -> void:
