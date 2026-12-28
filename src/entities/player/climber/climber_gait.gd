@@ -186,7 +186,8 @@ func _measure_stride(sense: ClimberSense) -> void:
 	_length = maxf(step, 0.24) * 2.0
 	# How much of the stride each foot is down for: less than half is running
 	_duty = lerpf(0.68, 0.58, ramp(0.4, 1.9, _pace))
-	_duty = lerpf(_duty, 0.40, ramp(2.3, 3.6, _pace))
+	# (a full walk with a pack is a long, quick step that never leaves the ground)
+	_duty = lerpf(_duty, 0.40, ramp(2.9, 4.6, _pace))
 
 
 ## The foot that is furthest behind goes first

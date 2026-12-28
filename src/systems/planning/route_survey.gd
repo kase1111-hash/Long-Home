@@ -97,10 +97,9 @@ class GuideRoute:
 	var description: String = ""
 	var color: Color = Color.BLACK
 
+	## The part of it a full route climbs: from the high camp to the summit
 	func get_ascent_line() -> PackedVector3Array:
-		var reversed := line.duplicate()
-		reversed.reverse()
-		return reversed
+		return HighCamp.climb_along(line, HighCamp.place_on(ServiceLocator.get_service("TerrainService") as TerrainService))
 
 	func get_ascent_metrics(terrain: TerrainService) -> RouteMetrics.Result:
 		if ascent_metrics == null and terrain != null:
@@ -172,6 +171,21 @@ static func lines(terrain: TerrainService) -> Array[GuideRoute]:
 ## Forget the guidebook (tests)
 static func clear_cache() -> void:
 	_drawing = null
+
+
+## The guidebook line a climb follows best, or null. (The climb of a full route
+## is only the part of a line above the high camp; see match_route)
+static func match_climb(path: PackedVector3Array, routes: Array[GuideRoute]) -> GuideRoute:
+	var climbs: Array[GuideRoute] = []
+	var whole: Array[GuideRoute] = []
+	for route in routes:
+		var climb := GuideRoute.new()
+		climb.line = route.get_ascent_line()
+		if _length_xz(path) >= 0.5 * _length_xz(climb.line):
+			climbs.append(climb)
+			whole.append(route)
+	var matched := match_route(path, climbs)
+	return whole[climbs.find(matched)] if matched != null else null
 
 
 ## The guidebook line this travelled path follows best, or null (fraction of

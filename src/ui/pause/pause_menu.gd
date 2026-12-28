@@ -343,10 +343,11 @@ func _update_status() -> void:
 	_add_status_row(grid, "Elevation", "%.0fm" % run_context.current_elevation)
 
 	# Descent progress
-	var descent := run_context.start_elevation - run_context.current_elevation
-	var total := run_context.start_elevation - run_context.target_elevation
-	var percent := (descent / maxf(1.0, total)) * 100.0
-	_add_status_row(grid, "Progress", "%.0f%%" % percent)
+	var share := run_context.get_descent_progress()
+	var terrain := ServiceLocator.get_service("TerrainService") as TerrainService
+	if run_context.phase == GameEnums.RunPhase.ASCENT and terrain != null:
+		share = HighCamp.share_climbed(run_context, terrain)
+	_add_status_row(grid, "Progress", "%.0f%%" % (share * 100.0))
 
 	# Weather
 	var weather_name: String = GameEnums.WeatherState.keys()[run_context.current_weather]

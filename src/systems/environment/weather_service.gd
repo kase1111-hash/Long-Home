@@ -163,10 +163,14 @@ const WINDOW_WINDS := {
 	GameEnums.WeatherState.WHITEOUT: [GameEnums.WindStrength.GALE, GameEnums.WindStrength.SEVERE],
 }
 
-## A window lasts this many game hours (a game hour is six real minutes):
-## long enough to read the sky, short enough that a day can turn in one descent
-const WINDOW_HOURS_MIN := 1.0
-const WINDOW_HOURS_MAX := 2.0
+## A window lasts a third of the way down on foot, in game hours (a game hour is
+## six real minutes), between these two: long enough to read the sky, short
+## enough that a day can turn in one descent, on a long mountain as on a short one
+const WINDOWS_A_DESCENT := 3.0
+const WINDOW_HOURS_MIN := 1.5
+const WINDOW_HOURS_MAX := 2.5
+## One window can be this share longer or shorter than the next
+const WINDOW_SPREAD := 1.0 / 3.0
 ## Chance that a window is a step worse than the last, on a day with no stability at all
 const WORSEN_RATE := 0.75
 ## Chance that it is a step better, on a perfectly settled day
@@ -207,10 +211,13 @@ func _on_time_service_ready(service: Object) -> void:
 ##   stability: 0-1 (StartConditions.weather_stability)
 ##   volatility: 0-1, how fast this mountain's weather turns (MountainData)
 ##   exposure: 0-1, how open the mountain is to the wind (MountainData)
+##   walk_hours: how long the way down takes on foot (MountainData)
 func generate_weather_windows(start_hour: float, start_weather: GameEnums.WeatherState = GameEnums.WeatherState.CLEAR,
 		start_wind: GameEnums.WindStrength = GameEnums.WindStrength.LIGHT, stability: float = 0.6,
-		volatility: float = 0.3, exposure: float = 0.5) -> void:
+		volatility: float = 0.3, exposure: float = 0.5, walk_hours: float = 0.0) -> void:
 	weather_windows.clear()
+	var usual := clampf(walk_hours / WINDOWS_A_DESCENT, WINDOW_HOURS_MIN, WINDOW_HOURS_MAX)
+	var shortest := usual * (1.0 - WINDOW_SPREAD)
 	day_stability = clampf(stability * (1.0 - VOLATILITY_WEAR * clampf(volatility, 0.0, 1.0)), 0.0, 1.0)
 
 	var weather := start_weather
@@ -218,9 +225,9 @@ func generate_weather_windows(start_hour: float, start_weather: GameEnums.Weathe
 	var hour := start_hour
 	var day_end := start_hour + 24.0
 	while hour < day_end - 0.01:
-		var length := minf(randf_range(WINDOW_HOURS_MIN, WINDOW_HOURS_MAX), day_end - hour)
+		var length := minf(randf_range(shortest, usual * (1.0 + WINDOW_SPREAD)), day_end - hour)
 		# No sliver of a window at the end of the day
-		if day_end - (hour + length) < WINDOW_HOURS_MIN * 0.5:
+		if day_end - (hour + length) < shortest * 0.5:
 			length = day_end - hour
 		var window := WeatherWindow.new()
 		window.start_time = fposmod(hour, 24.0)

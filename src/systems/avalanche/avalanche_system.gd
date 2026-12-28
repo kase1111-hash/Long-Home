@@ -702,7 +702,11 @@ func _start_recent(start: int) -> AvalancheFlow:
 ## An avalanche of the last day that reaches the summit or the camp, or, once the
 ## climber is on the way, one that would appear before their eyes
 func _is_in_the_way(flow: AvalancheFlow, before_the_start: bool) -> bool:
-	for spot: Vector3 in [terrain_service.start_position, terrain_service.goal_position]:
+	var spots: Array[Vector3] = [terrain_service.start_position, terrain_service.goal_position]
+	var run := GameStateManager.current_run
+	if run != null and run.is_full_route():
+		spots.append(run.high_camp)
+	for spot in spots:
 		var flat := Vector2(spot.x, spot.z)
 		if flow.debris_depth_at(flat) > AvalancheFlow.MIN_DEBRIS:
 			return true

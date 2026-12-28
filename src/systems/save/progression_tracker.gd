@@ -17,6 +17,19 @@ signal milestone_reached(milestone_id: String)
 signal skill_improved(skill_id: String, new_level: int)
 
 # =============================================================================
+# CONSTANTS
+# =============================================================================
+
+## Metres down in one run for The Long Way: the two longest mountains have them
+const LONG_DESCENT := 1000.0
+
+## Hours of the mountain's clock for Marathon: the longest way down on foot
+const MARATHON_HOURS := 6.0
+
+## Minutes of play from which a run teaches pacing
+const LONG_RUN_MINUTES := 10.0
+
+# =============================================================================
 # DATA STRUCTURES
 # =============================================================================
 
@@ -126,12 +139,12 @@ const ACHIEVEMENTS := {
 	# Endurance achievements
 	"long_descent": {
 		"name": "The Long Way",
-		"description": "Descend more than 2000m in a single run",
+		"description": "Descend more than 1000m in a single run",
 		"category": "endurance"
 	},
 	"marathon": {
 		"name": "Marathon",
-		"description": "Complete a descent lasting over 6 hours",
+		"description": "Come home after more than 6 hours of the day on the mountain",
 		"category": "endurance"
 	},
 	"streak_5": {
@@ -153,7 +166,7 @@ const ACHIEVEMENTS := {
 	},
 	"night_descent": {
 		"name": "Nightfall",
-		"description": "Complete a descent that started after 16:00",
+		"description": "Reach base camp after dark",
 		"category": "conditions"
 	},
 	"cold_master": {
@@ -308,13 +321,12 @@ func _check_endurance_achievements(run_context: RunContext, outcome: GameEnums.R
 	if outcome > GameEnums.ResolutionType.INJURED_RETURN:
 		return
 
-	# Long descent
-	var descent := run_context.start_elevation - run_context.current_elevation
-	if descent >= 2000.0:
+	# Long descent: the two longest mountains
+	if run_context.get_height_descended() >= LONG_DESCENT:
 		_unlock_achievement("long_descent")
 
-	# Marathon
-	if run_context.real_time_elapsed >= 6 * 3600:
+	# Marathon: hours of the day on the mountain, not of play
+	if run_context.game_time_elapsed >= MARATHON_HOURS:
 		_unlock_achievement("marathon")
 
 
@@ -327,7 +339,7 @@ func _check_conditions_achievements(run_context: RunContext, outcome: GameEnums.
 		_unlock_achievement("storm_survivor")
 
 	# Night descent
-	if run_context.start_conditions and run_context.start_conditions.time_of_day >= 16.0:
+	if run_context.is_dark():
 		_unlock_achievement("night_descent")
 
 
@@ -339,12 +351,12 @@ func _check_learning_achievements(run_context: RunContext, outcome: GameEnums.Re
 func _update_skills(run_context: RunContext, outcome: GameEnums.ResolutionType) -> void:
 	# Route reading improves with successful navigation
 	if outcome <= GameEnums.ResolutionType.INJURED_RETURN:
-		var exp := 10.0 + (run_context.start_elevation - run_context.current_elevation) * 0.01
+		var exp := 10.0 + run_context.get_height_descended() * 0.01
 		_add_skill_experience("route_reading", exp)
 
 	# Pacing improves with longer runs
 	var time_minutes := run_context.real_time_elapsed / 60.0
-	if time_minutes > 30:
+	if time_minutes > LONG_RUN_MINUTES:
 		_add_skill_experience("pacing", time_minutes * 0.1)
 
 

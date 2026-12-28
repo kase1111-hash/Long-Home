@@ -368,11 +368,16 @@ func _face_heading(delta: float) -> void:
 
 
 func _apply_effort(delta: float) -> void:
-	# Legs burn in hard turns and long skids
-	var rate := 0.0003 + 0.0004 * clampf(edge_load, 0.0, 2.0) + 0.0004 * skid
-	if braking:
-		rate += 0.0004
-	player.add_fatigue(rate * delta)
+	player.add_fatigue(effort_rate(edge_load, skid, braking) * delta)
+
+
+## Strength it takes a second (FatigueManager adds what being on the move
+## takes): legs burn in hard turns and long skids. A careful rider brakes and
+## turns for eleven minutes down the longest mountain, and has some left
+static func effort_rate(edge_work: float, skidding: float, brakes: bool) -> float:
+	var rate := 0.0002 + 0.0002 * clampf(edge_work, 0.0, 2.0) + 0.0002 * skidding
+	return rate + 0.0002 if brakes else rate
+
 
 # =============================================================================
 # HAZARDS

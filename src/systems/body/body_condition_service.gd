@@ -71,6 +71,13 @@ var has_collapsed: bool = false
 ## Seconds between samples of the player's activity/slope for the managers
 const SAMPLE_INTERVAL := 0.2
 
+## The speed (m/s) at which a climber is working as hard as they can where it
+## does not go up: that of a steady walk down a slope
+const FULL_EFFORT_SPEED := 1.7
+## A metre climbed is the work of this many walked (Naismith's rule): whoever
+## goes up a steep slope is slow, and warm
+const WALK_METRES_PER_CLIMBED := 8.0
+
 ## Timer for player sampling
 var _sample_timer: float = 0.0
 
@@ -171,10 +178,19 @@ func _physics_process(delta: float) -> void:
 	var player := ServiceLocator.get_service("PlayerController") as PlayerController
 	if player == null or not player.is_inside_tree():
 		return
-	var speed := Vector2(player.velocity.x, player.velocity.z).length()
-	set_activity_level(clampf(speed / 2.4, 0.0, 1.0))
+	var velocity := Vector3(player.velocity.x, 0.0, player.velocity.z)
+	var climbed := 0.0
 	if player.current_cell != null:
-		set_slope(player.current_cell.slope_angle)
+		var slope := player.current_cell.slope_angle
+		climbed = -velocity.dot(player.current_cell.slope_direction) * tan(deg_to_rad(slope))
+		set_slope(slope)
+	set_activity_level(effort(velocity.length(), climbed))
+
+
+## How hard somebody works who goes at this speed over the ground and gains
+## this much height a second (m/s): 0 at rest, 1 as hard as they can
+static func effort(speed: float, climbed: float) -> float:
+	return clampf((speed + maxf(climbed, 0.0) * WALK_METRES_PER_CLIMBED) / FULL_EFFORT_SPEED, 0.0, 1.0)
 
 
 func _process(delta: float) -> void:

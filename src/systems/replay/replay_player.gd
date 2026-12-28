@@ -77,6 +77,10 @@ var in_fatal_section: bool = false
 const RUN_UP := 0.8
 const RUN_UP_STEP := 1.0 / 15.0
 
+## How far (seconds) the clock can have moved on for the next frame to be found
+## by going through them one by one; further is a jump, and is looked up
+const WALKS_UP_TO := 2.0
+
 ## Playing a stretch (a highlight): pause when the clock gets here
 var _stop_at: float = INF
 var _frame_index: int = 0
@@ -94,7 +98,7 @@ func _ready() -> void:
 ## Get a recording ready to play on a stage; shows its first moment. False
 ## when there is nothing to play.
 func open(data: RecordingService.RecordingData, on_stage: ReplayStage) -> bool:
-	if data == null or data.frames.size() < 2 or on_stage == null:
+	if data == null or data.frame_count() < 2 or on_stage == null:
 		return false
 	recording = data
 	stage = on_stage
@@ -196,32 +200,20 @@ func _run_up() -> void:
 ## Find the recorded frame at or before a moment, and the share of the way to the
 ## next one (the clock usually moves on a little)
 func _go_to(timestamp: float) -> float:
-	var frames := recording.frames
-	if _frame_index >= frames.size() or frames[_frame_index].timestamp > timestamp:
-		_frame_index = _find_frame(timestamp)
-	while _frame_index + 1 < frames.size() and frames[_frame_index + 1].timestamp <= timestamp:
+	var count := recording.frame_count()
+	if _frame_index >= count or recording.time_at(_frame_index) > timestamp \
+			or timestamp - recording.time_at(_frame_index) > WALKS_UP_TO:
+		_frame_index = recording.find_frame(timestamp)
+	while _frame_index + 1 < count and recording.time_at(_frame_index + 1) <= timestamp:
 		_frame_index += 1
-	var a := _frame(0)
-	return clampf((timestamp - a.timestamp) / maxf(_frame(1).timestamp - a.timestamp, 0.001), 0.0, 1.0)
+	var from := recording.time_at(_frame_index)
+	var to := recording.time_at(mini(_frame_index + 1, count - 1))
+	return clampf((timestamp - from) / maxf(to - from, 0.001), 0.0, 1.0)
 
 
 ## The recorded frame there, or one after it (at the end: the last again)
 func _frame(after: int) -> RecordingService.RecordedFrame:
-	return recording.frames[mini(_frame_index + after, recording.frames.size() - 1)]
-
-
-## Index of the last frame at or before a time (binary search)
-func _find_frame(timestamp: float) -> int:
-	var frames := recording.frames
-	var low := 0
-	var high := frames.size() - 1
-	while low < high:
-		var mid := (low + high + 1) / 2
-		if frames[mid].timestamp <= timestamp:
-			low = mid
-		else:
-			high = mid - 1
-	return low
+	return recording.get_frame(mini(_frame_index + after, recording.frame_count() - 1))
 
 
 # =============================================================================
@@ -274,7 +266,7 @@ func seek(timestamp: float) -> void:
 		return
 	current_timestamp = clampf(timestamp, get_start(), get_seek_end())
 	_stop_at = INF
-	_frame_index = _find_frame(current_timestamp)
+	_frame_index = recording.find_frame(current_timestamp)
 	_run_up()
 	_show()
 	timestamp_changed.emit(current_timestamp)
@@ -350,11 +342,11 @@ func is_playing() -> bool:
 
 
 func get_start() -> float:
-	return recording.frames[0].timestamp if recording != null and not recording.frames.is_empty() else 0.0
+	return recording.first_time() if recording != null else 0.0
 
 
 func get_end() -> float:
-	return recording.frames[-1].timestamp if recording != null and not recording.frames.is_empty() else 0.0
+	return recording.last_time() if recording != null else 0.0
 
 
 func get_duration() -> float:

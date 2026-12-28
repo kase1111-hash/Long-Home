@@ -153,7 +153,7 @@ const MESSAGE_REPEAT_GAP := 4.0
 # =============================================================================
 
 @export_group("Movement")
-@export var base_walk_speed: float = 2.4
+@export var base_walk_speed: float = 3.2
 @export var base_run_speed: float = 4.0
 @export var downclimb_speed: float = 1.0
 @export var traverse_speed: float = 1.2

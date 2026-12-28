@@ -100,7 +100,8 @@ var travel_mode: int = 0
 # ROUTE MODE (full route: up, then down)
 # =============================================================================
 
-## Descent only, or the full route from base camp to the summit and back
+## Descent only, or the full route: from the high camp to the summit, and down
+## to base camp
 @export var route_mode: GameEnums.RouteMode = GameEnums.RouteMode.DESCENT
 
 ## Which way the climber is heading
@@ -114,6 +115,14 @@ var travel_mode: int = 0
 
 ## path_history index at the summit (-1 = not yet)
 @export var summit_path_index: int = -1
+
+## Full route: the high camp the climber set out from, on the ground (HighCamp)
+@export var high_camp: Vector3 = Vector3.ZERO
+
+## The shape the ground had when this run began (TerrainService.GROUND_SHAPE).
+## A run that began on another one is brought over (OldGround); what it did is
+## no measure for a run on this ground alone.
+@export var ground_shape: int = TerrainService.GROUND_SHAPE
 
 ## The scored result (RouteScorer.RouteScore), filled when the run ends
 var route_score: RefCounted = null
@@ -308,6 +317,31 @@ func get_descent_progress() -> float:
 	return clampf(current_descent / total_descent, 0.0, 1.0)
 
 
+## Metres come down on this ground. For a run brought over from older ground
+## that is only what came after: its path begins where it was put.
+func get_height_descended() -> float:
+	var from := start_elevation
+	if not is_on_its_own_ground() and not path_history.is_empty():
+		from = path_history[0].y
+	return from - current_elevation
+
+
+## The whole run was on the ground as it is now: only then is it a measure for
+## others (best times, best scores)
+func is_on_its_own_ground() -> bool:
+	return ground_shape == TerrainService.GROUND_SHAPE
+
+
+## A full route that turned back before the summit
+func has_turned_back() -> bool:
+	return is_full_route() and not summit_reached
+
+
+## The time it took is one to compare: the whole way, on this ground
+func has_a_time_to_compare() -> bool:
+	return is_on_its_own_ground() and not has_turned_back()
+
+
 ## Get estimated time remaining based on current pace
 func get_estimated_time_remaining() -> float:
 	var progress := get_descent_progress()
@@ -465,6 +499,8 @@ func to_save() -> Dictionary:
 		"summit_reached": summit_reached,
 		"summit_time": summit_time,
 		"summit_path_index": summit_path_index,
+		"high_camp": high_camp,
+		"ground_shape": ground_shape,
 		"metas": metas,
 	}
 
@@ -517,6 +553,11 @@ static func from_save(data: Dictionary) -> RunContext:
 	run.summit_reached = bool(data.get("summit_reached", false))
 	run.summit_time = float(data.get("summit_time", -1.0))
 	run.summit_path_index = clampi(int(data.get("summit_path_index", -1)), -1, maxi(samples - 1, -1))
+	if data.get("high_camp") is Vector3:
+		run.high_camp = data["high_camp"]
+	# (runs from before this was kept began on the shape their ground was saved
+	# with, which only the world's part of the save knows: see Main)
+	run.ground_shape = int(data.get("ground_shape", 0))
 	var metas: Variant = data.get("metas")
 	if metas is Dictionary:
 		for key in metas:

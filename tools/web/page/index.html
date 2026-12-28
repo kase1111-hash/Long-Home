@@ -448,7 +448,7 @@ window.longHome = (() => {
       if (typeof Engine !== 'function') throw new Error('its start file did not arrive');
       track.classList.add('busy');
       track.removeAttribute('aria-valuenow');
-      say('Starting the game. This takes a few seconds.');
+      say('Starting the game. The first time takes a little longer.');
       fit();
 
       // The engine fetches its own program: it is handed the one that is here already

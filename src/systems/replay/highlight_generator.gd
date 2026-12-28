@@ -140,7 +140,7 @@ func generate_highlights(rec: RecordingService.RecordingData, top: float = 0.0, 
 	_bottom = bottom
 	highlights.clear()
 
-	if recording == null or recording.frames.is_empty():
+	if recording == null or recording.frame_count() == 0:
 		return highlights
 
 	var slide_started := -1.0
@@ -199,8 +199,8 @@ func generate_highlights(rec: RecordingService.RecordingData, top: float = 0.0, 
 
 ## Add a highlight unless the ethical rules keep it out
 func _add(from: float, to: float, what: String, category: String, importance: float, at: float) -> void:
-	var first := recording.frames[0].timestamp
-	var last := recording.frames[-1].timestamp
+	var first := recording.first_time()
+	var last := recording.last_time()
 	# Nothing from the moments before control was lost for good, nor after
 	var lost := recording.loss_time() if exclude_fatal else INF
 	if is_finite(lost):
@@ -239,16 +239,7 @@ func _weather_title(from: String, to: String) -> String:
 
 ## The climber's height at a moment of the recording
 func _height_at(timestamp: float) -> float:
-	var frames := recording.frames
-	var low := 0
-	var high := frames.size() - 1
-	while low < high:
-		var mid := (low + high + 1) / 2
-		if frames[mid].timestamp <= timestamp:
-			low = mid
-		else:
-			high = mid - 1
-	return frames[low].player_position.y
+	return recording.position_at(recording.find_frame(timestamp)).y
 
 
 ## The part of the mountain a height is on ("Upper Face")

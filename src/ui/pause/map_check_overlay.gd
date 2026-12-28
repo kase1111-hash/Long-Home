@@ -351,9 +351,12 @@ func _update_info_panel() -> void:
 		_add_info_row(content, "Elevation", "about %.0fm" % (roundf(run_context.current_elevation / 50.0) * 50.0))
 
 	var descent := run_context.start_elevation - run_context.current_elevation
-	_add_info_row(content, "Descended", "%.0fm" % descent)
-
 	var remaining := run_context.current_elevation - run_context.target_elevation
+	# (on the way up a full route: from the high camp, and up to the summit)
+	var climbing := run_context.is_full_route() and not run_context.summit_reached
+	if climbing and terrain_service != null:
+		remaining = terrain_service.start_position.y - run_context.current_elevation
+	_add_info_row(content, "Climbed" if climbing else "Descended", "%.0fm" % (-descent if climbing else descent))
 	_add_info_row(content, "Remaining", "%.0fm" % remaining)
 
 	# Uncertainty note

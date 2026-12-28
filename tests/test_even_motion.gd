@@ -279,7 +279,7 @@ func _check_replay(run: Object) -> void:
 	await _set_off("skiing", run)
 	await _seconds(2.0)
 	var recording: Object = (_locator.get_service("RecordingService") as Node).get_current_recording()
-	var frames: Array = recording.frames
+	var frames: Array = range(recording.frame_count()).map(func(i: int) -> Object: return recording.get_frame(i))
 	# As it was recorded: speed between two frames against the speed
 	var changes := 0.0
 	var speeds := 0.0

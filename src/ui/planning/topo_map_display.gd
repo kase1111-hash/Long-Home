@@ -75,6 +75,9 @@ var summit_position: Vector2 = Vector2.ZERO
 ## Base/safety position (world)
 var base_position: Vector2 = Vector2.ZERO
 
+## High camp, where the way up of a full route begins (HighCamp)
+var camp_position: Vector2 = Vector2.ZERO
+
 ## Current cursor world position
 var cursor_world_pos: Vector2 = Vector2.ZERO
 
@@ -165,6 +168,8 @@ func _read_mountain() -> void:
 	var goal_3d: Vector3 = terrain_service.goal_position
 	if goal_3d != Vector3.ZERO:
 		base_position = Vector2(goal_3d.x, goal_3d.z)
+	var camp_3d := HighCamp.place_on(terrain_service)
+	camp_position = Vector2(camp_3d.x, camp_3d.z) if camp_3d != Vector3.ZERO else base_position
 
 
 # =============================================================================
@@ -196,6 +201,8 @@ func _draw() -> void:
 		_draw_spot(self, world_to_map(waypoint), waypoint_color, marker_size)
 	_draw_spot(self, world_to_map(summit_position), summit_color, 10.0)
 	_draw_spot(self, world_to_map(base_position), base_color, 10.0)
+	if full_route:
+		_draw_spot(self, world_to_map(camp_position), base_color, 8.0)
 
 	if is_drawing:
 		_draw_pencil()
@@ -222,6 +229,8 @@ func _draw_on_strip() -> void:
 	MapSheet.draw_way(strip, PackedVector2Array(get_planned_route()), Color(route_color, 0.9), 2.0, strip.to_screen())
 	_draw_spot(strip, strip.world_to_map(summit_position), summit_color, 5.0)
 	_draw_spot(strip, strip.world_to_map(base_position), base_color, 5.0)
+	if full_route:
+		_draw_spot(strip, strip.world_to_map(camp_position), base_color, 4.0)
 
 
 ## The pencil, and what to press; a frame shows that the map is in use
@@ -415,12 +424,12 @@ func _leg_waypoints(leg: int) -> Array[Vector2]:
 
 
 ## The planned line for a leg (default: the leg being edited). Ascent runs
-## base camp to summit, descent summit to base camp.
+## high camp to summit, descent summit to base camp.
 func get_planned_route(leg: int = -1) -> Array[Vector2]:
 	var resolved := active_leg if leg < 0 else leg
 	var route: Array[Vector2] = []
 	if resolved == GameEnums.RunPhase.ASCENT:
-		route.append(base_position)
+		route.append(camp_position)
 		route.append_array(_ascent_waypoints)
 		route.append(summit_position)
 	else:

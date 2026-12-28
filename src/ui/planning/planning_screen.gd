@@ -347,9 +347,15 @@ func set_day(climb: String, weather: String) -> void:
 ## The start conditions the chosen day gives (without gear, knowledge or the
 ## snowpack: Main adds those when the plan is confirmed)
 func get_day_conditions() -> StartConditions:
-	var conditions := StartConditions.create_for_day(climb_id, weather_id)
+	var conditions := StartConditions.create_for_day(climb_id, weather_id, _mountain())
 	conditions.apply_route_mode(route_mode)
 	return conditions
+
+
+## The mountain being planned for (null: none chosen)
+func _mountain() -> MountainDatabase.MountainData:
+	var mountain_db := ServiceLocator.get_service("MountainDatabase") as MountainDatabase
+	return mountain_db.get_selected_mountain() if mountain_db != null else null
 
 
 func _on_climb_picked(index: int) -> void:
@@ -370,19 +376,21 @@ func _refresh_day() -> void:
 		if climb_picker.item_count != StartConditions.CLIMBS.size():
 			climb_picker.clear()
 			for option in StartConditions.CLIMBS:
-				climb_picker.add_item("%s · on top %s" % [option["name"], _clock(option["time_of_day"])])
+				climb_picker.add_item(str(option["name"]))
 		for i in range(StartConditions.CLIMBS.size()):
+			var on_top := _clock(StartConditions.arrival_hour(StartConditions.CLIMBS[i], _mountain()))
+			climb_picker.set_item_text(i, "%s · on top %s" % [StartConditions.CLIMBS[i]["name"], on_top])
 			if StartConditions.CLIMBS[i]["id"] == climb_id:
 				climb_picker.select(i)
 		# On a full route the climb is still to do
 		climb_picker.disabled = full
 	if climb_note != null:
 		if full:
-			climb_note.text = "You leave base camp rested at 05:00. How the climb goes is up to you."
+			climb_note.text = "You leave the high camp rested at 05:00. How the climb goes is up to you."
 		else:
 			var climb := StartConditions.climb_option(climb_id)
 			climb_note.text = "%s %s of daylight left." % [
-				climb["summary"], _hours_text(sunset - float(climb["time_of_day"])).capitalize()]
+				climb["summary"], _hours_text(sunset - StartConditions.arrival_hour(climb, _mountain())).capitalize()]
 	if weather_picker != null:
 		if weather_picker.item_count != StartConditions.WEATHER_WINDOWS.size():
 			weather_picker.clear()
@@ -414,7 +422,7 @@ func _read_route_mode() -> void:
 	if leg_bar != null:
 		leg_bar.visible = full
 	if confirm_button != null:
-		confirm_button.text = "Leave Base Camp" if full else "Begin Descent"
+		confirm_button.text = "Leave High Camp" if full else "Begin Descent"
 	_update_leg_buttons()
 
 
@@ -577,8 +585,7 @@ func _on_follow_pressed() -> void:
 	var leg := get_active_leg()
 	var points := route.waypoints
 	if leg == GameEnums.RunPhase.ASCENT:
-		points = route.waypoints.duplicate()
-		points.reverse()
+		points = HighCamp.climb_along(route.waypoints, HighCamp.place_on(terrain_service))
 	map_display.set_waypoints(points, leg)
 	followed_guide[leg] = route.id
 	_analyze_current_route()
@@ -758,7 +765,7 @@ func _update_route_info() -> void:
 	var notes: Array[String] = []
 	notes.append("Double-click the map to add waypoints, or take the pencil with Draw Route; or follow a line from the guidebook.")
 	if route_mode == GameEnums.RouteMode.FULL_ROUTE:
-		notes.append("Plan both legs: the way up from base camp and the way down from the summit.")
+		notes.append("Plan both legs: the way up from the high camp and the way down from the summit.")
 	for recommendation in current_analysis.recommendations:
 		notes.append(str(recommendation))
 	recommendations_label.text = "\n".join(notes)
@@ -854,7 +861,11 @@ func _logbook_text() -> String:
 	var route_name: String = last.get("route", "")
 	if route_name.is_empty():
 		route_name = "own line"
-	return "Logbook: best %d pts · last %s, %s, %d pts" % [best, route_name, last.get("grade", "?"), int(last.get("total", 0))]
+	var best_text := "best %d pts" % best
+	if best <= 0 and last.get("old_map", false):
+		best_text = "no score on this map yet"
+	return "Logbook: %s · last %s, %s, %d pts%s" % [best_text, route_name, last.get("grade", "?"), int(last.get("total", 0)),
+		" (old map)" if last.get("old_map", false) else ""]
 
 
 func _get_or_create_label(parent: Control, label_name: String) -> Label:

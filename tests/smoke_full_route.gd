@@ -1,7 +1,8 @@
 extends SceneTree
 ## Headless smoke test for the full route and the planning gear: plan both
-## legs from the guidebook, leave base camp, reach the summit, come home,
-## get a scored logbook entry; then a second run that turns back. Also
+## legs from the guidebook, leave the high camp, reach the summit, come home to
+## base camp, get a scored logbook entry; then a second run that turns back to
+## the high camp, and a third that turns back past it, down to base camp. Also
 ## checks that nothing is labelled on the mountain (no Label3D in the world).
 ##
 ##   godot --headless --audio-driver Dummy --path . -s res://tests/smoke_full_route.gd
@@ -69,7 +70,7 @@ func _run() -> void:
 	_expect(planning.leg_bar != null and planning.leg_bar.visible, "the ascent/descent legs are shown")
 	_expect(planning.get_active_leg() == phases["ASCENT"], "planning starts on the way up")
 	_expect(planning.guide_routes.size() >= 1, "the guidebook lists lines (%d)" % planning.guide_routes.size())
-	_expect(planning.confirm_button.text == "Leave Base Camp", "the start button leaves base camp")
+	_expect(planning.confirm_button.text == "Leave High Camp", "the start button leaves the high camp")
 
 	planning._on_guide_pressed(0)
 	_expect(planning.guide_card.get_child_count() > 3, "reading a line fills its route card")
@@ -102,25 +103,49 @@ func _run() -> void:
 	var base: Vector3 = terrain.goal_position
 	var summit: Vector3 = terrain.start_position
 	var spawn: Vector3 = player.global_position
-	_expect(_flat(spawn, base) < terrain.goal_radius, "the climber starts at base camp (%.1f m)" % _flat(spawn, base))
+	var high_camp: Script = load("res://src/systems/high_camp.gd")
+	var camp: Vector3 = run.high_camp
+	var from_camp := _flat(spawn, camp)
+	_expect(from_camp < high_camp.RADIUS and _main.get("high_camp") != null, "the climber starts at the high camp, and it stands there (%.1f m)" % from_camp)
+	var below := _line_to(terrain.corridor, camp)
+	_expect(below > 480.0 and below < 720.0 and _flat(camp, base) > 400.0, "which is about 600 m of line below the summit (%.0f m; base camp is %.0f m further)" % [below, _flat(camp, base)])
+	var steepest := 0.0
+	for i in range(8):
+		steepest = maxf(steepest, terrain.get_slope_at(camp + Vector3.FORWARD.rotated(Vector3.UP, i * PI / 4.0) * 4.0))
+	_expect(steepest < 22.0, "on ground flat enough for a tent (%.0f degrees at the steepest)" % steepest)
+	_expect(_flat(planned_up[0], camp) < 1.0 and planned_up[1].y > camp.y - 5.0, "where the planned way up begins, and goes up from")
+	_expect(absf(run.start_elevation - camp.y) < 5.0 and is_equal_approx(run.target_elevation, base.y), "the climb is measured from it, the way home to base camp")
 	var facing: Vector3 = -player.global_transform.basis.z
 	var to_summit := Vector3(summit.x - spawn.x, 0.0, summit.z - spawn.z).normalized()
 	_expect(Vector2(facing.x, facing.z).normalized().dot(Vector2(to_summit.x, to_summit.z)) > 0.7, "facing the summit")
 
 	await _wait(40)
-	_expect(_state() == int(states["DESCENT"]), "standing in base camp does not end a full route")
+	_expect(_state() == int(states["DESCENT"]), "standing in the high camp does not end a full route")
 	var hud: Node = _main.get("descent_hud")
 	if hud != null:
 		hud.refresh()
 		var caption: Label = hud.find_child("BasecampCaption", true, false)
 		_expect(caption != null and caption.text == "Summit", "the HUD points to the summit on the way up")
+		_expect(int(hud._climbed_text(run)) <= 3, "none of the climb is done yet (%s)" % hud._climbed_text(run))
 
 	var labels := _count_label3d(_main.get("world"))
 	_expect(labels == 0, "nothing on the mountain is labelled (%d Label3D)" % labels)
 	_expect(_main.get("summit_goal") != null, "a summit cairn stands on top")
 
 	# --- Up the line to the summit ---
-	await _walk(player, terrain, planned_up)
+	var timer: Node = _locator.get_service("SpeedrunTimer") as Node
+	var half := 0
+	while half < planned_up.size() - 1 and planned_up[half].y < lerpf(camp.y, summit.y, 0.55):
+		half += 1
+	await _walk(player, terrain, planned_up.slice(0, half + 1))
+	await _wait(2)
+	if hud != null:
+		var climbed := int(hud._climbed_text(run))
+		var share := (player.global_position.y - camp.y) / (summit.y - camp.y) * 100.0
+		_expect(climbed > 50 and climbed < 80 and absf(climbed - share) < 2.0, "over half the height from there to the summit is over half the climb (%d %%, %.0f %% of the height)" % [climbed, share])
+	_check_effort(player, terrain)
+	_expect(timer.current_splits.size() == 1, "and the first split of it (%d)" % timer.current_splits.size())
+	await _walk(player, terrain, planned_up.slice(half))
 	await _wait(10)
 	_expect(run.summit_reached, "reaching the top marks the summit")
 	_expect(run.phase == phases["DESCENT"], "the way home begins")
@@ -130,6 +155,9 @@ func _run() -> void:
 		await _wait(2)
 		var caption2: Label = hud.find_child("BasecampCaption", true, false)
 		_expect(caption2 != null and caption2.text == "Base camp", "the HUD points home after the summit")
+		_expect(int(hud._descended_text(run)) <= 2, "with the whole way down to go (%s)" % hud._descended_text(run))
+		var far := _flat(player.global_position, base)
+		_expect(absf(_number(hud._base_camp_text()) - far) < 30.0, "and says how far it is (%s, it is %.0f m)" % [hud._base_camp_text(), far])
 
 	# --- Down the planned line to camp ---
 	var planned_down: PackedVector3Array = run.get_meta("planned_route", PackedVector3Array())
@@ -164,15 +192,32 @@ func _run() -> void:
 		await _walk(player, terrain, part)
 		await _wait(5)
 		_expect(_state() == int(states["DESCENT"]), "still climbing after setting off")
+		var bests: Dictionary = timer.personal_bests.duplicate(true)
+		var best_time: float = db.get_progress(MOUNTAIN).best_time
 		var back := part.duplicate()
 		back.reverse()
-		back.append(base)
+		back.append(run.high_camp)
 		await _walk(player, terrain, back)
 		await _wait(20)
+		_expect(timer.personal_bests.hash() == bests.hash() and is_equal_approx(db.get_progress(MOUNTAIN).best_time, best_time), "a quick way to nowhere is no best time")
 		_expect(_state() == int(states["RESOLUTION"]), "walking back into camp ends the run as a retreat (state %d)" % _state())
 		_expect(not run.summit_reached and run.end_cause.contains("Retreat"), "the retreat is recorded (%s)" % run.end_cause)
 		var retreat_score: Object = run.route_score
 		_expect(retreat_score != null and retreat_score.retreated, "the score knows it was a retreat")
+
+	# --- A third that goes on down, past the high camp ---
+	_state_manager.transition_to(int(states["POST_GAME"]))
+	await _wait(3)
+	_state_manager.transition_to(int(states["PLANNING"]))
+	await _wait(4)
+	planning.confirm_button.pressed.emit()
+	await _wait(8)
+	run = _state_manager.current_run
+	if run != null:
+		player.global_position = terrain.goal_position + Vector3.UP
+		await _wait(20)
+		_expect(_state() == int(states["RESOLUTION"]) and not run.summit_reached and run.end_cause.contains("Retreat"),
+			"who goes down to base camp without the summit has turned back too (%s)" % run.end_cause)
 
 	db.set_route_mode(_enums.RouteMode["DESCENT"])
 	db.full_route_override = saved_override
@@ -197,6 +242,28 @@ func _walk(player: Node3D, terrain: Object, line: PackedVector3Array) -> void:
 			await physics_frame
 
 
+## The number in a text such as "1 234 m"
+func _number(text: String) -> float:
+	var digits := ""
+	for i in range(text.length()):
+		if text[i] >= "0" and text[i] <= "9":
+			digits += text[i]
+	return float(digits)
+
+
+## Metres down a line to the point nearest to a place
+func _line_to(line: PackedVector3Array, place: Vector3) -> float:
+	var walked := 0.0
+	var nearest := INF
+	var there := 0.0
+	for i in range(1, line.size()):
+		walked += line[i - 1].distance_to(line[i])
+		if _flat(line[i], place) < nearest:
+			nearest = _flat(line[i], place)
+			there = walked
+	return there
+
+
 ## The first metres of a line
 func _partial(line: PackedVector3Array, metres: float) -> PackedVector3Array:
 	var out := PackedVector3Array()
@@ -212,6 +279,29 @@ func _partial(line: PackedVector3Array, metres: float) -> PackedVector3Array:
 		travelled += seg
 		out.append(line[i])
 	return out
+
+
+## Slow steps up a steep slope are hard work, the same steps down it are not:
+## it is what keeps a climber warm
+func _check_effort(player: Node3D, terrain: Object) -> void:
+	var body: Node = _locator.get_service("BodyConditionService") as Node
+	var steep: Object = player.current_cell
+	for i in range(0, terrain.corridor.size(), 5):
+		var cell: Object = terrain.get_cell_at(terrain.corridor[i])
+		if cell.slope_angle > 24.0:
+			steep = cell
+			break
+	var moving: Vector3 = player.velocity
+	var under: Object = player.current_cell
+	player.current_cell = steep
+	var levels: Array[float] = []
+	for way: float in [-0.4, 0.4]:
+		player.velocity = steep.slope_direction * way
+		body._physics_process(1.0)
+		levels.append(body.fatigue_manager.activity_level)
+	player.velocity = moving
+	player.current_cell = under
+	_expect(levels[0] > 0.8 and levels[1] < 0.4, "at 0.4 m/s up %.0f degrees a climber works hard, down it hardly (%.2f and %.2f)" % [steep.slope_angle, levels[0], levels[1]])
 
 
 func _count_label3d(node: Node) -> int:

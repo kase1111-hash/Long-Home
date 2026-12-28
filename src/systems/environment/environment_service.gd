@@ -136,7 +136,7 @@ func initialize_run(config: EnvironmentConfig) -> void:
 	# Start from this run's weather, not whatever the last run left behind
 	weather_service.reset_for_run(config.start_weather)
 	weather_service.generate_weather_windows(config.start_hour, config.start_weather, config.start_wind,
-		config.weather_stability, config.weather_volatility, config.wind_exposure)
+		config.weather_stability, config.weather_volatility, config.wind_exposure, config.walk_hours)
 
 	# Set initial elevation
 	player_elevation = config.start_elevation
@@ -525,6 +525,8 @@ class EnvironmentConfig:
 	## The mountain: how fast its weather turns and how open it is to the wind (0-1)
 	var weather_volatility: float = 0.3
 	var wind_exposure: float = 0.5
+	## Hours the way down takes on foot
+	var walk_hours: float = 0.0
 
 	## The environment a run's start conditions describe, on a mountain
 	static func from_conditions(conditions: StartConditions, mountain: MountainDatabase.MountainData = null) -> EnvironmentConfig:
@@ -537,4 +539,5 @@ class EnvironmentConfig:
 		if mountain != null:
 			config.weather_volatility = mountain.weather_volatility
 			config.wind_exposure = mountain.wind_exposure
+			config.walk_hours = mountain.estimated_time / 60.0
 		return config

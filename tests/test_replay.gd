@@ -101,6 +101,7 @@ func _run() -> void:
 	_event_bus.run_ended.connect(func(_run: Object, _outcome: int) -> void: _stir("run ended"))
 
 	_test_highlight_rules()
+	_test_the_longest_day()
 	await _test_a_run_that_came_home()
 	await _test_a_fatal_run()
 	await _test_a_run_that_was_continued()
@@ -205,6 +206,10 @@ func _highlights(events: Array, outcome: String = "CLEAN_RETURN") -> Array:
 	return generator.generate_highlights(_recording(events, outcome), 1000.0, 0.0).duplicate()
 
 
+func _frames_of(recording: Object) -> Array:
+	return range(recording.frame_count()).map(func(i: int) -> Object: return recording.get_frame(i))
+
+
 ## A recording made by hand: 200 s straight down from 1000 m to 0, with these
 ## events ([seconds, type, data]) and this outcome
 func _recording(events: Array, outcome: String = "CLEAN_RETURN") -> Object:
@@ -215,7 +220,7 @@ func _recording(events: Array, outcome: String = "CLEAN_RETURN") -> Object:
 		var frame: Object = script.RecordedFrame.new()
 		frame.timestamp = float(second)
 		frame.player_position = Vector3(0.0, 1000.0 - 5.0 * second, 0.0)
-		recording.frames.append(frame)
+		recording.add_frame(frame)
 	for entry in events:
 		var event: Object = script.RecordedEvent.new()
 		event.timestamp = float(entry[0])
@@ -231,6 +236,54 @@ func _titles(highlights: Array) -> Array:
 	for highlight in highlights:
 		titles.append(highlight.title)
 	return titles
+
+
+# =============================================================================
+# TWO HOURS ON THE MOUNTAIN
+# =============================================================================
+
+## As many frames as a recording holds: a moment is still found at once, and
+## when it is full the old ones are thinned out, so that the end is in it
+func _test_the_longest_day() -> void:
+	var recorder: Node = _locator.get_service("RecordingService") as Node
+	var script: Script = recorder.get_script()
+	var full: int = recorder.max_frames
+	_expect(full / float(recorder.recording_fps) >= 7200.0, "a recording has room for two hours at the full rate (%d frames)" % full)
+	var recording: Object = script.RecordingData.new()
+	var frame: Object = script.RecordedFrame.new()
+	var memory := OS.get_static_memory_usage()
+	for i in range(full):
+		frame.timestamp = i / 30.0
+		frame.player_position = Vector3(i * 0.01, 3000.0 - i * 0.005, 0.0)
+		frame.condition = i
+		recording.add_frame(frame)
+	var held := (OS.get_static_memory_usage() - memory) / 1048576.0
+
+	var began := Time.get_ticks_usec()
+	var wrong := 0
+	for i in range(1000):
+		var at := (i * 7919) % full
+		if recording.get_frame(recording.find_frame(at / 30.0 + 0.01)).condition != at:
+			wrong += 1
+	var each := (Time.get_ticks_usec() - began) / 1000.0
+	_expect(wrong == 0 and each < 200.0, "any moment of it is found at once (%.0f us each, %d wrong)" % [each, wrong])
+	_expect(recording.find_frame(-5.0) == 0 and recording.find_frame(1.0e6) == full - 1, "from before the first to after the last")
+
+	began = Time.get_ticks_usec()
+	var packed := var_to_bytes(recording.to_save())
+	print("[test_replay] two hours: %.1f MB held, %.1f MB in a save, packed in %d ms" % [held, packed.size() / 1048576.0, (Time.get_ticks_usec() - began) / 1000])
+	began = Time.get_ticks_usec()
+	recording.thin_out()
+	var took := (Time.get_ticks_usec() - began) / 1000
+	_expect(recording.frame_count() == full * 3 / 4 and recording.get_frame(0).condition == 0
+		and recording.get_frame(recording.frame_count() - 1).condition == full - 1 and is_equal_approx(recording.last_time(), (full - 1) / 30.0),
+		"full, it gives up every other frame of the older half and nothing of the rest (%d left, in %d ms)" % [recording.frame_count(), took])
+	var in_order := true
+	for i in range(1, recording.frame_count()):
+		in_order = in_order and recording.time_at(i) > recording.time_at(i - 1)
+	var middle: Object = recording.get_frame(recording.frame_count() / 6)
+	_expect(in_order and middle.player_position.is_equal_approx(Vector3(middle.condition * 0.01, 3000.0 - middle.condition * 0.005, 0.0)),
+		"each frame still whole and in its place")
 
 
 # =============================================================================
@@ -274,20 +327,31 @@ func _test_a_run_that_came_home() -> void:
 	# --- the recording ----------------------------------------------------------
 	var recorder: Node = _locator.get_service("RecordingService") as Node
 	var recording: Object = recorder.get_current_recording()
-	_expect(recording != null and recording.run_id == run.run_id and recording.frames.size() > 200,
-		"the descent is being recorded (%d frames)" % (recording.frames.size() if recording != null else 0))
-	if recording == null or recording.frames.size() < 10:
+	_expect(recording != null and recording.run_id == run.run_id and recording.frame_count() > 200,
+		"the descent is being recorded (%d frames)" % (recording.frame_count() if recording != null else 0))
+	if recording == null or recording.frame_count() < 10:
 		return
-	var frames: Array = recording.frames
+	var frames: Array = _frames_of(recording)
 	var last: Object = frames[frames.size() - 1]
 	# (Else the first frame of a run has the body and the pack of the last one.)
 	_expect(recorder.process_priority > (player.get_node("AnimationController") as Node).process_priority,
 		"a frame is taken after the climber's body has been seen to")
 	_expect(frames[0].timestamp < 1.0 and absf(last.timestamp - played) < 0.2, "on the run's own clock (%.2f s to %.2f s; the run is at %.2f)" % [frames[0].timestamp, last.timestamp, played])
 	var in_order := true
+	var on_foot := [0, 0.0]
+	var at_the_gear := [0, 0.0]
+	var activities: Dictionary = load("res://src/entities/player/climber/climber_sense.gd").Activity
 	for i in range(1, frames.size()):
 		if frames[i].timestamp <= frames[i - 1].timestamp:
 			in_order = false
+		if frames[i].body.x & 0xFF == frames[i - 1].body.x & 0xFF:
+			var kind: Array = on_foot if frames[i].body.x & 0xFF == activities["ON_FOOT"] else at_the_gear if frames[i].body.x & 0xFF == activities["GEAR"] else [0, 0.0]
+			kind[0] += 1
+			kind[1] += frames[i].timestamp - frames[i - 1].timestamp
+	var walking_rate: float = on_foot[0] / maxf(on_foot[1], 0.001)
+	var gear_rate: float = at_the_gear[0] / maxf(at_the_gear[1], 0.001)
+	_expect(walking_rate > 8.0 and walking_rate < 12.0 and gear_rate > 24.0,
+		"ten frames a second are enough for a walk, the hands at the gear get thirty (%.1f and %.1f)" % [walking_rate, gear_rate])
 	_expect(in_order, "its frames are in order, one to a moment")
 	# (The state changes a moment before the climber is placed: a frame taken
 	# then put the start of every replay at the map's origin.)
@@ -300,24 +364,24 @@ func _test_a_run_that_came_home() -> void:
 		"and where the film crew's drone was looking from (%.0f m off, lens %.0f)" % [last.camera_position.distance_to(last.player_position), last.camera_fov])
 	_state_manager.toggle_pause()
 	await _wait(20)
-	var frames_paused: int = recording.frames.size()
+	var frames_paused: int = recording.frame_count()
 	await _wait(20)
-	_expect(recording.frames.size() == frames_paused, "nothing is recorded while the game is paused")
+	_expect(recording.frame_count() == frames_paused, "nothing is recorded while the game is paused")
 	_state_manager.toggle_pause()
 	await _wait(5)
 	# Nor while the climber is not out on the mountain: the state changes a
 	# moment before Main places them, and until then they are hidden (where
 	# the last run left them) or not there at all
 	player.visible = false
-	var frames_hidden: int = recording.frames.size()
+	var frames_hidden: int = recording.frame_count()
 	await _seconds(0.5)
-	_expect(recording.frames.size() == frames_hidden, "nor before the climber is out on the mountain")
+	_expect(recording.frame_count() == frames_hidden, "nor before the climber is out on the mountain")
 	player.visible = true
 	await _wait(5)
 	var compact: Dictionary = recording.to_save()
 	var again: Object = recording.get_script().from_save(compact)
-	_expect(again != null and again.frames.size() == recording.frames.size() and again.events.size() == recording.events.size()
-		and again.frames[20].player_position.distance_to(frames[20].player_position) < 0.001 and is_equal_approx(again.frames[20].timestamp, frames[20].timestamp),
+	_expect(again != null and again.frame_count() == recording.frame_count() and again.events.size() == recording.events.size()
+		and again.get_frame(20).player_position.distance_to(frames[20].player_position) < 0.001 and is_equal_approx(again.get_frame(20).timestamp, frames[20].timestamp),
 		"a recording survives being packed for a save file and unpacked")
 
 	# --- home, and to the day's summary ------------------------------------------
@@ -368,16 +432,17 @@ func _test_a_run_that_came_home() -> void:
 
 	# The climber is where the recording says, at the hour it says
 	replays.pause()
-	var probe_at: float = frames[150].timestamp
+	var probe: Object = recording.get_frame(recording.find_frame(5.0))
+	var probe_at: float = probe.timestamp
 	replays.seek(probe_at)
 	await _wait(2)
-	_expect(player.global_position.distance_to(frames[150].player_position) < 0.05, "wound to a moment, the climber stands where they stood then (%.2f m off)" % player.global_position.distance_to(frames[150].player_position))
-	_expect(absf(angle_difference(player.rotation.y, frames[150].player_rotation)) < 0.05, "facing the way they faced")
+	_expect(player.global_position.distance_to(probe.player_position) < 0.05, "wound to a moment, the climber stands where they stood then (%.2f m off)" % player.global_position.distance_to(probe.player_position))
+	_expect(absf(angle_difference(player.rotation.y, probe.player_rotation)) < 0.05, "facing the way they faced")
 	var hour: float = run.start_conditions.time_of_day + probe_at * 10.0 / 3600.0
 	_expect(absf(time.current_time - hour) < 0.01, "at the hour it was (%.3f)" % time.current_time)
-	_expect(int(player.footwear) == int(frames[150].footwear), "with what they had on their feet")
+	_expect(int(player.footwear) == int(probe.footwear), "with what they had on their feet")
 	var shown_sense: Object = player.get_node("AnimationController").get("sense")
-	_expect(frames[150].condition != 0 and int(shown_sense.get("recorded_condition")) == int(frames[150].condition), "and as tired, cold and hurt as they were")
+	_expect(probe.condition != 0 and int(shown_sense.get("recorded_condition")) == int(probe.condition), "and as tired, cold and hurt as they were")
 	var effects: Node = player.get_node("SurfaceEffects")
 	var emitters: Array = effects.call("_all_emitters")
 	_expect(not emitters.is_empty() and emitters.all(func(one: Object) -> bool: return is_zero_approx(one.speed_scale)), "the snow in the air stands still with them")
@@ -391,7 +456,7 @@ func _test_a_run_that_came_home() -> void:
 	# Shown a moment at the far end of the mountain, the camera is there at
 	# once (not gliding across, through whatever is in between)
 	var far: Object = recorder.get_script().RecordedFrame.new()
-	far.timestamp = frames[150].timestamp
+	far.timestamp = probe.timestamp
 	far.player_position = terrain.goal_position + Vector3(0.0, 0.1, 0.0)
 	stage.show_frame(far, far, 0.0)
 	await _wait(2)
@@ -402,7 +467,7 @@ func _test_a_run_that_came_home() -> void:
 	await _check_the_body_when_wound(player, replays, frames)
 
 	# Playing: the clock runs at the speed asked for, and the climber with it
-	replays.seek(frames[30].timestamp)
+	replays.seek(recording.time_at(recording.find_frame(1.0)))
 	replays.set_speed(1.0)
 	replays.play()
 	var from_time: float = replays.current_timestamp
@@ -479,18 +544,20 @@ func _test_a_run_that_came_home() -> void:
 
 	# The timeline winds it by hand
 	var timeline: HSlider = screen.get("timeline")
-	timeline.value = frames[60].timestamp
+	var early: Object = recording.get_frame(recording.find_frame(2.0))
+	timeline.value = early.timestamp
 	await _wait(2)
-	_expect(absf(replays.current_timestamp - frames[60].timestamp) < 0.1 and player.global_position.distance_to(frames[60].player_position) < 0.3,
+	_expect(absf(replays.current_timestamp - early.timestamp) < 0.1 and player.global_position.distance_to(early.player_position) < 0.3,
 		"dragging the timeline winds the replay")
 	# Taken hold of while playing, the timeline stops the replay; let go, it goes on
 	replays.play()
 	timeline.drag_started.emit()
 	_expect(not replays.is_playing(), "while the timeline is held the replay stands still")
-	timeline.value = frames[90].timestamp
+	var later: Object = recording.get_frame(recording.find_frame(3.0))
+	timeline.value = later.timestamp
 	timeline.drag_ended.emit(true)
 	await _wait(2)
-	_expect(replays.is_playing() and replays.current_timestamp >= frames[90].timestamp - 0.1 and replays.current_timestamp < frames[90].timestamp + 1.0,
+	_expect(replays.is_playing() and replays.current_timestamp >= later.timestamp - 0.1 and replays.current_timestamp < later.timestamp + 1.0,
 		"and goes on from where it is let go")
 	replays.pause()
 
@@ -580,8 +647,8 @@ func _check_the_body_when_wound(player: Node3D, replays: Node, frames: Array) ->
 
 	# A stretch on foot, at a walk
 	var walking := -1
-	for i in range(30, frames.size() - 30):
-		if range(i - 30, i + 30, 6).all(func(j: int) -> bool: return (frames[j].body.x & 0xFF) == activities["ON_FOOT"] and frames[j].player_velocity.length() > 0.8):
+	for i in range(10, frames.size() - 10):
+		if range(i - 10, i + 10, 2).all(func(j: int) -> bool: return (frames[j].body.x & 0xFF) == activities["ON_FOOT"] and frames[j].player_velocity.length() > 0.8):
 			walking = i
 			break
 	_expect(walking > 0, "the run has a stretch on foot (from frame %d)" % walking)
@@ -630,7 +697,7 @@ func _test_a_fatal_run() -> void:
 	# summit, not where the last run left the climber
 	var second: Object = (_locator.get_service("RecordingService") as Node).get_current_recording()
 	var summit: Vector3 = (_locator.get_service("TerrainService") as Object).start_position
-	_expect(second.frames.size() > 0 and second.frames[0].player_position.distance_to(summit) < 2.0,
+	_expect(second.frame_count() > 0 and second.position_at(0).distance_to(summit) < 2.0,
 		"the next run's recording begins where that run began")
 	Input.action_press("move_forward")
 	await _seconds(6.0)
@@ -765,8 +832,8 @@ func _test_a_run_that_was_continued() -> void:
 	await _seconds(5.0)
 	Input.action_release("move_forward")
 	await _seconds(0.5)
-	var frames_before: int = recorder.get_current_recording().frames.size()
-	var first_place: Vector3 = recorder.get_current_recording().frames[0].player_position
+	var frames_before: int = recorder.get_current_recording().frame_count()
+	var first_place: Vector3 = recorder.get_current_recording().position_at(0)
 	var run_id: String = _state_manager.current_run.run_id
 	_state_manager.toggle_pause()
 	await _wait(10)
@@ -779,14 +846,23 @@ func _test_a_run_that_was_continued() -> void:
 		_expect(false, "the run is picked up again")
 		return
 	var recording: Object = recorder.get_current_recording()
-	_expect(recording.run_id == run_id and recording.frames.size() >= frames_before and recording.frames[0].player_position.distance_to(first_place) < 0.01,
-		"picked up again, the recording has the first part of the day in it (%d frames, were %d)" % [recording.frames.size(), frames_before])
+	_expect(recording.run_id == run_id and recording.frame_count() >= frames_before and recording.position_at(0).distance_to(first_place) < 0.01,
+		"picked up again, the recording has the first part of the day in it (%d frames, were %d)" % [recording.frame_count(), frames_before])
 	player.posture.micro_slip_probability_scale = 0.0
 	Input.action_press("move_forward")
 	await _seconds(3.0)
 	Input.action_release("move_forward")
 	await _seconds(0.5)
 	var run: Object = _state_manager.current_run
+	var in_all: int = recording.frame_count()
+	# A day too long for it: it goes on being recorded all the same
+	var room: int = recorder.max_frames
+	recorder.max_frames = in_all + 5
+	await _seconds(2.0)
+	_expect(recording.frame_count() < in_all + 5 and recording.last_time() > run.real_time_elapsed - 0.3,
+		"with no more room the start is thinned and the recording goes on (%d frames, were %d; the last %.2f s ago)" % [
+			recording.frame_count(), in_all, run.real_time_elapsed - recording.last_time()])
+	recorder.max_frames = room
 	var terrain: Object = _locator.get_service("TerrainService")
 	player.global_position = terrain.goal_position + Vector3(0, 1, 0)
 	await _wait(40)
@@ -796,7 +872,7 @@ func _test_a_run_that_was_continued() -> void:
 	await _wait(5)
 	var replays: Node = _locator.get_service("ReplayPlayer") as Node
 	var screen: Control = _main.get("replay_screen")
-	_expect(screen.visible and replays.get_start() < 1.0 and absf(replays.get_end() - run.real_time_elapsed) < 1.0 and recording.frames.size() > frames_before + 60,
+	_expect(screen.visible and replays.get_start() < 1.0 and absf(replays.get_end() - run.real_time_elapsed) < 1.0 and in_all > frames_before + 20,
 		"and the replay is of the whole day, both sides of the break (%.1f s to %.1f s)" % [replays.get_start(), replays.get_end()])
 	replays.pause()
 	replays.seek(replays.get_start())

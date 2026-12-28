@@ -13,9 +13,16 @@ extends Resource
 # THE DAY
 # =============================================================================
 
+## A longer way down is set out for earlier: this much of an hour sooner on the
+## summit for each kilometre of line over the shortest, to the quarter hour
+const EARLIER_PER_KM := 0.5
+const SHORT_LINE_KM := 1.6
+const QUARTER_HOUR := 0.25
+
 ## How the climb went: when you stand on top, and in what shape. Every hour
 ## saved on the way up is paid for in the legs.
-##   time_of_day: hour on the summit; fatigue, hydration: 0-1 (BodyState)
+##   time_of_day: hour on the summit of a short mountain (arrival_hour);
+##   fatigue, hydration: 0-1 (BodyState)
 const CLIMBS: Array[Dictionary] = [
 	{
 		"id": "fast",
@@ -149,7 +156,7 @@ const DEFAULT_WEATHER := "changeable"
 ## Player's familiarity with this mountain
 @export var knowledge_level: GameEnums.KnowledgeLevel = GameEnums.KnowledgeLevel.UNKNOWN
 
-## Descent only, or the full route (base camp to summit and back)
+## Descent only, or the full route (high camp, summit, base camp)
 @export var route_mode: GameEnums.RouteMode = GameEnums.RouteMode.DESCENT
 
 ## Known routes from previous descents
@@ -175,9 +182,10 @@ func _init() -> void:
 
 ## The day a player chose at the hut: a climb (CLIMBS) and a weather window
 ## (WEATHER_WINDOWS), by id. Unknown ids give the defaults.
-static func create_for_day(climb: String = DEFAULT_CLIMB, window: String = DEFAULT_WEATHER) -> StartConditions:
+static func create_for_day(climb: String = DEFAULT_CLIMB, window: String = DEFAULT_WEATHER,
+		mountain: MountainDatabase.MountainData = null) -> StartConditions:
 	var conditions := StartConditions.new()
-	conditions.apply_climb(climb)
+	conditions.apply_climb(climb, mountain)
 	conditions.apply_weather_window(window)
 	return conditions
 
@@ -202,12 +210,21 @@ static func _option(options: Array[Dictionary], id: String, fallback: String) ->
 	return chosen
 
 
+## The hour a climb (one of CLIMBS) puts you on the summit of a mountain
+static func arrival_hour(option: Dictionary, mountain: MountainDatabase.MountainData = null) -> float:
+	var hour: float = option["time_of_day"]
+	if mountain != null:
+		var longer := maxf(mountain.get_line_length() / 1000.0 - SHORT_LINE_KM, 0.0)
+		hour -= snappedf(longer * EARLIER_PER_KM, QUARTER_HOUR)
+	return hour
+
+
 ## Arrive on the summit the way this climb went: the hour, the daylight left
 ## and the state of the body
-func apply_climb(id: String) -> void:
+func apply_climb(id: String, mountain: MountainDatabase.MountainData = null) -> void:
 	var option := climb_option(id)
 	climb_id = option["id"]
-	time_of_day = option["time_of_day"]
+	time_of_day = arrival_hour(option, mountain)
 	daylight_remaining = maxf(0.0, calculate_sunset() - time_of_day)
 	if body_state != null:
 		body_state.fatigue = option["fatigue"]
@@ -281,7 +298,7 @@ static func create_moderate() -> StartConditions:
 	return conditions
 
 
-## Shape the day for a route mode: a full route leaves base camp fresh at an
+## Shape the day for a route mode: a full route leaves the high camp fresh at an
 ## alpine start (05:00); a descent starts on the summit after the climb
 func apply_route_mode(mode: GameEnums.RouteMode) -> void:
 	route_mode = mode
