@@ -12,7 +12,7 @@ extends CanvasLayer
 ##     page, and offered by Continue if the page is opened again.
 ##   - It lends no fonts, so the symbols Godot's own font lacks come along.
 ##   - A page shows nothing new while the game is busy, and the sound stops, so
-##     a long wait is announced before it begins.
+##     a long wait is announced before it begins, and the work done in slices.
 ##
 ## The page around the game (tools/web/page) offers window.longHome for this.
 ## Without it (another page) the game still plays; only the parts that need
@@ -39,6 +39,12 @@ const FADE_IN := 0.6
 ## hands over one of each with get_drawn_later() -> Array[GeometryInstance3D]
 const DRAW_AHEAD := &"draw_ahead"
 
+## What is new to see is brought in with one look in a picture. Where that is only
+## new in lamplight or to another anti-aliasing, twice as many follow in the next
+## picture for as long as one is there in this time (milliseconds), or does not
+## take half as long again as one with nothing in it
+const QUICK_PICTURE := 200
+
 ## Arrows, ticks and circles that Godot's own font does not have
 const SYMBOLS_FONT := "res://assets/fonts/symbols.ttf"
 
@@ -53,6 +59,10 @@ const TEXT_COLOR := Color(0.92, 0.94, 0.97)
 ## The run as closing the window would keep it on the desktop, or {} when
 ## there is none that can be kept (Main._run_to_keep)
 var run_to_keep: Callable = Callable()
+
+## Long pieces of work that are due while a descent is set up are only begun then,
+## and Main goes on with them a slice at a time (HorizonRange, AvalancheSystem)
+static var in_slices: bool = false
 
 ## window.longHome (a JavaScriptObject; tests put their own in its place)
 var _page: Object = null
@@ -75,14 +85,21 @@ var _told_playing: bool = false
 var _kept_looks: Array[Material] = []
 ## Amounts of anti-aliasing drawn in so far (rehearse)
 var _drawn_ahead: Array[int] = []
+## The looks that have been drawn, without a lamp and with one, for each amount of
+## anti-aliasing (_bring_in)
+var _drawn_looks: Dictionary = {}
 
 var _prompt: PanelContainer = null
+## A plain ground behind the note, over the world that is being put together
+var _cover: ColorRect = null
 var _note: PanelContainer = null
 var _note_label: Label = null
 
 ## How loud the game was before the sound was faded for a wait
 var _level_db: float = 0.0
 var _fade: Tween = null
+## How many physics steps the game may take in a frame while it is played
+var _steps_at_once: int = 8
 
 # =============================================================================
 # LIFECYCLE
@@ -90,6 +107,7 @@ var _fade: Tween = null
 
 func _ready() -> void:
 	name = "BrowserHost"
+	in_slices = true
 	layer = 50
 	process_mode = Node.PROCESS_MODE_ALWAYS
 
@@ -97,9 +115,16 @@ func _ready() -> void:
 	var symbols: Array[Font] = [load(SYMBOLS_FONT) as Font]
 	(ThemeDB.fallback_font as FontFile).fallbacks = symbols
 
+	_cover = ColorRect.new()
+	_cover.visible = false
+	_cover.color = RenderingServer.get_default_clear_color()
+	_cover.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cover.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(_cover)
 	_prompt = _make_panel(PROMPT_TEXT, 24)
 	_note = _make_panel("", 30)
 	_note_label = _note.get_child(0) as Label
+	_note_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
 	EventBus.game_state_changed.connect(_on_game_state_changed)
 	EventBus.run_ended.connect(_on_run_ended)
@@ -324,6 +349,12 @@ func _on_run_ended(_run: RunContext, _outcome: GameEnums.ResolutionType) -> void
 ## Await it, do the work, then call done().
 func announce(text: String) -> void:
 	if not is_waiting():
+		# (Nobody plays: the climber need not catch up with every long picture,
+		# which would make the next one as long again)
+		_steps_at_once = Engine.max_physics_steps_per_frame
+		Engine.max_physics_steps_per_frame = 1
+		# (Nor does the time count that they wait)
+		GameStateManager.set_process(false)
 		if _fade != null and _fade.is_running():
 			_fade.kill()
 		else:
@@ -337,10 +368,18 @@ func announce(text: String) -> void:
 	await _fade_sound(1.0, 0.0, FADE_OUT).finished
 
 
+## Say something else in the note that is up (how far the work has come)
+func tell(text: String) -> void:
+	if is_waiting():
+		_note_label.text = text
+
+
 func done() -> void:
 	if not is_waiting():
 		return
 	_note.visible = false
+	Engine.max_physics_steps_per_frame = _steps_at_once
+	GameStateManager.set_process(true)
 	_fade_sound(0.0, 1.0, FADE_IN)
 	if _away:
 		_pause()
@@ -348,6 +387,13 @@ func done() -> void:
 
 func is_waiting() -> bool:
 	return _note != null and _note.visible
+
+
+## Draw nothing of the world while a descent is set up piece by piece. The
+## rehearsal draws it again, and uncovers it in the end
+func hide_world() -> void:
+	get_tree().root.disable_3d = true
+	_cover.visible = true
 
 
 ## The sound is mixed by the thread that is about to be busy: it would break
@@ -365,15 +411,22 @@ func _fade_sound(from: float, to: float, seconds: float) -> Tween:
 ## that stops the game for a moment: better now than in the first glissade.
 ## Lamplight takes a program of its own, so everything is drawn both out of the
 ## reach of any lamp and in the light of one, wherever the run begins: that goes
-## for the climber too, who stands in front of the camera by now.
+## for the climber too, who stands in front of the camera by now, and the world
+## round them: what they look like is brought in one after the other, or the page
+## would stand still for all those programs together.
 ##
 ## Some graphics cards build all of it once more for another amount of
 ## anti-aliasing, so that is drawn too if the picture may change by itself: here,
 ## and not when the game has just found out that it is slow.
 func rehearse(world: Node) -> void:
-	var camera := get_viewport().get_camera_3d()
+	var view := get_tree().root
+	var camera := view.get_camera_3d()
 	if camera == null:
+		view.disable_3d = false
+		_cover.visible = false
 		return
+	# (Pieces of a mountain without the rest are nothing to look at)
+	_cover.visible = true
 	var stand_ins: Array[Node] = []
 	for emitter in world.find_children("*", "CPUParticles3D", true, false):
 		stand_ins.append(_stand_in_for(emitter as GeometryInstance3D))
@@ -400,8 +453,25 @@ func rehearse(world: Node) -> void:
 	stand_ins.append(near_lamp)
 	var lamps := world.find_children("*", "OmniLight3D", true, false).filter(
 			func(lamp: OmniLight3D) -> bool: return lamp.visible)
-	var view := get_tree().root
+	# (A line on the map takes a program too)
+	var line := Node2D.new()
+	line.draw.connect(func() -> void: line.draw_line(Vector2.ZERO, Vector2.ONE, Color(1.0, 1.0, 1.0, 0.004)))
+	add_child(line)
+	stand_ins.append(line)
+	# Something without a look of its own comes first: what throws a shadow is drawn
+	# into the shadow map by the program of such a thing
+	var plain := MeshInstance3D.new()
+	plain.mesh = BoxMesh.new()
+	(plain.mesh as BoxMesh).size = Vector3.ONE * 0.002
+	camera.add_child(plain)
+	plain.position = Vector3(0.0, 0.0, -2.0)
+	stand_ins.append(plain)
+	var things: Array[Node] = [plain]
+	things.append_array(world.find_children("*", "GeometryInstance3D", true, false))
+	if not world.is_ancestor_of(camera):
+		things.append_array(stand_ins)
 	var usual := view.msaa_3d
+	var is_first := true
 	for samples in _samples_to_draw(usual):
 		view.msaa_3d = samples as Viewport.MSAA
 		for is_lit in [false, true]:
@@ -410,12 +480,91 @@ func rehearse(world: Node) -> void:
 					lamp.visible = is_lit
 			if is_instance_valid(near_lamp):
 				near_lamp.visible = is_lit
-			for i in 2:
-				await get_tree().process_frame
+			await _bring_in(things, is_lit, is_first)
+			is_first = false
 	view.msaa_3d = usual
+	_cover.visible = false
+	for i in 2:
+		await get_tree().process_frame
 	for one in stand_ins:
 		if is_instance_valid(one):
 			one.queue_free()
+	# (What a picture costs is about to be measured)
+	Engine.max_physics_steps_per_frame = _steps_at_once
+
+
+## Have what looks as nothing has before drawn, one look in a picture, or a few if
+## that is quick and not all of it is new. These pictures are covered, so each holds
+## nothing but what it is there for: a slow graphics card would take long over the
+## whole world every time
+func _bring_in(things: Array[Node], is_lit: bool, is_new: bool) -> void:
+	var waiting := {}
+	var in_sight := []
+	# (The pieces of the ground and the rings of trees and rocks come and go by
+	# themselves: both are held back as a whole. For the rings something else stands
+	# in, the ground has its turn)
+	var terrain := ServiceLocator.get_service("TerrainService") as TerrainService
+	var ground: Node3D = terrain.generator.mesh_parent if terrain != null and terrain.generator != null else null
+	var rings: Node3D = terrain.scatter.rings if terrain != null and terrain.scatter != null else null
+	if rings != null:
+		rings.visible = false
+	var ground_key := []
+	for one: Variant in things:
+		var thing := one as GeometryInstance3D if is_instance_valid(one) else null
+		if thing == null or not thing.is_visible_in_tree():
+			continue
+		in_sight.append(thing)
+		# (What is drawn with the same shader takes the same programs)
+		var look: Resource = look_of(thing)
+		if look is ShaderMaterial:
+			look = (look as ShaderMaterial).shader
+		var key := [look.get_instance_id() if look != null else 0, thing is MultiMeshInstance3D, thing.cast_shadow, is_lit, get_tree().root.msaa_3d]
+		if _drawn_looks.has(key):
+			continue
+		if not waiting.has(key):
+			waiting[key] = []
+		waiting[key].append(thing)
+		if thing.get_parent() == ground:
+			ground_key = key
+	get_tree().root.disable_3d = false
+	_let_see(in_sight, false)
+	if ground != null:
+		ground.visible = false
+	# (The sky has programs enough for the first picture)
+	var at_once := 0
+	var empty_took := 0
+	while not waiting.is_empty():
+		var turn := waiting.keys().slice(0, at_once)
+		for key: Array in turn:
+			if key == ground_key and is_instance_valid(ground):
+				ground.visible = true
+			_let_see(waiting[key], true)
+			_drawn_looks[key] = true
+		var started := Time.get_ticks_msec()
+		await get_tree().process_frame
+		var took := Time.get_ticks_msec() - started
+		for key: Array in turn:
+			_let_see(waiting[key], false)
+			if key == ground_key and is_instance_valid(ground):
+				ground.visible = false
+			waiting.erase(key)
+		if turn.is_empty():
+			empty_took = took
+			at_once = 1
+		elif not is_new:
+			at_once = at_once * 2 if took < maxi(QUICK_PICTURE, empty_took * 3 / 2) else maxi(at_once / 2, 1)
+	for whole: Variant in [ground, rings]:
+		if is_instance_valid(whole):
+			(whole as Node3D).visible = true
+	_let_see(in_sight, true)
+
+
+## Draw these or not, whatever they say themselves. (Some may be gone by now)
+static func _let_see(things: Array, are_drawn: bool) -> void:
+	for one: Variant in things:
+		var thing := one as GeometryInstance3D if is_instance_valid(one) else null
+		if thing != null:
+			RenderingServer.instance_set_visible(thing.get_instance(), are_drawn and thing.is_visible_in_tree())
 
 
 ## Something tiny that is drawn by the same program as the given one, or null if

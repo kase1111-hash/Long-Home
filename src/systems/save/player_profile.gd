@@ -43,8 +43,10 @@ var total_descent_meters: float = 0.0
 ## Total play time (seconds)
 var total_play_time: float = 0.0
 
-## Best descent time per mountain (id -> time in minutes)
+## Best descent time per mountain (id -> time in minutes), on the ground as it
+## is now (TerrainService.GROUND_SHAPE) and on the shapes it had before
 var best_times: Dictionary = {}
+var old_best_times: Dictionary = {}
 
 ## Mountains completed (at least once)
 var mountains_completed: Array[String] = []
@@ -129,7 +131,7 @@ func update_from_run(run_context: RunContext, outcome: GameEnums.ResolutionType)
 	last_played = Time.get_unix_time_from_system()
 
 	# Track descent
-	var descent := run_context.start_elevation - run_context.current_elevation
+	var descent := run_context.get_height_descended()
 	total_descent_meters += descent
 	if descent > longest_descent:
 		longest_descent = descent
@@ -147,7 +149,8 @@ func update_from_run(run_context: RunContext, outcome: GameEnums.ResolutionType)
 			current_streak += 1
 			if current_streak > best_streak:
 				best_streak = current_streak
-			_record_best_time(run_context.mountain_id, run_context.real_time_elapsed / 60.0)
+			if run_context.has_a_time_to_compare():
+				_record_best_time(run_context.mountain_id, run_context.real_time_elapsed / 60.0)
 			_check_mountain_completion(run_context.mountain_id)
 
 		GameEnums.ResolutionType.INJURED_RETURN:
@@ -282,7 +285,9 @@ func to_dict() -> Dictionary:
 		"fatalities": fatalities,
 		"total_descent_meters": total_descent_meters,
 		"total_play_time": total_play_time,
+		"ground_shape": TerrainService.GROUND_SHAPE,
 		"best_times": best_times,
+		"old_best_times": old_best_times,
 		"mountains_completed": mountains_completed,
 		"mountains_mastered": mountains_mastered,
 
@@ -319,6 +324,12 @@ static func from_dict(data: Dictionary) -> PlayerProfile:
 	profile.total_descent_meters = data.get("total_descent_meters", 0.0)
 	profile.total_play_time = data.get("total_play_time", 0.0)
 	profile.best_times = data.get("best_times", {})
+	profile.old_best_times = data.get("old_best_times", {})
+	if int(data.get("ground_shape", 1)) != TerrainService.GROUND_SHAPE:
+		for mountain in profile.best_times:
+			var time := float(profile.best_times[mountain])
+			profile.old_best_times[mountain] = minf(time, float(profile.old_best_times.get(mountain, INF)))
+		profile.best_times = {}
 	profile.mountains_completed.assign(data.get("mountains_completed", []))
 	profile.mountains_mastered.assign(data.get("mountains_mastered", []))
 

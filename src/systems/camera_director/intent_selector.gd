@@ -23,8 +23,10 @@ signal shot_recommended(intent: GameEnums.ShotIntent, reason: String)
 # =============================================================================
 
 @export_group("Timing")
-## Minimum time before intent can change
-@export var min_intent_duration: float = 2.0
+## Minimum time before intent can change (s): the drone takes some seconds to glide to
+## a new station, and is to stay there for a while. A slide, a fall and the end of
+## either do not wait for it
+@export var min_intent_duration: float = 6.0
 ## Maximum time in any single intent
 @export var max_intent_duration: float = 20.0
 ## Time without activity before returning to context

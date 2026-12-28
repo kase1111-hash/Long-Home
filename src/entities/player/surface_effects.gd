@@ -468,14 +468,15 @@ func _make_puff_mesh(self_light: float) -> QuadMesh:
 	return quad
 
 
-## Emission takes the medium's colour so dust glows dusty and snow glows white
+## Emission takes the medium's colour so dust glows dusty and snow glows white, and
+## goes with the light of the hour: in the dusk a plume is as dark as its snow
 func _tint_self_light(emitter: CPUParticles3D, color: Color) -> void:
 	var quad := emitter.mesh as QuadMesh
 	if quad == null:
 		return
 	var material := quad.material as StandardMaterial3D
 	if material != null:
-		material.emission = Color(color.r, color.g, color.b, 1.0)
+		material.emission = EnvironmentVisuals.dim(Color(color.r, color.g, color.b, 1.0))
 
 
 ## Soft radial sprite: opaque core fading to nothing at the edge

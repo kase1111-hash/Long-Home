@@ -29,6 +29,10 @@ class HistoryEntry:
 	## Timestamp
 	var timestamp: float
 
+	## The shape of the ground it was on (TerrainService.GROUND_SHAPE): times on
+	## one are no measure for another
+	var ground_shape: int = TerrainService.GROUND_SHAPE
+
 	## Outcome
 	var outcome: GameEnums.ResolutionType
 
@@ -68,6 +72,7 @@ class HistoryEntry:
 			"run_id": run_id,
 			"mountain_id": mountain_id,
 			"timestamp": timestamp,
+			"ground_shape": ground_shape,
 			"outcome": outcome,
 			"duration": duration,
 			"descent_meters": descent_meters,
@@ -87,6 +92,7 @@ class HistoryEntry:
 		entry.run_id = data.get("run_id", "")
 		entry.mountain_id = data.get("mountain_id", "")
 		entry.timestamp = data.get("timestamp", 0.0)
+		entry.ground_shape = int(data.get("ground_shape", 1))
 		entry.outcome = data.get("outcome", GameEnums.ResolutionType.FATALITY)
 		entry.duration = data.get("duration", 0.0)
 		entry.descent_meters = data.get("descent_meters", 0.0)
@@ -124,7 +130,8 @@ func record_run(run_context: RunContext, outcome: GameEnums.ResolutionType) -> H
 	entry.timestamp = Time.get_unix_time_from_system()
 	entry.outcome = outcome
 	entry.duration = run_context.real_time_elapsed
-	entry.descent_meters = run_context.start_elevation - run_context.current_elevation
+	entry.descent_meters = run_context.get_height_descended()
+	entry.ground_shape = run_context.ground_shape
 
 	# Start conditions
 	if run_context.start_conditions:
@@ -206,13 +213,14 @@ func get_recent_entries(count: int = 10) -> Array[HistoryEntry]:
 	return result
 
 
+## Seconds of the fastest clean return, on the ground as it is now (-1: none)
 func get_best_time(mountain_id: String) -> float:
 	if not by_mountain.has(mountain_id):
 		return -1.0
 
 	var best := -1.0
 	for entry in by_mountain[mountain_id]:
-		if entry.outcome == GameEnums.ResolutionType.CLEAN_RETURN:
+		if entry.outcome == GameEnums.ResolutionType.CLEAN_RETURN and entry.ground_shape == TerrainService.GROUND_SHAPE:
 			if best < 0 or entry.duration < best:
 				best = entry.duration
 
@@ -303,7 +311,7 @@ func get_average_duration(mountain_id: String, outcome_filter: GameEnums.Resolut
 	var count := 0
 
 	for entry in by_mountain[mountain_id]:
-		if outcome_filter == -1 or entry.outcome == outcome_filter:
+		if entry.ground_shape == TerrainService.GROUND_SHAPE and (outcome_filter == -1 or entry.outcome == outcome_filter):
 			total += entry.duration
 			count += 1
 
@@ -341,14 +349,14 @@ func get_improvement_trend(mountain_id: String, window: int = 5) -> float:
 
 
 func get_peak_performance(mountain_id: String) -> HistoryEntry:
-	## Returns the best run for a mountain
+	## Returns the best run for a mountain, on the ground as it is now
 	if not by_mountain.has(mountain_id):
 		return null
 
 	var best: HistoryEntry = null
 
 	for entry in by_mountain[mountain_id]:
-		if entry.outcome != GameEnums.ResolutionType.CLEAN_RETURN:
+		if entry.outcome != GameEnums.ResolutionType.CLEAN_RETURN or entry.ground_shape != TerrainService.GROUND_SHAPE:
 			continue
 
 		if best == null or entry.duration < best.duration:

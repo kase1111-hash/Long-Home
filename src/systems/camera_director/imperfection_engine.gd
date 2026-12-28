@@ -384,12 +384,11 @@ func _execute_imperfection(type: ImperfectionType, magnitude: float) -> void:
 			drone_service.hesitate(magnitude)
 
 		ImperfectionType.OVERCORRECT:
-			# Overshoot then correct
+			# Goes a little too far, then corrects
 			if drone_service.drone_camera:
-				var original_smooth = drone_service.drone_camera.rotation_smoothing
-				drone_service.drone_camera.rotation_smoothing = 6.0  # Faster
-				await get_tree().create_timer(magnitude).timeout
-				drone_service.drone_camera.rotation_smoothing = original_smooth
+				drone_service.drone_camera.add_framing_offset(
+					Vector2.from_angle(randf_range(0.0, TAU)) * magnitude * 0.5
+				)
 
 		ImperfectionType.REFRAME:
 			# Small adjustment

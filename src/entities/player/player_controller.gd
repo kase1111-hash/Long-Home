@@ -54,12 +54,44 @@ const CRAMPONS_OFF_FOR_SKIS := 3.0
 ## Fiddling with gear on a steep slope takes longer
 const STEEP_GEAR_FACTOR := 1.5
 
+## Getting up after a slide, a fall or a crash with less than this much room to a
+## tree or a rock (metres), the climber first moves clear of it: to the nearest
+## free ground within reach, at a shuffle (m/s)
+const CLEAR_ROOM := 0.1
+const CLEAR_REACH := 1.0
+const CLEAR_SPEED := 0.9
+## What is lower than this (metres) is stood on, not beside
+const CLEAR_ABOVE := 0.45
+## A tree or a rock touched counts as within reach for so long (seconds)
+const TOUCH_LASTS := 1.5
+## Whoever is pushed back has a rock to thank for it that is this near (metres)
+const CORNER_WITHIN := 0.03
+
+## Whoever has come to rest after a slide or a fall has found a hold there: they
+## do not go down again before they have moved this far from it (metres)
+const REST_WITHIN := 0.5
+
+## However hurt or tired, whoever wants to get on drags themselves along at this
+## pace (m/s): slower than this, a slope would hold them where they are
+const CRAWL_SPEED := 0.15
+
 ## Steepest slope that still counts as floor for the character body
 const FLOOR_MAX_SLOPE := 60.0
 
 ## Floor snap while walking, and while a slide or skis own the motion
 const WALK_SNAP_LENGTH := 0.3
 const MOTOR_SNAP_LENGTH := 0.6
+## A lip lets go of skis and board that come to its edge faster than LIP_SPEED
+## (m/s); a body that slides keeps to the snow. It is one where the ground
+## LIP_AHEAD metres on lies LIP_STEP metres lower than the slope as a whole falls
+## away by (measured from LIP_REACH metres behind to as far in front): more than a
+## drift or a roll of snow does.
+const LIP_SPEED := 6.0
+const LIP_AHEAD := 2.2
+const LIP_STEP := 1.1
+const LIP_REACH := 11.0
+## Off a lip one may be in the air so long (seconds) before it is a fall
+const LIP_AIR_TIME := 1.4
 
 ## Airborne time and sink rate that turn a hop into a fall
 const FALL_START_TIME := 0.35
@@ -97,6 +129,22 @@ const HOP_EVENING := 8.0
 ## Seconds incapacitated before rescuers carry the climber down
 const RESCUE_DELAY := 5.0
 
+## Pushing without moving for this long (seconds), a body may be held fast
+const BLOCKED_AFTER := 0.1
+## Whoever pushes on beside a rock for this long (seconds) and gets no further than
+## this share of the way treads on the spot
+const TREADING_AFTER := 0.6
+const TREADING_SHARE := 0.2
+## Without ground under the feet and within this distance (metres) for this long
+## (seconds), a body hangs on the corner of a rock
+const HELD_UP_WITHIN := 0.1
+const HELD_UP_AFTER := 0.3
+## Nobody rises further than this (metres) in one tick beyond their own speed
+const THROWN_UP := 0.15
+
+## Feet deeper than this under the surface (metres) have gone through it
+const GROUND_SUNK := 0.1
+
 ## Same diegetic message is not repeated within this many seconds
 const MESSAGE_REPEAT_GAP := 4.0
 
@@ -105,7 +153,7 @@ const MESSAGE_REPEAT_GAP := 4.0
 # =============================================================================
 
 @export_group("Movement")
-@export var base_walk_speed: float = 2.4
+@export var base_walk_speed: float = 3.2
 @export var base_run_speed: float = 4.0
 @export var downclimb_speed: float = 1.0
 @export var traverse_speed: float = 1.2
@@ -166,6 +214,9 @@ var is_grounded: bool = true
 ## Seconds since the climber last had ground under them
 var air_time: float = 0.0
 
+## In the air off a lip, or just about to be
+var _left_a_lip: bool = false
+
 ## Current stability value (0-1)
 var stability: float = 1.0
 
@@ -201,6 +252,26 @@ var _even_height: float = 0.0
 var _slide_system: SlideSystem
 var _incapacitated_time: float = 0.0
 var _fall_still_time: float = 0.0
+
+## Where the climber last came to rest after a slide or a fall (INF: not there any more)
+var _rest_place: Vector3 = Vector3.INF
+## Where they are moving clear of a rock to (INF: nowhere)
+var _clear_place: Vector3 = Vector3.INF
+var _clear_time: float = 0.0
+## Held fast there, so that only setting the body down step by step gets it out
+var _clear_jammed: bool = false
+var _blocked_time: float = 0.0
+## Pushing on beside a rock: for how long, from where, and how far that should have led
+var _push_time: float = 0.0
+var _push_from: Vector3 = Vector3.ZERO
+var _push_way: Vector3 = Vector3.ZERO
+## Hanging on the corner of a rock: for how long, and where
+var _held_up_time: float = 0.0
+var _held_up_at: Vector3 = Vector3.ZERO
+var _room_shape: CapsuleShape3D = null
+## Seconds since the climber last touched a tree or a rock
+var _touched_ago: float = INF
+var _touched_normal: Vector3 = Vector3.UP
 
 ## Seconds before another tree or boulder can hurt (one impact per collision)
 var _obstacle_cooldown: float = 0.0
@@ -348,8 +419,9 @@ func _apply_physics(delta: float) -> void:
 		is_grounded = true
 		air_time = 0.0
 		return
+	var clearing := _clear_place != Vector3.INF and _walk_clear(delta)
 
-	var clinging := is_clinging()
+	var clinging := is_clinging() or clearing
 	var motor := is_motor_driven()
 	var on_floor_before := is_on_floor()
 
@@ -366,10 +438,30 @@ func _apply_physics(delta: float) -> void:
 			velocity.z *= max(0, 1.0 - friction_force)
 
 	floor_snap_length = MOTOR_SNAP_LENGTH if motor else WALK_SNAP_LENGTH
+	if current_state == GameEnums.PlayerMovementState.SKIING and is_at_a_lip():
+		floor_snap_length = 0.0
+		_left_a_lip = true
+	# In the groove between a rock and a steep face the only way on leads up it
+	floor_block_on_wall = not clinging
 
 	_keep_off_the_edge()
 	var pre_velocity := velocity
+	var before := global_position
+	# Being set down clear of a rock, the body is not pushed back by it
+	var solid := collision_mask
+	if clearing and _clear_jammed:
+		collision_mask = 0
 	move_and_slide()
+	collision_mask = solid
+	var moved := global_position - before
+	_note_touched(pre_velocity * delta, moved, delta)
+	if is_against_something() and moved.y > velocity.length() * delta + THROWN_UP:
+		# The physics throws a body off a corner of a rock that has got into it. It
+		# goes that way, but no faster than one steps clear
+		global_position = before + moved.limit_length(CLEAR_SPEED * delta)
+	_check_held_up(pre_velocity, delta)
+	_check_jammed(pre_velocity, delta)
+	_check_treading(pre_velocity, delta)
 	_recover_from_ground_underside(pre_velocity)
 	_obstacle_cooldown = maxf(0.0, _obstacle_cooldown - delta)
 	_check_obstacle_impacts(pre_velocity)
@@ -386,6 +478,8 @@ func _apply_physics(delta: float) -> void:
 		if touched_down or settled_fall:
 			_on_landed(pre_velocity)
 		air_time = 0.0
+		if is_on_floor() and floor_snap_length > 0.0:
+			_left_a_lip = false
 	else:
 		air_time += delta
 		_check_fall_start()
@@ -410,6 +504,11 @@ func _update_tracking(delta: float) -> void:
 		_last_position_initialized = true
 	last_position = global_position
 	_leave_out_hops(delta)
+	if _rest_place != Vector3.INF:
+		if _clear_place != Vector3.INF:
+			_rest_place = global_position
+		elif global_position.distance_to(_rest_place) > REST_WITHIN:
+			_rest_place = Vector3.INF
 
 	# Update state time
 	state_time += delta
@@ -572,8 +671,10 @@ func _keep_off_the_edge() -> void:
 	kept.z = clampf(motion.z, minf((low.z + EDGE_ROOM - global_position.z) * EDGE_EASE, 0.0), maxf((high.z - EDGE_ROOM - global_position.z) * EDGE_EASE, 0.0))
 	if kept == motion:
 		return
-	# It goes down no faster than the rest of its speed takes it along the ground
-	velocity = Vector3(kept.x, maxf(velocity.y, TractionModel.onto_slope_plane(kept, normal).y), kept.z)
+	# It goes down no faster than the rest of its speed takes it along the ground,
+	# and up no faster than it was
+	var along := TractionModel.onto_slope_plane(kept, normal, motion.length())
+	velocity = Vector3(kept.x, maxf(velocity.y, along.y), kept.z)
 	if _distance_to_edge(global_position) < EDGE_ROOM + EDGE_SEEN:
 		_say_turn_back()
 
@@ -600,18 +701,263 @@ func _distance_to_edge(at: Vector3) -> float:
 	return minf(minf(at.x - low.x, high.x - at.x), minf(at.z - low.z, high.z - at.z))
 
 
-## The terrain is a heightfield: it has no overhangs, so touching a "ceiling"
-## means a fast body slipped under the paper-thin collider for a tick. Put it
-## back on top and give back the motion the false contact took.
+## The terrain is a heightfield: it has no overhangs, so feet under its surface,
+## or touching a "ceiling" close to it, mean that the body slipped through the
+## paper-thin collider: at speed, or squeezed between the ground and something
+## lying on it. From below there is no way back. Put it on top again and give back
+## the motion the false contact took.
 func _recover_from_ground_underside(pre_velocity: Vector3) -> void:
-	if not is_on_ceiling() or terrain_service == null or not terrain_service.has_terrain_at(global_position):
+	if terrain_service == null or not terrain_service.has_terrain_at(global_position):
 		return
 	var ground := terrain_service.get_height_at(global_position)
-	if global_position.y > ground + 0.5:
+	if global_position.y < ground - GROUND_SUNK:
+		global_position.y = movement.get_contact_height(global_position) + 0.05
+	elif is_on_ceiling() and global_position.y < ground + 0.5 and not is_against_something():
+		global_position.y = maxf(global_position.y, ground + 0.05)
+	else:
 		return
-	global_position.y = maxf(global_position.y, ground + 0.05)
 	var normal := current_cell.normal if current_cell else Vector3.UP
-	velocity = pre_velocity - normal * minf(pre_velocity.dot(normal), 0.0)
+	velocity = pre_velocity
+	# (a fall still has its landing to come)
+	if current_state != GameEnums.PlayerMovementState.FALLING:
+		velocity -= normal * minf(pre_velocity.dot(normal), 0.0)
+
+
+# =============================================================================
+# GETTING UP BESIDE SOMETHING
+# =============================================================================
+
+## Has the climber come to rest here after a slide or a fall, and not moved away
+## since? What stopped them still holds them
+func is_at_rest_place() -> bool:
+	return _rest_place != Vector3.INF
+
+
+## Move away from a tree or a rock the body lies against, if there is free ground
+## near by. The climber shuffles there over the next moments (jammed: held fast, see
+## _check_jammed; wanted: a level heading, and nowhere back from it)
+func step_clear(jammed: bool = false, wanted: Vector3 = Vector3.ZERO) -> void:
+	if terrain_service == null or held_by != null or not is_inside_tree():
+		return
+	if not jammed and _has_room_at(global_position):
+		return
+	_clear_jammed = jammed
+	for ring in range(1, 7):
+		var away := CLEAR_REACH * float(ring) / 6.0
+		var best := -INF
+		for i in range(12):
+			var way := Vector3.FORWARD.rotated(Vector3.UP, TAU * float(i) / 12.0)
+			var place := global_position + way * away
+			if way.dot(wanted) < 0.0 or not _is_free_ground(place, away):
+				continue
+			# Level or a little uphill rather than down past it
+			var downhill := current_cell.slope_direction if current_cell != null else Vector3.ZERO
+			var worth := -absf(way.dot(downhill)) - maxf(way.dot(downhill), 0.0) + 3.0 * way.dot(wanted)
+			if worth > best:
+				best = worth
+				_clear_place = place
+				_clear_place.y = movement.get_contact_height(place) + 0.05
+		if best > -INF:
+			_clear_time = away / CLEAR_SPEED + 0.4
+			return
+
+
+func _is_free_ground(place: Vector3, away: float) -> bool:
+	var cell := terrain_service.get_cell_at(place)
+	if cell == null or not terrain_service.has_terrain_at(place) or cell.slope_angle >= FLOOR_MAX_SLOPE:
+		return false
+	var height := terrain_service.get_height_at(place)
+	if absf(height - terrain_service.get_height_at(global_position)) > away * 1.2 + 0.1:
+		return false
+	if _distance_to_edge(place) < EDGE_ROOM:
+		return false
+	place.y = movement.get_contact_height(place)
+	if not _has_room_at(place) or _overlaps(collision_shape.shape, place + collision_shape.position):
+		return false
+	# (not to the other side of what is in the way)
+	return has_room_towards(place - global_position, away)
+
+
+## Has the climber touched a tree or a rock in the last moments?
+func is_against_something() -> bool:
+	return _touched_ago < TOUCH_LASTS
+
+
+## A level heading that leads into the tree or rock touched is turned to go along
+## its side, so that whoever climbs against it steps round it
+func past_what_is_touched(heading: Vector3) -> Vector3:
+	var side := Vector3(_touched_normal.x, 0.0, _touched_normal.z).normalized()
+	var into := heading.dot(side)
+	if not is_against_something() or into >= 0.0:
+		return heading
+	var past := heading - side * into
+	return past.normalized() if past.length() > 0.1 else heading
+
+
+## The body was to move by one step and moved by another: was that a tree or a rock?
+func _note_touched(asked: Vector3, moved: Vector3, delta: float) -> void:
+	_touched_ago += delta
+	for i in range(get_slide_collision_count()):
+		var touch := get_slide_collision(i)
+		if touch.get_collider_shape() is TerrainScatter.ScatterObject:
+			_touched_ago = 0.0
+			_touched_normal = touch.get_normal()
+			return
+	# The corner of a rock can push the body back without counting as a collision
+	asked.y = 0.0
+	if asked.length() < 0.05 * delta or moved.dot(asked) > TREADING_SHARE * asked.length_squared():
+		return
+	var query := _body_query(collision_shape.shape, collision_shape.global_position)
+	query.margin = CORNER_WITHIN
+	var corner := get_world_3d().direct_space_state.get_rest_info(query)
+	if not corner.is_empty():
+		_touched_ago = 0.0
+		_touched_normal = corner["normal"]
+
+
+## Is there room for the body and a little more between trees and rocks here?
+func _has_room_at(place: Vector3) -> bool:
+	var body := collision_shape.shape as CapsuleShape3D
+	if body == null:
+		return true
+	if _room_shape == null:
+		_room_shape = CapsuleShape3D.new()
+		_room_shape.radius = body.radius + CLEAR_ROOM
+		_room_shape.height = body.height - CLEAR_ABOVE
+	return not _overlaps(_room_shape, place + Vector3.UP * (CLEAR_ABOVE + 0.5 * _room_shape.height))
+
+
+## Is the way free of trees and rocks for so many metres from the climber?
+func has_room_towards(way: Vector3, metres: float) -> bool:
+	way.y = 0.0
+	way = way.normalized() * metres
+	if not is_inside_tree():
+		return true
+	if terrain_service != null:
+		way.y = terrain_service.get_height_at(global_position + way) - terrain_service.get_height_at(global_position)
+	for height: float in [CLEAR_ABOVE, 1.1]:
+		var from := global_position + Vector3.UP * height
+		var query := PhysicsRayQueryParameters3D.create(from, from + way, TerrainScatter.OBSTACLE_LAYER, [get_rid()])
+		if not get_world_3d().direct_space_state.intersect_ray(query).is_empty():
+			return false
+	return true
+
+
+## Walk clear of a rock: the velocity for this tick. False once there, or after a
+## while, if something is in the way
+func _walk_clear(delta: float) -> bool:
+	var left := Vector3(_clear_place.x - global_position.x, 0.0, _clear_place.z - global_position.z)
+	_clear_time -= delta
+	if _clear_time <= 0.0 and not _clear_jammed and _is_inside_something():
+		# Set down in the middle of a rock, there is no walking out of it
+		_clear_jammed = true
+		_clear_time = left.length() / CLEAR_SPEED + 0.4
+	if left.length() < 0.02 or _clear_time <= 0.0:
+		_clear_place = Vector3.INF
+		return false
+	if _clear_jammed:
+		var next := global_position + left.limit_length(CLEAR_SPEED * delta)
+		var height := move_toward(next.y, movement.get_contact_height(next) + 0.03, CLEAR_SPEED * delta)
+		# (over the top of a low rock rather than down into it)
+		if height > next.y or not _overlaps(collision_shape.shape, next + collision_shape.position):
+			next.y = height
+		global_position = next
+		velocity = Vector3.ZERO
+		return true
+	velocity = movement.along_surface(left.normalized(), minf(CLEAR_SPEED, left.length() / delta), delta)
+	return true
+
+
+## Squeezed in between the ground and the edge of a rock, the body is pushed both
+## ways at once and the physics lets it go nowhere, not even upwards. Whoever pushes
+## there is moved clear of it
+func _check_jammed(asked: Vector3, delta: float) -> void:
+	if _clear_jammed and _clear_place != Vector3.INF:
+		return
+	if asked.length() < 0.2 or get_real_velocity().length() > 0.01:
+		_blocked_time = 0.0
+		return
+	_blocked_time += delta
+	if _blocked_time < BLOCKED_AFTER:
+		return
+	_blocked_time = 0.0
+	for way: Vector3 in [Vector3.UP, Vector3.LEFT, Vector3.RIGHT, Vector3.FORWARD, Vector3.BACK]:
+		var hit := KinematicCollision3D.new()
+		if not test_move(global_transform, way * 0.05, hit, safe_margin) or hit.get_travel().length() > 0.002:
+			return
+	step_clear(true)
+
+
+## Between the edge of a rock and the slope the body can be handed back and forth
+## without getting anywhere, or be held by a corner that is easily stepped round.
+## Whoever pushes on there is moved on that way, if there is free ground
+func _check_treading(asked: Vector3, delta: float) -> void:
+	asked.y = 0.0
+	if _clear_place != Vector3.INF or not is_against_something() or asked.length() < 0.05 \
+			or not input_handler.has_active_input() or not current_state in [
+				GameEnums.PlayerMovementState.WALKING,
+				GameEnums.PlayerMovementState.DOWNCLIMBING,
+				GameEnums.PlayerMovementState.SKIING,
+			]:
+		_push_time = 0.0
+		return
+	if _push_time <= 0.0:
+		_push_from = global_position
+		_push_way = -asked * delta
+	_push_time += delta
+	_push_way += asked * delta
+	if _push_time < TREADING_AFTER:
+		return
+	_push_time = 0.0
+	if _push_from.distance_to(global_position) > TREADING_SHARE * _push_way.length():
+		return
+	step_clear(true, _push_way.normalized())
+
+
+## A body held up by the corner of a rock, with nothing under it flat enough to be
+## floor, gathers no speed: it would count as a fall from a great height. After a
+## moment it is set down beside the rock
+func _check_held_up(pre_velocity: Vector3, delta: float) -> void:
+	if is_on_floor() or is_clinging() or _touched_ago > BLOCKED_AFTER or _clear_place != Vector3.INF:
+		_held_up_time = 0.0
+		return
+	if velocity.y < 0.0 and get_real_velocity().y > 0.5 * velocity.y:
+		velocity.y = minf(velocity.y + gravity * delta, 0.0)
+	if _held_up_time <= 0.0 or _held_up_at.distance_to(global_position) > HELD_UP_WITHIN:
+		_held_up_time = 0.0
+		_held_up_at = global_position
+	_held_up_time += delta
+	if _held_up_time < HELD_UP_AFTER:
+		return
+	_held_up_time = 0.0
+	if current_state == GameEnums.PlayerMovementState.FALLING:
+		_on_landed(pre_velocity)
+	step_clear(true)
+
+
+## Does the body stick in a tree or a rock, rather than touch it?
+func _is_inside_something() -> bool:
+	var body := collision_shape.shape as CapsuleShape3D
+	if body == null:
+		return false
+	var core := CapsuleShape3D.new()
+	core.radius = body.radius * 0.7
+	core.height = body.height * 0.8
+	return _overlaps(core, collision_shape.global_position)
+
+
+func _overlaps(shape: Shape3D, middle: Vector3) -> bool:
+	return not get_world_3d().direct_space_state.intersect_shape(_body_query(shape, middle), 1).is_empty()
+
+
+## What asks the physics for the trees and rocks a shape is in
+func _body_query(shape: Shape3D, middle: Vector3) -> PhysicsShapeQueryParameters3D:
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = shape
+	query.transform = Transform3D(Basis.IDENTITY, middle)
+	query.collision_mask = TerrainScatter.OBSTACLE_LAYER
+	query.exclude = [get_rid()]
+	return query
 
 
 # =============================================================================
@@ -633,7 +979,7 @@ func _check_fall_start() -> void:
 	match current_state:
 		GameEnums.PlayerMovementState.SKIING:
 			# Air is part of skiing; only a real drop is a fall
-			min_time = 1.0
+			min_time = LIP_AIR_TIME if _left_a_lip else 1.0
 			min_sink = -9.0
 		GameEnums.PlayerMovementState.SLIDING:
 			min_time = 0.5
@@ -644,9 +990,19 @@ func _check_fall_start() -> void:
 
 
 func _on_landed(pre_velocity: Vector3) -> void:
-	var normal := get_floor_normal() if is_on_floor() else Vector3.UP
+	var normal := Vector3.UP
+	if is_on_floor():
+		normal = get_floor_normal()
+	elif is_motor_driven() and terrain_service != null:
+		# Skis, board and a slide touch down a hand's breadth before the body does. How
+		# hard is told by the slope they come down on: going down with it is no blow
+		normal = terrain_service.get_normal_at(global_position)
 	var impact := maxf(0.0, -pre_velocity.dot(normal))
 	var surface := current_cell.surface_type if current_cell else GameEnums.SurfaceType.ROCK_DRY
+	var crevasses := ServiceLocator.get_service("CrevasseSystem") as CrevasseSystem
+	if crevasses != null and crevasses.is_on_a_fallen_bridge():
+		# (the cell is wider than the slot: it can read as the ice of the wall)
+		surface = GameEnums.SurfaceType.SNOW_SOFT
 	var cushioned := impact / TractionModel.landing_softness(surface)
 	landed.emit(cushioned)
 
@@ -700,6 +1056,8 @@ func _settle_after_landing(tangential_speed: float) -> void:
 		change_state(GameEnums.PlayerMovementState.SKIING)
 	elif slope > body_hold and (tangential_speed > 1.5 or (slope > body_hold + 5.0 and not is_at_the_edge())) and not is_in_crevasse():
 		start_slide(true, "tumble_after_fall")
+	elif is_on_skis():
+		change_state(GameEnums.PlayerMovementState.SKIING)
 	elif slope > DOWNCLIMB_ENTER_SLOPE:
 		change_state(GameEnums.PlayerMovementState.DOWNCLIMBING)
 	else:
@@ -774,6 +1132,12 @@ func reset_for_new_run() -> void:
 	smooth_velocity = Vector3.ZERO
 	last_position = global_position
 	_last_position_initialized = false
+	_rest_place = Vector3.INF
+	_clear_place = Vector3.INF
+	_touched_ago = INF
+	_blocked_time = 0.0
+	_push_time = 0.0
+	_held_up_time = 0.0
 	state_time = 0.0
 	stability = 1.0
 	grip_margin = 1.0
@@ -831,9 +1195,29 @@ func change_state(new_state: GameEnums.PlayerMovementState) -> void:
 	state_time = 0.0
 
 	state_machine.transition_to(new_state)
+	_note_rest(old_state, new_state)
 
 	state_changed.emit(old_state, new_state)
 	EventBus.player_movement_changed.emit(old_state, new_state)
+
+
+## Off their feet and up again (or hanging on the axe): the climber has a hold here,
+## and moves clear of what stopped them
+func _note_rest(old_state: GameEnums.PlayerMovementState, new_state: GameEnums.PlayerMovementState) -> void:
+	var upright := new_state in [
+		GameEnums.PlayerMovementState.STANDING,
+		GameEnums.PlayerMovementState.WALKING,
+		GameEnums.PlayerMovementState.DOWNCLIMBING,
+		GameEnums.PlayerMovementState.TRAVERSING,
+		GameEnums.PlayerMovementState.SKIING,
+		GameEnums.PlayerMovementState.ARRESTED,
+		GameEnums.PlayerMovementState.RESTING,
+	]
+	if not upright:
+		_clear_place = Vector3.INF
+	elif old_state in [GameEnums.PlayerMovementState.SLIDING, GameEnums.PlayerMovementState.FALLING]:
+		_rest_place = global_position
+		step_clear()
 
 
 ## Check if a state transition is valid
@@ -925,6 +1309,22 @@ func _set_gear_state(state: GearState) -> void:
 		start = GameEnums.Footwear.CRAMPONS
 	if start != footwear:
 		_set_footwear(start)
+
+
+## Riding fast over the edge of a lip, where the ground falls away from skis and board
+func is_at_a_lip() -> bool:
+	var along := Vector3(velocity.x, 0.0, velocity.z)
+	var speed := along.length()
+	if speed < LIP_SPEED or not is_on_skis() or terrain_service == null:
+		return false
+	along /= speed
+	var here := terrain_service.get_height_at(global_position)
+	var step := here - terrain_service.get_height_at(global_position + along * LIP_AHEAD)
+	if step < LIP_STEP:
+		return false
+	var behind := terrain_service.get_height_at(global_position - along * LIP_REACH)
+	var before := terrain_service.get_height_at(global_position + along * LIP_REACH)
+	return step - (behind - before) * LIP_AHEAD / (2.0 * LIP_REACH) > LIP_STEP
 
 
 func is_on_skis() -> bool:
@@ -1156,6 +1556,13 @@ func get_current_speed() -> float:
 	speed *= lerpf(0.55, 1.0, clampf(stability, 0.0, 1.0))
 
 	return speed
+
+
+## A pace (m/s) that injuries and tiredness have slowed down, but to no less than a
+## crawl, or than what it was without them if that was less
+func at_least_a_crawl(pace: float) -> float:
+	var left := body_state.get_movement_modifier() if body_state != null else 1.0
+	return maxf(pace, minf(pace / left, CRAWL_SPEED))
 
 
 ## Get the direction the player is facing

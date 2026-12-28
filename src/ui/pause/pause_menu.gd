@@ -41,6 +41,9 @@ var run_context: RunContext
 ## Time spent paused (for stats)
 var pause_start_time: float = 0.0
 
+## The button a screen was opened with: the focus is back on it afterwards
+var _left_on: Button
+
 ## Total time paused this run
 var total_pause_time: float = 0.0
 
@@ -63,6 +66,8 @@ var abandon_button: Button
 var save_quit_button: Button
 var save_quit_note: Label
 var confirm_dialog: Control
+var cancel_button: Button
+var confirm_button: Button
 
 # =============================================================================
 # LIFECYCLE
@@ -160,6 +165,8 @@ func _build_ui() -> void:
 	# There is no OBS to talk to from a page
 	streaming_button.visible = not OS.has_feature("web")
 	_update_streaming_button()
+	for opener: Button in [map_button, self_check_button, settings_button, streaming_button]:
+		opener.pressed.connect(func() -> void: _left_on = opener)
 
 	# Spacer before the two ways of leaving
 	var spacer := Control.new()
@@ -292,18 +299,20 @@ func _create_confirm_dialog() -> void:
 	buttons.add_theme_constant_override("separation", 20)
 	vbox.add_child(buttons)
 
-	var cancel := Button.new()
-	cancel.text = "Cancel"
-	cancel.custom_minimum_size = Vector2(100, 40)
-	cancel.pressed.connect(_on_confirm_cancel)
-	buttons.add_child(cancel)
+	cancel_button = Button.new()
+	cancel_button.name = "CancelButton"
+	cancel_button.text = "Cancel"
+	cancel_button.custom_minimum_size = Vector2(100, 40)
+	cancel_button.pressed.connect(_on_confirm_cancel)
+	buttons.add_child(cancel_button)
 
-	var confirm := Button.new()
-	confirm.text = "Abandon"
-	confirm.custom_minimum_size = Vector2(100, 40)
-	confirm.add_theme_color_override("font_color", Color(0.9, 0.4, 0.3))
-	confirm.pressed.connect(_on_confirm_abandon)
-	buttons.add_child(confirm)
+	confirm_button = Button.new()
+	confirm_button.name = "ConfirmButton"
+	confirm_button.text = "Abandon"
+	confirm_button.custom_minimum_size = Vector2(100, 40)
+	confirm_button.add_theme_color_override("font_color", Color(0.9, 0.4, 0.3))
+	confirm_button.pressed.connect(_on_confirm_abandon)
+	buttons.add_child(confirm_button)
 
 
 # =============================================================================
@@ -334,10 +343,11 @@ func _update_status() -> void:
 	_add_status_row(grid, "Elevation", "%.0fm" % run_context.current_elevation)
 
 	# Descent progress
-	var descent := run_context.start_elevation - run_context.current_elevation
-	var total := run_context.start_elevation - run_context.target_elevation
-	var percent := (descent / maxf(1.0, total)) * 100.0
-	_add_status_row(grid, "Progress", "%.0f%%" % percent)
+	var share := run_context.get_descent_progress()
+	var terrain := ServiceLocator.get_service("TerrainService") as TerrainService
+	if run_context.phase == GameEnums.RunPhase.ASCENT and terrain != null:
+		share = HighCamp.share_climbed(run_context, terrain)
+	_add_status_row(grid, "Progress", "%.0f%%" % (share * 100.0))
 
 	# Weather
 	var weather_name: String = GameEnums.WeatherState.keys()[run_context.current_weather]
@@ -379,12 +389,16 @@ func _format_time(seconds: float) -> String:
 # SHOW/HIDE
 # =============================================================================
 
+## Bring the menu up: new, or again after a screen that was opened from it
 func show_menu() -> void:
+	visible = true
 	if is_showing:
+		UIFocus.take(_left_on if _left_on != null else resume_button)
 		return
 
 	is_showing = true
-	visible = true
+	confirm_dialog.visible = false
+	_left_on = null
 	pause_start_time = Time.get_ticks_msec() / 1000.0
 
 	run_context = GameStateManager.get_current_run()
@@ -404,6 +418,8 @@ func hide_menu() -> void:
 		return
 
 	is_showing = false
+	# (while it fades, another press of the same button is not for the menu)
+	UIFocus.leave(self)
 	total_pause_time += (Time.get_ticks_msec() / 1000.0) - pause_start_time
 
 	# Fade out
@@ -414,16 +430,15 @@ func hide_menu() -> void:
 
 
 func _show_confirm_dialog() -> void:
-	confirm_dialog.visible = true
+	UIFocus.ask(confirm_dialog, cancel_button)
 	confirm_dialog.modulate.a = 0.0
 	var tween := create_tween()
 	tween.tween_property(confirm_dialog, "modulate:a", 1.0, 0.15)
 
 
+## Gone at once: a question that fades is still there for the next press
 func _hide_confirm_dialog() -> void:
-	var tween := create_tween()
-	tween.tween_property(confirm_dialog, "modulate:a", 0.0, 0.15)
-	tween.tween_callback(func(): confirm_dialog.visible = false)
+	confirm_dialog.visible = false
 
 
 # =============================================================================
@@ -431,6 +446,9 @@ func _hide_confirm_dialog() -> void:
 # =============================================================================
 
 func _on_resume_pressed() -> void:
+	# (not a second time while the menu fades: that would pause again)
+	if not is_showing:
+		return
 	resume_pressed.emit()
 	hide_menu()
 	GameStateManager.toggle_pause()
@@ -502,6 +520,7 @@ func set_save_quit_blocked(reason: String, note: String = "") -> void:
 
 func _on_confirm_cancel() -> void:
 	_hide_confirm_dialog()
+	UIFocus.take(abandon_button)
 
 
 func _on_confirm_abandon() -> void:
@@ -520,15 +539,15 @@ func _on_confirm_abandon() -> void:
 # =============================================================================
 
 func _input(event: InputEvent) -> void:
-	if not visible:
+	if not visible or not is_showing:
 		return
 
 	# Cancel (Esc, or B on a gamepad) and the pause control itself (Esc, or
 	# Start) both go back to the descent. (The game's own pause handling is
 	# asleep while the tree is paused, so the menu listens for it.)
-	if event.is_action_pressed("ui_cancel") or event.is_action_pressed("pause"):
+	if UIFocus.is_back(event):
 		if confirm_dialog.visible:
-			_hide_confirm_dialog()
+			_on_confirm_cancel()
 		else:
 			_on_resume_pressed()
 		get_viewport().set_input_as_handled()

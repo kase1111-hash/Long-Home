@@ -35,7 +35,7 @@ const FOLLOWING := Color(1.0, 1.0, 1.0, 0.7)
 const BINDING_HELP := "To change a control, press its button here, then the key or gamepad button to use. If another action had it, the two change places."
 
 ## What is not rebound: the sticks, the mouse, and the menus
-const FIXED_CONTROLS_NOTE := "Looking is the mouse or the right stick; the left stick moves as well as the move keys. In menus: arrows or the D-pad, Enter or A to choose, Esc or B to go back, LB and RB to turn the page."
+const FIXED_CONTROLS_NOTE := "Looking is the mouse or the right stick; the left stick moves as well as the move keys. In menus: arrows or the D-pad, Enter or A to choose, Esc or B to go back, LB and RB to turn the page; the right stick scrolls."
 
 const PANEL_SIZE := Vector2(900, 740)
 const LABEL_COLOR := Color(0.9, 0.88, 0.85)
@@ -98,13 +98,13 @@ func _input(event: InputEvent) -> void:
 		_listen(event)
 		return
 	# Before the pause menu and the game see it: Esc leaves this screen only
-	if event.is_action_pressed("ui_cancel"):
+	if UIFocus.is_back(event):
 		close_requested.emit()
 		get_viewport().set_input_as_handled()
 		return
 	var step := UIFocus.page_step(event)
 	if step != 0:
-		tabs.current_tab = wrapi(tabs.current_tab + step, 0, tabs.get_tab_count())
+		UIFocus.turn_page(tabs, step)
 		get_viewport().set_input_as_handled()
 
 
@@ -187,6 +187,7 @@ func _build_ui() -> void:
 	back_button.custom_minimum_size = Vector2(160, 40)
 	back_button.pressed.connect(func() -> void: close_requested.emit())
 	buttons.add_child(back_button)
+	UIFocus.link_row([reset_button, back_button])
 
 	_update_reset_button()
 
@@ -319,7 +320,7 @@ func _refresh_bindings() -> void:
 func _start_listening(action: String, device: int) -> void:
 	_listening_action = action
 	_listening_device = device
-	_binding_note.text = "%s: press the %s to use. Esc cancels." % [
+	_binding_note.text = "%s: press the %s to use. Esc cancels, or a push of the left stick." % [
 		ControlsMap.describe(action), "key" if device == ControlsMap.Device.KEYBOARD else "gamepad button"]
 	_refresh_bindings()
 
@@ -334,7 +335,7 @@ func _stop_listening(message: String = "") -> void:
 
 
 ## While an action waits for its control: take the next key or button of the
-## right device; Esc, a click or the other device calls it off
+## right device; Esc, a click, the left stick or the other device calls it off
 func _listen(event: InputEvent) -> void:
 	if event is InputEventKey:
 		var key := event as InputEventKey
@@ -356,6 +357,11 @@ func _listen(event: InputEvent) -> void:
 			_stop_listening("Left as it was.")
 			return
 		_bind(int(pad.button_index))
+	elif event is InputEventJoypadMotion:
+		# (and does not move the focus away from the button that is waiting)
+		get_viewport().set_input_as_handled()
+		if UIFocus.is_stick_push(event):
+			_stop_listening("Left as it was.")
 	elif event is InputEventMouseButton and (event as InputEventMouseButton).pressed:
 		_stop_listening("Left as it was.")
 
@@ -419,6 +425,7 @@ func _add_slider(rows: VBoxContainer, key: String, label_text: String, note: Str
 	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	slider.custom_minimum_size = Vector2(240, 0)
+	UIFocus.outline(slider)
 	# The default track is as dark as the panel: show the whole run of it
 	var track := StyleBoxFlat.new()
 	track.bg_color = Color(0.24, 0.25, 0.3)

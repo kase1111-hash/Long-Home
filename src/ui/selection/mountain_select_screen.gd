@@ -77,8 +77,10 @@ func _build_ui() -> void:
 		return
 	ui_built = true
 
-	# Clear existing content
+	# Clear existing content (freed at the end of the frame: take it out of the
+	# tree now, so that the new content gets the names it is looked up by)
 	for child in get_children():
+		remove_child(child)
 		child.queue_free()
 
 	# Main layout
@@ -145,6 +147,7 @@ func _create_header(parent: Control) -> void:
 func _create_mountain_grid(parent: Control) -> void:
 	var scroll := ScrollContainer.new()
 	scroll.name = "MountainScroll"
+	scroll.follow_focus = true
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.custom_minimum_size = Vector2(600, 0)
 	parent.add_child(scroll)
@@ -253,7 +256,7 @@ func _create_mountain_card(mountain: MountainDatabase.MountainData) -> Control:
 
 		# Descent
 		var descent := Label.new()
-		descent.text = "↓%dm" % int(mountain.total_descent)
+		descent.text = "↓%dm" % int(mountain.get_built_descent())
 		descent.add_theme_font_size_override("font_size", 12)
 		descent.add_theme_color_override("font_color", Color(0.5, 0.5, 0.55))
 		stats.add_child(descent)
@@ -415,10 +418,10 @@ func _update_detail_panel(mountain_id: String) -> void:
 	detail_content.add_child(stats_title)
 
 	_add_stat_row(detail_content, "Summit", "%dm" % int(mountain.summit_elevation))
-	_add_stat_row(detail_content, "Base", "%dm" % int(mountain.base_elevation))
-	_add_stat_row(detail_content, "Vertical", "%dm" % int(mountain.get_vertical()))
+	_add_stat_row(detail_content, "Base", "%dm" % int(mountain.summit_elevation - mountain.get_built_descent()))
+	_add_stat_row(detail_content, "Descent", "%dm over %.1f km" % [int(mountain.get_built_descent()), mountain.get_line_length() / 1000.0])
 	_add_stat_row(detail_content, "Difficulty", mountain.get_difficulty_name())
-	_add_stat_row(detail_content, "Est. Time", "%dh %dm" % [int(mountain.estimated_time) / 60, int(mountain.estimated_time) % 60])
+	_add_stat_row(detail_content, "On Foot", "about %dh %dm" % [int(mountain.estimated_time) / 60, int(mountain.estimated_time) % 60])
 
 	# Conditions
 	var cond_sep := HSeparator.new()
@@ -484,7 +487,7 @@ func _update_detail_panel(mountain_id: String) -> void:
 		detail_content.add_child(full_toggle)
 	else:
 		var locked_note := Label.new()
-		locked_note.text = "Descent only. Come down The Long Way Down and the full routes open: up from base camp, then home."
+		locked_note.text = "Descent only. Come down The Long Way Down and the full routes open: up from a high camp, then all the way home."
 		locked_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		locked_note.add_theme_font_size_override("font_size", 12)
 		locked_note.add_theme_color_override("font_color", LOCKED_COLOR)
@@ -511,10 +514,13 @@ func _update_detail_panel(mountain_id: String) -> void:
 			_add_stat_row(detail_content, "Best Score", "%d pts" % progress.best_score)
 		if progress.best_full_score > 0:
 			_add_stat_row(detail_content, "Best Full Route", "%d pts" % progress.best_full_score)
+		if not progress.get_old_map_text().is_empty():
+			_add_stat_row(detail_content, "Old Map", progress.get_old_map_text())
 		if not progress.logbook.is_empty():
 			var last: Dictionary = progress.logbook[0]
 			var route_name: String = last.get("route", "")
-			_add_stat_row(detail_content, "Last Line", "%s, %s" % [route_name if not route_name.is_empty() else "own line", last.get("grade", "?")])
+			_add_stat_row(detail_content, "Last Line", "%s, %s%s" % [route_name if not route_name.is_empty() else "own line",
+				last.get("grade", "?"), " (old map)" if last.get("old_map", false) else ""])
 
 
 func _add_stat_row(parent: Control, label_text: String, value_text: String) -> void:

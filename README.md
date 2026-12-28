@@ -59,7 +59,7 @@ As a first-person mountain survival experience, Long-Home combines realistic ter
 
 | System | Status | Description |
 |--------|--------|-------------|
-| **Terrain & World** | Complete | Procedural 640 m mountains per peak (DEM loading optional), rendered meshes + collision, slope analysis, 11 surface types, 6 terrain zones; ribs, crags, gullies and outcrops, with drawn rock, snow, ice and scree; low-poly forests, krummholz, snags, logs, boulders and talus placed from the terrain, with colliders; the range, its valley and its forests beyond the edge of the map; glaciers with icefalls, moraines and open or snow-bridged crevasses |
+| **Terrain & World** | Complete | Five procedural mountains with descents of 600 to 1350 m over 1.7 to 3.9 km of line, each a chain of stretches: couloirs, bowls, cliff bands, glaciers, gates, icy pitches, forks (DEM loading optional); rendered meshes + collision, slope analysis, 12 surface types, 6 terrain zones; ribs, crags, gullies and outcrops, with drawn rock, snow, ice and scree; low-poly forests, krummholz, snags, logs, boulders and talus placed from the terrain, with colliders; the range, its valley and its forests beyond the edge of the map; glaciers with icefalls, moraines and open or snow-bridged crevasses |
 | **Footing & Movement** | Complete | One traction model for boots, crampons, axe and hands: Tobler walking pace, grip-margin slips, slow face-in downclimbing, timed crampon changes, landing impacts; a jointed climber in the clothes and with the gear that was packed, animated for each of these movements and for how tired, cold or hurt they are |
 | **Glaciers & Crevasses** | Complete | Probing ahead with the axe, snow bridges that give way under load and warmth, falls into the slot carved into the terrain, front-pointing out or waiting for a rescue |
 | **Avalanches** | Complete | A daily snowpack and bulletin (five-level danger, avalanche problems by aspect and elevation), human-triggered and natural slabs, sluffs, wet slides and serac falls run as Voellmy flows over the terrain, crowns and debris carved in, being caught, the airbag, burial and digging out, snow pits |
@@ -73,7 +73,7 @@ As a first-person mountain survival experience, Long-Home combines realistic ter
 | **Drone Camera** | Partial | The film crew's drone flies with the climber, keeps them in sight, and can be looked through (`B`); a fatal event is watched through it. Scout drone not yet implemented |
 | **Camera Director AI** | Complete | AI filmmaker with 5 shot intent types |
 | **Fatal Event Handling** | Complete | Ethical 5-phase death sequence system |
-| **User Interface** | Complete | Minimalist UI across all game phases plus a small descent HUD and control hints; settings for sound, display, camera and controls; a Logbook of the lifetime record. Every key and gamepad button can be rebound, and the whole game, menus included, plays on a gamepad (tried with simulated input only, not yet with a controller in hand) |
+| **User Interface** | Complete | Minimalist UI across all game phases plus a small descent HUD and control hints; settings for sound, display, camera and controls; a Logbook of the lifetime record. Every key and gamepad button can be rebound, and the whole game, menus included, plays on a gamepad |
 | **Tutorial System** | Structural | Framework exists; instructor dialogue and interactions incomplete |
 | **Audio Design** | Complete | 123 synthesized sound effects (no music): wind in layers that follow its strength, breath and heartbeat that follow the climber, footsteps for every surface and footwear, sliding, skis, rope, anchors, avalanches and crevasses. Tuned by measurement, not yet by ear; recordings drop in by file name |
 | **Streaming & Replay** | Partial | A run just finished can be watched again on the mountain (three cameras, speed, a timeline, the day's moments and highlights; a run that ended in a fatal event under the spec's rules for one) and replayed on the topo map. An optional run timer with splits. OBS integration. Recordings are not kept on disk, so only the run just finished can be watched; an avalanche is not run again in a replay |
@@ -109,9 +109,9 @@ As a first-person mountain survival experience, Long-Home combines realistic ter
    - From a terminal: `godot --path .`
 
 4. Play: **New Descent** → pick a mountain → choose your kit → look at the topo map
-   (double-click to add waypoints, or just **Begin Descent** on the direct line) and choose
-   the day → walk, slide and rope your way from the summit plateau down to the lit base camp
-   beacon. **Esc** pauses; **Save and Quit** there leaves the mountain as it is, and
+   (the normal route is on it already: double-click to draw a line of your own, or just
+   **Begin Descent**) and choose the day → walk, slide and rope your way from the summit
+   plateau down to the lit base camp beacon. **Esc** pauses; **Save and Quit** there leaves the mountain as it is, and
    **Continue** on the main menu takes you back to it.
    Reaching base camp ends the run and opens the resolution and post-game analysis.
 
@@ -181,7 +181,8 @@ godot --headless --path . -s res://tests/check_scripts.gd
 # Boot headless, walk into a descent, reach base camp, land on the resolution screen
 godot --headless --audio-driver Dummy --path . -s res://tests/smoke_goal.gd
 
-# Actually walk the climber down the corridor to base camp at 4x speed (~3 min wall clock)
+# Actually walk the climber down two minutes of the way, work out the rest, and walk the last
+# 60 m to base camp (~1.5 min); `-- --whole [--mountain=long_way_down]` walks all of it (5-13 min)
 godot --headless --audio-driver Dummy --path . -s res://tests/smoke_walk.gd -- --mountain=knife_edge
 
 # The mountain physics model: footing, downclimbing, walking pace, glissade, arrest, skis
@@ -199,7 +200,23 @@ godot --headless --audio-driver Dummy --path . -s res://tests/smoke_rappel.gd --
 # Step into skis (T), run the fall line, skid to a stop, step out (add --board for the splitboard)
 godot --headless --audio-driver Dummy --path . -s res://tests/smoke_ski.gd
 
-# Trees and boulders: placement rules, clear zones, colliders, mesh overrides, anchors, map
+# Behind boulders, trees and logs, and between two: every footwear gets away, also after a crash;
+# uphill on skis and board, nobody flickers between two states on the spot (about a minute)
+godot --headless --audio-driver Dummy --path . -s res://tests/test_unstuck.gd
+
+# Rides the lips on skis (add -- --board for the splitboard): airborne where the ground says so
+godot --headless --audio-driver Dummy --path . -s res://tests/smoke_lip.gd
+
+# A plain skier at 8 m/s comes down every couloir and icy pitch of The Couloir without a fall
+# (add -- --board, --mountain=<id>, or --whole for the line from the summit to base camp)
+godot --headless --audio-driver Dummy --path . -s res://tests/smoke_line.gd
+
+# Fatigue and cold on a walk down the shortest and the longest mountain, arrival hours, weather
+# windows, achievements: all computed, no mountain is loaded (seconds)
+godot --headless --audio-driver Dummy --path . -s res://tests/test_long_walk.gd
+
+# Trees and boulders on all five mountains (about 200 s; `-- --mountain=<id>` checks one): placement
+# rules, the same chunk in any order, gates, lips, colliders, mesh overrides, anchors, map
 # symbols, and in a live descent: blocked by a boulder at walking pace, hurt by a tree at speed
 godot --headless --audio-driver Dummy --path . -s res://tests/test_scatter.gd
 
@@ -208,10 +225,23 @@ godot --headless --path . -s res://tests/test_scatter_meshes.gd
 
 # The shape of the ground on every mountain: ribs, crags, gullies, outcrops and drifts, the route
 # left as it is, no pits or steps beside it, open slopes left; the same every time
+# (`-- --mountain=<id>` checks one)
 godot --headless --audio-driver Dummy --path . -s res://tests/test_landforms.gd
 
-# The ground's look: vertex data, the shader's uniforms and texture reads, seams between chunks
+# The stretches of every mountain: the line, that no way round one is easier, lips, forks, building
+# in steps (`-- --mountain=<id>` checks one, `-- --seeds=5` tries other mountains as well)
+godot --headless --audio-driver Dummy --path . -s res://tests/test_stretches.gd
+
+# What is known of the ground: searches, and edits done in parts
 godot --headless --audio-driver Dummy --path . -s res://tests/test_ground.gd
+
+# Loading in slices, detail near the climber that comes and goes, a chunk made again is the same,
+# a day's changes taken back give the mountain of a fresh load (several minutes)
+godot --headless --audio-driver Dummy --path . -s res://tests/test_streaming.gd
+
+# How the ground is drawn and what stands under it: vertex data, the shader, seams between fine and
+# coarse ground, the colliders of the whole mountain, a ride down 3.4 km without a hole
+godot --headless --audio-driver Dummy --path . -s res://tests/test_ground_mesh.gd
 
 # Beyond the edge of the map: no gap at the rim, ground wherever one looks, the weather in it
 godot --headless --audio-driver Dummy --path . -s res://tests/test_surroundings.gd
@@ -266,10 +296,20 @@ godot --headless --audio-driver Dummy --path . -s res://tests/test_climber.gd
 # and not thrown on top of a wall beside the climber
 godot --headless --audio-driver Dummy --path . -s res://tests/test_camera.gd
 
+# The film crew's drone: a calm view in still air and in a storm, soft changes of shot, keeping
+# up with a fast skier, at rest after a fatal event
+godot --headless --audio-driver Dummy --path . -s res://tests/test_drone.gd
+
+# Every screen with a gamepad alone, and the question before a run is abandoned
+godot --headless --audio-driver Dummy --path . -s res://tests/test_controller.gd
+
 # Continue after the game has been closed: two launches, in this order (add --full-route to
 # both to save part-way up a full route). An avalanche and a fallen snow bridge are saved too
 godot --headless --audio-driver Dummy --path . -s res://tests/test_continue.gd -- --phase=save
 godot --headless --audio-driver Dummy --path . -s res://tests/test_continue.gd -- --phase=continue
+
+# Runs set aside before the mountains changed (tests/old_runs) go on, damaged ones too (~4 min)
+godot --headless --audio-driver Dummy --path . -s res://tests/test_old_runs.gd
 
 # Walk every screen with the real buttons and save a screenshot of each (needs a display;
 # xvfb-run works on a headless Linux box)
@@ -282,6 +322,11 @@ mkdir -p /tmp/tour && xvfb-run -a -s "-screen 0 1280x720x24" \
 xvfb-run -a -s "-screen 0 1280x720x24" \
   godot --path . --rendering-driver opengl3 --audio-driver Dummy \
   -s res://tests/climber_studio.gd -- --scenes=walk,downhill --out=/tmp/climber.png
+
+# Pictures of the planning, pause and replay maps (needs a display)
+mkdir -p /tmp/maps && xvfb-run -a -s "-screen 0 1280x720x24" \
+  godot --path . --rendering-driver opengl3 --audio-driver Dummy \
+  -s res://tests/map_studio.gd -- --mountain=long_way_down --out=/tmp/maps
 
 # Render the descent itself to PNGs (supports --weather=STORM, --time=18.5, --hide-ui,
 # --slide, and --gear for skiing, a downclimb, a glissade and a rappel)
@@ -335,7 +380,7 @@ A stick pushed part of the way walks slower.
 | Caught in an avalanche: pull the airbag (first seconds), then swim; as it slows, a hand up for an air pocket | `Space` | `A` |
 | Caught: fight across the flow toward its edge | push sideways | stick |
 | Buried: dig | `Space` (again and again) | `A` |
-| On skis: turn, skid to slow or stop, tuck or pole | `A`/`D`, `S`, `W` | stick |
+| On skis: turn, skid to slow or stop, tuck, pole or work uphill | `A`/`D`, `S`, `W` | stick |
 | Check Self (Body Status) | `C` | D-pad up |
 | Open Map (needs the topo map in your pack) | `M` | `Y` |
 | Look through the film crew's drone / back to your own view | `B` | `Back` |
@@ -362,10 +407,13 @@ every message that names a control, show the keys or buttons you have actually b
 whichever of keyboard and gamepad you touched last, with a PlayStation pad's own button names
 when one is plugged in.
 
-Not there: the triggers cannot be bound, there is no vibration, and two things still need a
-mouse: placing waypoints on the planning map (the guidebook's lines do not) and dragging the
-map replay's timeline. Gamepad play has been tried with simulated input, not yet with a
-controller in hand.
+Without a mouse, "Draw Route" on the planning screen gives you a pencil: the left stick or the
+D-pad moves it, `A` marks a waypoint, `X` (or Backspace) takes the last one back, `LB` / `RB` zoom and
+`B` puts it down. The strip beside the
+map moves along the mountain when it has the focus. Left and right wind the replays, and the right stick scrolls long text.
+
+Not there: the triggers cannot be bound and there is no vibration. The page round the browser build
+(its Play button among them) needs a mouse, a finger or a keyboard.
 
 ### The day you choose
 
@@ -373,15 +421,16 @@ The Plan tab of the planning screen has two choices. Neither is a difficulty set
 trade (`StartConditions.CLIMBS` and `WEATHER_WINDOWS`).
 
 - **The climb.** Pushed hard: on top at 10:00, tired and dry, with the whole day ahead. Steady:
-  12:00. Slow, with rests: 14:30, fresh, with the afternoon already going. (On a full route the
-  climb is yours to do: you leave base camp rested at 05:00.)
+  12:00. Slow, with rests: 14:30, fresh, with the afternoon already going. Those are the hours on
+  a short mountain; a longer one is set out for earlier, up to an hour and a quarter on the
+  longest. (On a full route the climb is yours to do: you leave the high camp rested at 05:00.)
 - **The weather.** Settled, changeable, a front coming in, or a storm day. Each says what the
   sky is doing on the summit and how likely it is to hold. A route brought home in a harder
   window counts for more in the logbook (x1.00, x1.05, x1.15, x1.30).
 
-The descent starts in that weather, and the day moves on from it a step at a time, one to two
-game hours at a stretch: it holds, worsens or improves, as likely as the day is settled, less
-settled in the afternoon and on a mountain whose weather turns fast. Nothing forecasts it for
+The descent starts in that weather, and the day moves on from it a step at a time, about a third
+of the way down on foot at a stretch: it holds, worsens or improves, as likely as the day is
+settled, less settled in the afternoon and on a mountain whose weather turns fast. Nothing forecasts it for
 you on the mountain; you read the sky.
 
 ### Leaving and coming back
@@ -396,6 +445,11 @@ or in a crevasse. Closing the game window on a descent keeps it the same way, un
 run is already set aside or it is a moment when saving is refused. The mountain comes back as
 you left it: where snow slid and what it left behind, snow bridges that fell in, the holes you
 probed. So does the recording of the day so far, so the replay at the end is of the whole day.
+
+A run set aside before the mountains changed is brought over: as far along on the new line, with
+the same body, pack, clock and weather. Its path, plan and replay begin there, and it sets no
+records. Best times and scores belong to the ground they were set on; older ones are kept and shown
+as "old map".
 
 ### After the run
 
@@ -422,7 +476,8 @@ filed as not returned, but nothing fatal is in it: it replays like any other.)
 travelled, with the key moments on a timeline.
 
 Only the run just finished can be watched: recordings are kept in memory (and with a run set
-aside), not in the logbook. An avalanche is not run again in a replay (the climber it carried
+aside), not in the logbook. A recording holds two hours (ten pictures a second on foot, thirty when
+it goes fast); a longer day loses every other picture of its older half, never the end. An avalanche is not run again in a replay (the climber it carried
 is), and the mountain is shown as the run left it.
 
 **The run timer** (Settings > Display, off by default) shows the time played, with your
@@ -461,28 +516,44 @@ what is on your feet against `tan(slope)` plus a little for every step's braking
   asks more than the snow and your legs can hold. Past that the skis skid, and the skid scrubs
   speed. A hockey stop works on snow but not on ice. Straight-lining a 35° slope tops out at
   about 40 m/s, so you control speed by turning. Crashes come from speed, hard skids, ice and
-  tired legs. A crash on a steep slope becomes a slide, and skis grind to a halt on rock.
+  tired legs: below 8 m/s it takes ice, a hard skid or worn out legs. A crash on a steep slope
+  becomes a slide, and skis grind to a halt on rock. `W` also works its way up a slope of up to
+  40°, slowly and at a cost to your legs: enough to get out from behind a boulder, not to climb a
+  mountain.
 - **Falls** are judged on landing from the impact speed, cushioned by the surface. A hop is
   nothing, about 3 m is a hard landing, about 6 m breaks something, and a disabling injury ends
-  the run with a rescue.
+  the run with a rescue. On skis and board and in a slide the slope counts: coming down along it is
+  soft, coming down on the flat or against a bank is not.
 
 ### Ground, trees and boulders
 
+- **The way down.** Each mountain is a chain of stretches between the summit and base camp, listed in
+  `MountainDatabase._create_stretches()`: ramps and ridges, narrow couloirs between rock walls, wide
+  bowls, cliff bands with one way through, a glacier to slalom down between crevasses, gates between
+  trees or boulders, icy pitches with gentle snow below to stop on, and forks with a short steep way
+  and a longer gentle one. No way round a hard stretch is easier than the stretch, and every couloir
+  ends in a bench where you can stop. From The Knife Edge (600 m down) to The Long Way Down (1350 m)
+  they get longer and harder.
+- **Lips.** Some rolls in the bowls are sharp enough to throw skis and a snowboard into the air, for
+  up to a second. Their landings are kept clear.
 - **The ground.** Ribs of rock, crags, gullies and rolling snow shape each mountain, and outcrops,
   wind-cleared rock and drifts lie beside the route
   (`src/systems/terrain/procedural_mountain_generator.gd`). What looks like rock, snow, ice or
   scree is just that to the boots, the axe and the skis.
-- **Trees and boulders.** Each mountain is dressed after it loads
-  (`src/systems/terrain/terrain_scatter.gd`). Conifers of six kinds stand in woods below a treeline
+- **Trees and boulders** (`src/systems/terrain/terrain_scatter.gd`). Every tree and every big block
+  of the mountain is known once it is loaded: what you see in the distance is what you come to.
+  Smaller boulders, stones and logs are laid out near the climber and cleared away behind them. Conifers of six kinds stand in woods below a treeline
   set by the mountain's climate, with logs on the forest floor, and thin into krummholz, heather
   and dead snags. Boulders lie on rock, scree and snow, from stones to blocks as big as a house,
   and pile up as talus under the cliffs. Ice towers stand in the icefalls.
-- **Clear ground.** The normal route, the summit and base camp are kept clear.
+- **Clear ground.** Nothing solid stands within 3.5 m of the normal route, and the summit, the base
+  camp and the high camp are kept clear.
 - **The range.** Beyond the edge of the map lie a valley with a lake and forests, and the peaks of
   the range (`src/systems/environment/horizon_range.gd`). They are only to look at: at the edge the
   climber is slowed down and says to turn back.
 - **Obstacles.** You walk round trunks and boulders. Sliding, skiing or falling into one at
-  speed hurts, and the faster you are, the worse it is.
+  speed hurts, and the faster you are, the worse it is. Getting up beside one, the climber moves
+  clear of it.
 - **Anchors and maps.** A sound tree or a boulder up to 4 m makes the best rappel anchor, and the
   topo maps print woodland, boulders and the biggest blocks as landmarks.
 
@@ -503,10 +574,9 @@ one, put a Mesh resource (`.tres`, `.res`, `.mesh`) or a model (`.glb`, `.gltf`,
 
 ### Glaciers and crevasses
 
-Most peaks carry a glacier in the flank beside the normal route (`glacier_field.gd`, built by
-the procedural generator; *The Knife Edge* has none). The ice flows down the fall line between
-lateral moraines and steepens into icefalls where the rock steps are. Below the equilibrium line
-it is bare ice; above it, snow lies on top.
+Most peaks carry a glacier (`glacier_field.gd`, built by the procedural generator; *The Knife Edge*
+has none). The ice flows down the fall line between lateral moraines and steepens into icefalls
+where the rock steps are. Below the equilibrium line it is bare ice; above it, snow lies on top.
 
 - **Crevasses** open where the ice stretches: rows across the icefalls, chevrons along the
   edges, and the bergschrund at the head. Open slots are cut into the terrain, several metres
@@ -523,8 +593,8 @@ it is bare ice; above it, snow lies on top.
   is no way up the ice, and after a long wait the run ends in a rescue.
 - **On paper.** The topo map shades the glacier and draws the open crevasses (not the hidden
   ones). The guidebook adds half a grade or more for a crevassed glacier, slows its book time
-  and notes "crosses the glacier (probe ahead)". The normal route keeps off the ice, and every
-  guidebook line goes round the icefalls.
+  and notes "crosses the glacier (probe ahead)". The normal route goes over the ice from its head to
+  its snout, through the openings between the crevasses and at least 5 m from any open one.
 
 ### Avalanches
 
@@ -544,18 +614,20 @@ layer is buried, and how warm the afternoon will be. The run's temperatures foll
 - **Where it can go.** Slabs release on open snow of about 30° and steeper, most readily at
   35-45°, on the aspects and elevations the problems name. Convex rolls are more sensitive, and
   dense forest anchors the snow. The snowpack also varies from slope to slope, so two slopes that
-  look the same rarely are. The normal route keeps off the start zones.
-- **Triggering.** Every step on an unstable slope loads it. A walker or a kicked step loads it
-  more than a skier, and a crash or a hard landing most of all. Slabs give warning first: a
-  *whumpf* as the snowpack collapses underfoot, or cracks shooting out from your feet. A collapse
-  can release a steep slope nearby. Natural avalanches follow the danger: none at Low, several an
-  hour at High, and wet snow in the afternoon warmth. Icefalls shed seracs. Before you arrive,
-  the last day's avalanches have already run, and their crowns and debris are there to read.
+  look the same rarely are. The normal route keeps off most of the start zones, but not all of them.
+- **Triggering.** Every metre of an unstable slope that you cross loads it, on foot or gliding;
+  standing still loads it little. A crash or a hard landing loads it most of all. Slabs give
+  warning first: a *whumpf* as the snowpack collapses underfoot, or cracks shooting out from your
+  feet. A collapse can release a steep slope nearby. Natural avalanches follow the danger: none at
+  Low, several an hour at High, and wet snow in the afternoon warmth. They start within 400 m of
+  you. Icefalls shed seracs. The last day's avalanches have already run, and their crowns and debris
+  lie along the whole route to be read.
 - **The flow.** Each avalanche runs over the real terrain under the Voellmy friction law that
   avalanche engineers use. Small ones stop sooner, wet snow is slow, and ice blocks bounce. The
   snow follows gullies, spills over cliffs and picks up snow along its track. Where it stops,
   the debris is carved into the terrain as hard, lumpy snow, and the slab's bed is left firm
-  under a white crown wall. Runout angles come out at 20-35°, as avalanche atlases give them.
+  under a white crown wall. Most runout angles come out between 20° and 32°, as avalanche atlases
+  give them, and steeper where the snow falls over a cliff band.
 - **Caught.** You are carried with the snow:
   - Space in the first seconds pulls the airbag (if you carry one), and after that you swim.
   - Pushing across the flow fights toward its edge.
@@ -607,10 +679,11 @@ on the mountain itself.
 ### The full route
 
 Come down **The Long Way Down** alive and every mountain opens a *full route* (toggle it on the
-mountain select screen): an alpine start at base camp, the climb to the summit, and the way home.
-Plan both legs; lines with an abseil pitch cannot be climbed on foot. The summit is a cairn with
-prayer flags and no marker; standing on top turns you round. Walk back into camp without the
-summit and the run ends as a retreat: home safe, a fraction of the points.
+mountain select screen): an alpine start at a high camp about 600 m of line below the summit, the
+climb, and the whole way home to base camp. Plan both legs; lines with an abseil pitch cannot be climbed on foot. The summit is a cairn with
+prayer flags and no marker; standing on top turns you round. Walk back into the high camp, or down
+to base camp, without the summit and the run ends as a retreat: home safe, a fraction of the
+points.
 
 ### The climber
 
@@ -665,6 +738,7 @@ Long-Home/
 │   │   ├── service_locator.gd        # Dependency injection system
 │   │   ├── game_state_manager.gd     # Global state machine
 │   │   ├── drawn_motion.gd           # Where moving things are drawn between two physics ticks
+│   │   ├── eased_motion.gd           # Something heavy that comes to rest where it is wanted
 │   │   └── data/                     # Core data structures
 │   │       ├── run_context.gd        # Complete run state
 │   │       ├── body_state.gd         # Physical condition tracking
@@ -761,7 +835,8 @@ Long-Home/
 │                                     # test_front_end, test_continue, test_replay, test_browser,
 │                                     # test_climber, test_camera, test_landforms, test_ground,
 │                                     # test_scatter_meshes, test_surroundings, test_even_motion,
-│                                     # test_picture_quality), climber_studio
+│                                     # test_picture_quality, test_drone, test_unstuck,
+│                                     # test_controller), climber_studio
 │                                     # (pictures of the climber) and Python validators
 ├── SPEC-SHEET.md                     # Complete game specification
 ├── PROGRAMMING-ROADMAP.md            # Implementation guide
@@ -920,7 +995,7 @@ All feedback is diegetic - no numerical displays.
 - [x] Fatal event handling (5 phases)
 - [x] Planning phase with topo maps, a graded guidebook and a day plan
 - [x] Route scoring and a per-mountain logbook
-- [x] Full route (base camp to summit and back), unlocked after The Long Way Down
+- [x] Full route (high camp to the summit and down to base camp), unlocked after The Long Way Down
 - [x] Save and progression system
 - [x] OBS/streaming integration
 - [x] Replay and analysis tools
@@ -946,8 +1021,7 @@ All feedback is diegetic - no numerical displays.
 - [ ] Scout drone (diegetic easy-mode drone not yet implemented)
 - [ ] Replays of earlier runs (only the run just finished can be watched: recordings are not
       kept on disk), and the moving snow of an avalanche in a replay
-- [ ] Gamepad: triggers, vibration, waypoints on the planning map without a mouse; a pass
-      with a real controller
+- [ ] Gamepad: triggers, vibration, and the page round the browser build
 
 ### Planned
 

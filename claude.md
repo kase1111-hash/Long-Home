@@ -6,7 +6,7 @@ Long-Home is an atmospheric, narrative-driven mountaineering descent simulation 
 
 **Philosophy:** "The game is about consequence, not conquest. You don't win by reaching the summit. You win by returning intact, having made good decisions."
 
-**Status:** v0.1.0-alpha | 164 GDScript files | boots to the menu and plays end to end
+**Status:** v0.1.0-alpha | 195 GDScript files | boots to the menu and plays end to end
 (summit → base camp → resolution → post-game) with procedural terrain, sky, clouds, weather
 particles, a climber and a full set of synthesized sound effects
 
@@ -61,12 +61,15 @@ src/
 ├── systems/            # Game systems
 │   ├── descent_goal.gd # Base camp marker + run completion (win condition; retreats on a full route)
 │   ├── summit_goal.gd  # Summit cairn + full-route summit check
-│   ├── planning/       # RouteSurvey (guidebook lines), RouteMetrics (pitches, book times),
-│   │                   # AlpineGrade (F..ED, I..VI), RouteScorer (logbook scoring)
-│   ├── terrain/        # Procedural mountains and landforms, meshes/collision, analysis; terrain_ground
-│   │                   # shader + MountainPalette (each peak's rock); TerrainScatter (trees, boulders:
-│   │                   # placement, colliders) + ScatterRings (drawing) + ScatterMeshes (low-poly builders);
-│   │                   # GlacierField (glacier coverage, moraines, crevasses)
+│   ├── high_camp.gd    # Where a full route sets out from, 600 m of line below the summit
+│   ├── planning/       # RouteSurvey (guidebook lines; RouteDrawing finds them, RouteSurveyor does it
+│   │                   # while the game runs), RouteMetrics (pitches, book times; RouteMeasurement in
+│   │                   # slices), ForestMap, AlpineGrade (F..ED, I..VI), RouteScorer (logbook scoring)
+│   ├── terrain/        # The generator (mountain_plan: what lies where, mountain_ground/face/ice/landforms/
+│   │                   # outcrops/rockwork/cover); TerrainGrid + TerrainOverview (all heights, a coarse
+│   │                   # reading), TerrainLoader (loading in steps), TerrainDetail (what gets its detail
+│   │                   # next); TerrainGenerator (meshes, colliders), terrain_ground shader +
+│   │                   # MountainPalette; TerrainScatter with scatter_* (trees, boulders); GlacierField
 │   ├── glacier/        # CrevasseSystem: bridge collapse, falls into the slot, climbing out, probing
 │   ├── avalanche/      # AvalancheConditions (day + bulletin), AvalancheService, AvalancheField,
 │   │                   # AvalancheFlow (Voellmy), AvalancheSystem (triggers, caught, burial), ReductionMethod
@@ -81,11 +84,11 @@ src/
 │   ├── audio/          # SoundLibrary (ids -> files), AudioService (voices, mix), AudioFader,
 │   │                   # and the Ambient/Player/Gear/Hazard/UI managers (10 files)
 │   ├── tutorial/       # Onboarding (4 files)
-│   ├── save/           # Persistence (5 files)
+│   ├── save/           # Persistence, and runs set aside on older ground (OldGround) (6 files)
 │   ├── replay/         # Recording and playback (6 files)
 │   ├── streaming/      # OBS integration (1 file)
 │   └── web/            # BrowserHost: what a browser asks of the game (web builds only)
-├── ui/                 # User interface (24 files, incl. hud/descent_hud.gd)
+├── ui/                 # User interface (maps/: MapPane, a window on the printed map; MapStrip, all of it)
 ├── data/               # Gear and mountain databases (2 files)
 └── scenes/             # Scene management (1 file)
 assets/audio/           # Every sound effect: <folder>/<id>_<NN>.wav (+ .import); see its README
@@ -103,7 +106,7 @@ tests/                  # Godot-native checks (check_scripts, smoke_goal, ui_tou
 
 ### 19 Major Systems
 
-1. **Terrain** - Chunked loading, 11 surface types, 6 terrain zones by slope angle
+1. **Terrain** - Five mountains built from lists of stretches, loaded in slices, detail near the climber; 12 surface types, 6 terrain zones by slope angle
 2. **Sliding** - Slope-plane glissade physics, braking, physical self-arrest; control spectrum (CONTROLLED → MARGINAL → UNSTABLE → LOST)
 3. **Rope** - Anchor building/testing, doubled-rope rappels under brake-hand control, re-anchoring, rope pulls
 4. **Environment** - Day/night, 9 weather states, temperature with wind chill
@@ -152,18 +155,53 @@ DOWNCLIMBING and ARRESTED cling (no gravity, vertical follows the terrain).
 
 ### The ground and what lies beyond it (who owns what)
 
-`ProceduralMountainGenerator` lays its landforms (`Landform`: rib, crag, gully, knoll, outcrop)
-over the designed face with an RNG of its own, then wind-cleared patches and drifts. The result's
-`landforms`, `bareness` and `rubble` grids go to `TerrainService`, whose cells carry `bareness` and
-`rubble` (test for bare rock with >= 0.5: a small value only keeps ice off). `SurfaceClassifier`
-turns them into surfaces, so the look and the footing agree; `TerrainGenerator` writes them into
-the vertices (COLOR and UV) for `terrain_ground.gdshader`. Within 8 m of the corridor's line no
-height may change. When the same mountain comes out with other ground, raise
-`TerrainService.GROUND_SHAPE`: runs set aside before are then stood on the nearest good footing.
+**What a mountain is.** `MountainDatabase._create_stretches()` lists the stretches of each mountain
+from the summit down (the comment above it explains every entry); `MountainPlan` turns the list into
+the line, its steepness and what lies across the face, and `ProceduralMountainGenerator` builds it in
+passes (`begin`, `step`; `generate` for all at once). Some mountains run towards +z, some towards -z,
+some are mirrored: go by `terrain.corridor` and `procedural_result.stretches`, never by "z grows
+downhill". Within 8 m of the line no landform may change a height. `built_line` is the length of the
+built line (`TerrainService` prints it on load); time on foot, arrival and weather windows come from
+it, and `test_stretches` compares the two.
+
+**What is known when.** `TerrainGrid` holds height, first surface, `bareness` and `rubble` (test for
+bare rock with >= 0.5: a small value only keeps ice off) of every vertex, `TerrainOverview` a coarse
+reading of the whole mountain. Exact slopes, surfaces and cliff distances are worked out chunk by
+chunk (`TerrainChunk.work_on`) when somebody asks or comes near. `SurfaceClassifier.read_surfaces`
+decides the surfaces, so the look and the footing agree.
+- Ask with `read_ground(place, sample)`, `overview` or `exit_zones_in_radius`. `TerrainCell` is a
+  read-only copy made on demand: never loop over the cells of a wide area. Exact cliff distance ends at
+  about 50 m (1000 beyond); rules that look further use `overview.cliff_distance`.
+- `terrain_updated` means that the ground changed, `chunk_ready` / `chunk_dropped` only that detail
+  came or went. What is worked out once per mountain and kept goes by `fresh_serial` (every load, and
+  when a day's changes are taken back), not by `load_serial`.
+- Loading goes in slices (`start_loading`, `step_loading`; `load_terrain` for all at once), taking a
+  day's changes back too (`start_undoing`, `undo_changes`): a mountain is not loaded again for the
+  next run.
+- **`TerrainDetail`** is the one place where fine work is started: 1.5 ms a frame on the move. It asks
+  `TerrainGenerator` and `TerrainScatter` for a chunk with `detail_step(coords, budget)`, and
+  `drop_detail` takes it away. `RouteSurveyor` has what that leaves of the frame, and a turn in
+  every other frame where it leaves nothing. Before the climber is put far away call
+  `ensure_area(place, radius)`. It takes the fine work there, away from where the climber is, so
+  whoever only asks what a place is like goes by the shape of the ground instead (as `HighCamp` does).
+
+**How it is drawn.** `TerrainGenerator` makes the colliders of the whole mountain and tiles with a
+vertex every 8, 16 and 32 m at load (`mountain_step`); the 2 m and 4 m meshes of a chunk come and go. A
+tile stays drawn until its parts are ready, so there is never a hole. Surfaces are written into the
+vertices (COLOR and UV) for `terrain_ground.gdshader`.
+
+When the ground of a mountain comes out differently, raise `TerrainService.GROUND_SHAPE`: best times,
+scores, splits, remembered routes and hazards belong to it. Older ones are then shown as "old map", and
+a run set aside on older ground is brought over by `OldGround` to the same share of the way down
+(`RunContext.is_on_its_own_ground()` is false for it: no records).
 
 `HorizonRange` (built by `EnvironmentVisuals` on `terrain_loaded`) continues the rim vertex by vertex
-and reads the terrain's material, type shares and treeline. It has no colliders:
-`PlayerController._keep_off_the_edge` keeps the climber 3 m inside the map.
+and reads the terrain's material, type shares and treeline. A place in it is how far round the mountain
+(a lap) and how many metres from its edge. Land that nobody on the mountain or in the drone can see is
+left out of the mesh: if the drone may fly further out or higher, raise `EYES_BEYOND` and `EYES_ABOVE`.
+The cameras see 6000 m (player.tscn, `drone_service.gd`, `replay_stage.gd`), and `SIGHT` in
+`horizon_ground.gdshader` must agree. The land has no colliders: `PlayerController._keep_off_the_edge`
+keeps the climber 3 m inside the map.
 
 ### What a picture costs (who owns what)
 
@@ -177,17 +215,22 @@ and reads the terrain's material, type shares and treeline. It has no colliders:
 - **Brightness in the browser.** Every step there is drawn by way of a copy, with a linear curve and
   `PictureQuality.EXPOSURE`, so that is where to tune it. `EnvironmentVisuals.TONEMAP_EXPOSURE`
   counts on the desktop.
+- **Light on rock and in the air.** `EnvironmentVisuals` tells the ground and the boulders how much
+  light the snow gives back (`snow_light`; `AO` cannot do it: Forward+ takes the darker of `AO` and
+  SSAO, so nothing above 1 counts there). Compare how bright two colours are with
+  `EnvironmentVisuals.light_in`. Snow, spray or dust that is unshaded or lights itself takes its colour
+  through `EnvironmentVisuals.dim`, or it glows in the dark.
 - **Ground shaders.** Each kind of ground has its own branch in `terrain_ground.gdshader`; read
   pictures there only with `textureLod` and a level worked out before the branch, let a detail fade
   to its mean before it is skipped, and use no loops. `TerrainGenerator._make_cell_maps` makes
-  `cell_map` and `third_cell_map`; the constants that must agree are checked by `test_ground`.
+  `cell_map` and `third_cell_map`; the constants that must agree are checked by `test_ground_mesh`.
 - **The sky** goes through `MountainSky.paint`. Setting any parameter of the sky's own material makes
   Godot build the reflection again over the next frames.
 - **After a change of height** a `terrain_updated` handler uses `terrain.changed_area` and
   `changed_vertices`: with `defer_meshes` the signal comes once for each part, over several
   frames, while the heights are right at once.
-- **Every tick** nothing may walk through all the cells around: `find_nearest_exit_zone` and
-  `get_cells_in_radius` look only at what they can reach, but a wide radius is still thousands of cells.
+- **Every tick** nothing may walk through all the ground around: `find_nearest_exit_zone` and
+  `exit_zones_in_radius` look only at what they can reach.
 - The pass for the depth alone is off for the web (`project.godot`).
 
 ### Drawn between ticks (who owns what)
@@ -203,14 +246,28 @@ interpolated: it shakes the whole plume. Godot 4.2 has none of this and draws th
 
 ### Trees, boulders and run history (who owns what)
 
-`TerrainService.load_terrain` calls `TerrainScatter.rebuild` after the meshes and before
-`terrain_loaded`, so maps (`TopoMapGenerator` prints woodland/boulders) and anchors
-(`AnchorDetector.scatter_anchors`) see it. Obstacles are on physics layer 3 (`OBSTACLE_LAYER`
-= 4): the player's `collision_mask` is 5 (terrain + obstacles); camera and drone rays use 1 only,
-which blocks and séracs over 1.4 m are on too. `ScatterRings` draws the objects in rings round the
-camera and tells the foliage shader where the climber is, so that trees in between make way. When
+Every tree (`ScatterForest`, packed) and every big block (`ScatterLayout`: landmarks, gates, séracs) is
+known for the whole mountain when `terrain_loaded` comes, so maps, forest and avalanches read
+`get_tree_points()` and `get_boulder_points()` anywhere. Smaller boulders, stones, logs, tufts and all
+colliders belong to a `ScatterChunk` and exist only where the ground has its detail:
+`get_objects_near` knows them only there (`ensure_area` first). `scatter.objects` is gathered at every
+reading. Placement is seeded by mountain, step and chunk alone, so a chunk comes out the same whenever
+it is made: never place anything by asking a neighbour's detail (what a chunk adds keeps 0.65 m from
+its edge). `ScatterGround` keeps the line (3.5 m), the forks' direct lines, gates, the landings of
+lips and the high camp clear (`HighCamp.place_on` goes by the shape of the ground alone, so its place is
+known before anything grows); `ScatterRoom` keeps 1.3 m between two colliders.
+
+Obstacles are on physics layer 3 (`OBSTACLE_LAYER`
+= 4): the player's `collision_mask` is 5 (terrain + obstacles); the camera's rays use 1 only,
+which blocks and séracs over 1.4 m are on too; the drone's line of sight looks at all layers, and
+it keeps off the ground by the height map. `ScatterRings` draws the objects in rings round the
+camera and tells the foliage shader where the climber is, so that trees in between make way.
+A full mesh is handed over only as far as the ring goes, a cheap one tile by tile, and small
+blocks (`SMALL_BLOCK`) only out to where they are gone. When
 heights change (`terrain_updated`), what stands on lowered ground comes down with it: change heights
-only through `apply_height_deltas`, `edit_heights` or `restore_changes`.
+only through `apply_height_deltas`, `edit_heights` or `restore_changes`. A headless run does not
+compile shaders: after an edit of `scatter_rock.gdshader` or `scatter_foliage.gdshader` look at a
+picture or a web build.
 `PlayerController._check_obstacle_impacts` turns a fast collision into `hit_obstacle` (incident
 `obstacle_impact`, injury by speed, ski crash / slide upset). Systems announce incidents and
 decisions with `EventBus.record_incident/record_decision`; `GameStateManager` logs them into
@@ -219,22 +276,21 @@ key moments and `RouteScorer` style and abseil counts read.
 
 ### Glaciers and crevasses (who owns what)
 
-`ProceduralMountainGenerator._setup_glacier` lays a glacier beside the corridor (at least 26 m
-away, extent from `MountainDatabase.glacier_extent`; 0 = none) and plans its crevasses with its
-own RNG, so the rest of the mountain is unchanged. `_fill_heights` blends the face into the
-smooth ice surface, adds lateral moraines and cuts the open crevasses (bridged ones only sag
-0.45 m). The result's `GlacierField` (weights and moraine on the height grid, crevasses with a
-bucket index) becomes `TerrainService.glacier`. `TerrainService._classify_cell` makes glacier
-cells ICE below the ELA or steeper than 40°, snow above, scree on moraine, ICE in open slots.
-`TerrainScatter` skips glacier cells. `CrevasseSystem` (service, physics priority 10) checks
-the bridge under the climber each frame (`collapse_hazard`: strength, temperature, load); a
-collapse calls `TerrainService.carve_crevasse_section`, which lowers that stretch to a debris
-floor, re-analyses the 3x3 chunks, reclassifies and updates cliff distances locally, and
-rebuilds the chunk meshes (~65 ms). Climbing out holds the player (`PlayerController.held_by`
-skips its own physics) and moves them up the wall. Incidents `crevasse_fall` / `crevasse_slip`
-cost style; decisions `probe` and `crevasse_climbed_out` reach the post-game moments.
+`MountainIce` builds the glacier stretch of a mountain (none on The Knife Edge): the smooth ice
+surface, lateral moraines, rows of crevasses with ways through between them, and the bridges. Open
+crevasses are cut into the heights (bridged ones only sag 0.45 m). The result's `GlacierField`
+(weights and moraine on the height grid, crevasses with a bucket index) becomes
+`TerrainService.glacier`. `SurfaceClassifier` makes glacier cells ICE below the ELA or steeper than
+40°, snow above, scree on moraine, ICE in open slots. `TerrainScatter` puts nothing but séracs on
+the ice. `CrevasseSystem` (service, physics priority 10) checks the bridge under the climber each
+frame (`collapse_hazard`: strength, temperature, load); a collapse calls
+`TerrainService.carve_crevasse_section`, which lowers that stretch to a debris floor and works out
+the slopes, surfaces, cliff distances and meshes round it at once. Climbing out holds the player
+(`PlayerController.held_by` skips its own physics) and moves them up the wall. Incidents
+`crevasse_fall` / `crevasse_slip` cost style; decisions `probe` and `crevasse_climbed_out` reach the
+post-game moments.
 `RouteMetrics` and `RouteSurvey` count glacier metres (slower book pace, grade bump, cost;
-`ICEFALL_COST` keeps every line off glacier steeper than 30°).
+`ICEFALL_COST` turns every line away from glacier steeper than 30° where there is a way round).
 
 ### Avalanches (who owns what)
 
@@ -244,10 +300,14 @@ and keeps it until a run ends. `Main._on_planning_complete` puts it on
 `StartConditions.avalanche` (copied by reference in `duplicate_conditions`); a run without one
 (tests building their own conditions) has no avalanches. Quick start takes `--avalanche=N`.
 On `descent_ready`, `AvalancheSystem` sets `TemperatureSystem.base_temperature` from the day,
-builds `AvalancheField` (4 m grid: dry/wet instability, slab "pack", problem per cell, start
-and icefall cells) and runs the last day's naturals to the end (`_place_recent_avalanches`).
-Each physics tick (priority 11): human trigger hazard `TRIGGER_RATE × inst² × load`, warning
-signs (`warning`, remote triggers), naturals by danger and warmth, serac falls; flows step in
+begins `AvalancheField` (4 m grid: dry/wet instability, slab "pack", problem per cell, start
+and icefall cells). It is worked out in squares of 16 x 16 cells where it is needed: call `know(i)`
+or `know_round(place, radius)` before reading its arrays. Two of the last day's avalanches are laid
+before the start, the others on the way, out of the climber's sight (`_place_next_recent`); a test
+that measures the ground calls `finish_recent_avalanches()` first. Each physics tick (priority 11):
+human trigger hazard `(TRIGGER_PER_METRE × metres crossed + TRIGGER_STANDING × seconds) × inst² ×
+load`, warning signs (`warning`, remote triggers), naturals within `NATURAL_REACH` of the climber by
+danger and warmth, serac falls; flows step in
 1/30 s substeps. `AvalancheFlow` is pure data (parcels, Voellmy step, entrainment, deposit,
 `lost_volume` off the map, an edge apron for the unmapped valley). A finished flow becomes one
 `TerrainService.apply_height_deltas` call (vertex keys → metres: bed −depth, debris +depth),
@@ -258,7 +318,7 @@ the climber's chunk first (`flush_pending_meshes` for tests).
 never turns snow into rock. Caught: `PlayerController.held_by = AvalancheSystem`, state CAUGHT
 (travel mode ADRIFT); `_bury` → dig strokes, air timer (game minutes), deep burial →
 witnessed? transceiver? `burial_survival` → RESCUE, else `FatalEventManager.trigger_avalanche`.
-`terrain_service.modified` makes the next run reload the mountain fresh.
+`terrain_service.modified` makes the next run begin by taking the day's changes back.
 `RouteMetrics` measures avalanche terrain (30-50° open snow, aspects, runout below) and ATES;
 `ReductionMethod.evaluate(conditions, metrics)` prints the plan's check.
 
@@ -295,8 +355,15 @@ During a fatal event `PlayerAudioManager` is disabled and one-shots stopped: no 
 `RouteMetrics.measure(line, terrain, options)` is the one yardstick: it resamples a line every
 2 m, classifies pitches (walk < 30°, steep 30-35°, downclimb 35-50°, rope ground), times them
 with the movement model (Tobler, `TractionModel.downclimb_speed`, rope set-up/abseil timings,
-85% pace, x`GameEnums.TIME_SCALE`) and grades them (`AlpineGrade`). `RouteSurvey.survey(terrain)`
-builds the guidebook (cached per terrain load). `RunContext.path_modes` records how each path
+85% pace, x`GameEnums.TIME_SCALE`) and grades them (`AlpineGrade`; steep, ice and glacier metres
+count by the longest single stretch). `BASE_WALK_SPEED` must equal `PlayerController.base_walk_speed`.
+`RouteSurveyor` prints the map and draws the guidebook a little in every frame, from the moment a
+mountain is loaded: the game reads `RouteSurvey.lines(terrain)` (what is there so far) and
+`is_drawn(terrain)`; `survey(terrain)` does it all at once and is for tests and tools. A plan begins
+with the normal route (`RouteSurvey.normal_waypoints`, `TopoMapDisplay.copy_line`), and the first mark of
+the player's own starts a new line. All maps are
+`MapPane`s with one `world_to_map` / `map_to_world`; draw your own things on a `MapStrip` on its signal
+`drawn`, not `draw`. `RunContext.path_modes` records how each path
 sample was travelled (`GameStateManager` maps movement state + slide control to a travel mode);
 `RouteScorer.score_run` measures the travelled path with those modes (out-of-control ground and
 jumps earn nothing), and `Main._score_run` files it in `MountainDatabase` before `record_run`
@@ -335,6 +402,10 @@ in the 3D world; `tests/smoke_full_route.gd` asserts there is no `Label3D` on th
 - **The drone.** `DroneController.follow_subject` keeps station in the slope's frame and lifts
   until it can see the climber; `DroneService.toggle_view` (`B`) switches cameras; during a
   fatal sequence `fatal_sequence` and `let_subject_go` stop it following or hovering overhead.
+  It is taken along with the subject's evened-out way (`get_carried_velocity`) and flies only the
+  difference itself (`get_movement_input`, in m/s). Its view, lens and lean are `EasedMotion`s:
+  change where they should be, never set `fov` or the camera's basis, and use `look_at_position`
+  only when the drone was put somewhere.
 - **Controls.** `ControlsMap.ACTIONS` is the list of actions with their default key and
   gamepad button (also in `project.godot`, so they exist before anything loads); `GameSettings`
   holds the player's bindings and puts them into the `InputMap` (`ControlsMap.apply`), which
@@ -342,7 +413,8 @@ in the 3D world; `tests/smoke_full_route.gd` asserts there is no `Label3D` on th
   names a key: write `{slide_initiate}`, `{move}`, `{look}` and let `ControlsMap.fill` or
   `player.say` put in what is bound on the device last touched. `UIFocus.take(control)` gives
   a screen its starting focus; every screen Main shows needs one, or a gamepad cannot use it.
-- **The recording and the replay.** `RecordingService` records the run on its own clock
+- **The recording and the replay.** Read a recording with `frame_count()`, `get_frame(i)` (a copy)
+  and `find_frame(time)`: it is packed arrays, thinned out when it is full. `RecordingService` records the run on its own clock
   (`real_time_elapsed`), only in DESCENT and once the climber is out, and keeps the last run in
   memory. It samples after the climber's animation (`process_priority`), so that a frame holds the
   body as it was shown. `RecordingData.loss_time()` says when control was lost for good (INF for a
@@ -395,7 +467,11 @@ paused run that the page keeps, and the note before a long wait (`announce` / `d
 to the page through `window.longHome`. Browser facts it rests on:
 
 - There is one thread: while the game works, nothing is drawn. Put `announce` before anything
-  that takes over half a second. Sound survives only with stream playback and a long buffer.
+  that takes over half a second, and do it in slices: `Main._work_in_slices(work)` calls
+  `work(until_usec) -> bool` every frame until it says that it is done. What a descent begins with
+  (`HorizonRange`, `AvalancheSystem.lay_first`) is only begun by `terrain_loaded` and
+  `descent_ready` where `BrowserHost.in_slices` is set. Sound survives only with stream playback
+  and a long buffer.
 - Files under `user://` reach the browser's storage a frame later at the earliest, and a tab
   being closed has no more frames. What must survive that goes through `longHome.keepRun`.
 - No system fonts: a new symbol on a screen has to be in Godot's own font or in
@@ -403,7 +479,10 @@ to the page through `window.longHome`. Browser facts it rests on:
 - A shader is compiled when it is first drawn, which stops the game for a moment: `rehearse`
   draws every particle effect once before the descent starts, and whatever is in the group
   `draw_ahead` (join it with anything that has a material of its own and is hidden at first; what
-  makes such things later on joins too and hands over one of each with `get_drawn_later`).
+  makes such things later on joins too and hands over one of each with `get_drawn_later`). Until
+  then nothing of the world is drawn (`hide_world`). Then each new look is drawn by itself, one in
+  a picture, since every one takes about five programs. A plain ground behind the note covers all
+  that until the whole world is there. The run's clock stands still while the note is up.
 
 ## Common Commands
 
@@ -421,16 +500,23 @@ godot --path . -- --quick-start --mountain=north_face
 # Tests (run these before every commit; all need a Godot 4.2.x binary)
 godot --headless --path . -s res://tests/check_scripts.gd        # every script compiles
 godot --headless --audio-driver Dummy --path . -s res://tests/smoke_goal.gd   # menu -> descent -> base camp
-godot --headless --audio-driver Dummy --path . -s res://tests/smoke_walk.gd   # walks the corridor for real (~2 min)
+godot --headless --audio-driver Dummy --path . -s res://tests/smoke_walk.gd   # walks part of the way for real (-- --whole: all of it)
 godot --headless --path . -s res://tests/test_physics_model.gd                # traction/slide/ski numbers
 godot --headless --audio-driver Dummy --path . -s res://tests/smoke_slide.gd      # glissade, brake, arrest
 godot --headless --audio-driver Dummy --path . -s res://tests/smoke_mechanics.gd  # downclimb, crampons, landings
 godot --headless --audio-driver Dummy --path . -s res://tests/smoke_rappel.gd -- --mountain=north_face  # rope
 godot --headless --audio-driver Dummy --path . -s res://tests/smoke_ski.gd        # skis (add -- --board)
+godot --headless --audio-driver Dummy --path . -s res://tests/smoke_lip.gd           # lips, hops and banks on skis (add -- --board)
+godot --headless --audio-driver Dummy --path . -s res://tests/smoke_line.gd          # couloirs and icy pitches ridden cleanly (-- --whole, --mountain=<id>, --board)
+godot --headless --audio-driver Dummy --path . -s res://tests/test_long_walk.gd      # tiredness and cold on a whole walk, arrival, weather windows
+godot --headless --audio-driver Dummy --path . -s res://tests/test_unstuck.gd        # away from boulders, trees, logs; uphill on skis
 godot --headless --audio-driver Dummy --path . -s res://tests/test_scatter.gd        # trees, boulders, impacts, anchors
 godot --headless --audio-driver Dummy --path . -s res://tests/test_scatter_meshes.gd # what they are drawn with
 godot --headless --audio-driver Dummy --path . -s res://tests/test_landforms.gd      # the shape of the ground on every mountain
-godot --headless --audio-driver Dummy --path . -s res://tests/test_ground.gd         # its look: vertex data, shader
+godot --headless --audio-driver Dummy --path . -s res://tests/test_stretches.gd      # the line, the ways round, lips, forks, building in steps
+godot --headless --audio-driver Dummy --path . -s res://tests/test_ground.gd         # what is known of the ground: searches, edits in parts
+godot --headless --audio-driver Dummy --path . -s res://tests/test_ground_mesh.gd    # its look and its colliders: vertex data, shader, levels, slices
+godot --headless --audio-driver Dummy --path . -s res://tests/test_streaming.gd      # loading in slices, detail near the climber, undo (minutes)
 godot --headless --audio-driver Dummy --path . -s res://tests/test_surroundings.gd   # beyond the edge of the map
 godot --headless --audio-driver Dummy --path . -s res://tests/test_glacier.gd        # glaciers, crevasses, probe, collapse
 godot --headless --audio-driver Dummy --path . -s res://tests/test_avalanche.gd      # bulletin, flows, caught, burial, pits
@@ -444,8 +530,11 @@ godot --headless --audio-driver Dummy --path . -s res://tests/test_climber.gd   
 godot --headless --audio-driver Dummy --path . -s res://tests/test_camera.gd         # the camera: off the ground on steep slopes, out of walls and the climber
 godot --headless --audio-driver Dummy --path . -s res://tests/test_even_motion.gd    # drawn evenly at any frame rate (or --fixed-fps 45, 144, ...)
 godot --headless --audio-driver Dummy --path . -s res://tests/test_picture_quality.gd # the automatic picture, on made-up computers
+godot --headless --audio-driver Dummy --path . -s res://tests/test_drone.gd          # the film drone: calm view, keeps up, rests after a fatal event
+godot --headless --audio-driver Dummy --path . -s res://tests/test_controller.gd     # every screen with a gamepad alone, and the Abandon Run question
 godot --headless --audio-driver Dummy --path . -s res://tests/test_continue.gd -- --phase=save      # then the same with
 godot --headless --audio-driver Dummy --path . -s res://tests/test_continue.gd -- --phase=continue  # --phase=continue (two launches)
+godot --headless --audio-driver Dummy --path . -s res://tests/test_old_runs.gd       # runs set aside before the mountains changed
 xvfb-run -a -s "-screen 0 1280x720x24" godot --path . --rendering-driver opengl3 \
   --audio-driver Dummy -s res://tests/ui_tour.gd -- --out=/tmp/tour    # every screen, with PNGs
 xvfb-run -a -s "-screen 0 1280x720x24" godot --path . --rendering-driver opengl3 \
@@ -496,7 +585,9 @@ Godot 4.2 gotchas that bit this project:
   `tests/smoke_goal.gd`)
 - On the floor, `move_and_slide()` drops the vertical part of the velocity. A slide or skis that
   keep their speed in `player.velocity` must lift it back onto the slope plane each tick
-  (`TractionModel.onto_slope_plane`), or a plain projection bleeds ~20% of the speed per frame
+  (`TractionModel.onto_slope_plane`), or a plain projection bleeds ~20% of the speed per frame.
+  Hand it the speed of the tick before: against a rising bank the lifted speed may not exceed it,
+  or a body running into a steep one is thrown up with energy it never had
 - Collision shapes must be scaled uniformly: the terrain `HeightMapShape3D` scaled (2, 1, 2)
   flipped contact normals and stopped fast bodies dead (heights are now pre-divided instead)
 - A child's `_ready()` cannot `add_child` to its parent (the parent is still adding children);
@@ -605,12 +696,18 @@ print("[SystemName] Debug message")
 | Game states | `src/core/game_state_manager.gd` |
 | Descent flow, spawn, HUD/goal lifecycle | `src/scenes/main.gd` |
 | Win condition / base camp | `src/systems/descent_goal.gd`, `TerrainService.goal_position` |
-| Procedural mountain shape | `src/systems/terrain/procedural_mountain_generator.gd` |
+| What a mountain consists of | `MountainDatabase._create_stretches()`, `src/systems/terrain/mountain_plan.gd` |
+| How it is built | `src/systems/terrain/procedural_mountain_generator.gd`, `mountain_*.gd` |
+| Loading in slices; detail near the climber | `src/systems/terrain/terrain_loader.gd`, `terrain_detail.gd` |
+| Maps | `src/ui/maps/`, `src/systems/terrain/topo_map_generator.gd`; pictures: `tests/map_studio.gd` |
+| Full route's start; runs from older ground | `src/systems/high_camp.gd`, `src/systems/save/old_ground.gd` |
 | Sky, sun, fog, post-processing, snow/rain/spindrift | `src/systems/environment/environment_visuals.gd` |
 | What the sky looks like and what the snow reflects of it | `src/systems/environment/mountain_sky.gd` |
 | Cloud sheet; the land beyond the map | `src/systems/environment/cloud_layer.gd`; `horizon_range.gd`, `horizon_ground.gdshader` |
 | Look of rock, snow, ice, scree | `src/systems/terrain/terrain_ground.gdshader`, `mountain_palette.gd` |
-| Trees and boulders: where, drawing, shapes | `src/systems/terrain/terrain_scatter.gd`, `scatter_rings.gd`, `scatter_meshes.gd` |
+| Trees and boulders: queries and steps | `src/systems/terrain/terrain_scatter.gd` |
+| - where they stand | `scatter_ground.gd` (what is known for placing), `scatter_forest.gd` (all trees), `scatter_layout.gd` (big blocks, gates), `scatter_chunk.gd` (one chunk's detail and colliders), `scatter_room.gd` (the gaps) |
+| - how they are drawn, their shapes | `scatter_rings.gd`, `scatter_meshes.gd` |
 | Slide spray, dust, impact bursts | `src/entities/player/surface_effects.gd` |
 | Descent HUD | `src/ui/hud/descent_hud.gd` |
 | Play a sound, the mix, buses | `src/systems/audio/audio_service.gd`, `audio_initializer.gd` |
@@ -624,6 +721,7 @@ print("[SystemName] Debug message")
 | Settings | `src/systems/settings/game_settings.gd`, `src/ui/settings/settings_screen.gd` |
 | How much is drawn, the automatic picture | `src/systems/settings/picture_quality.gd` |
 | Even movement between physics ticks | `src/core/drawn_motion.gd` |
+| Heavy, soft movement at any frame rate | `src/core/eased_motion.gd` |
 | Controls: actions, bindings, prompts, gamepad | `src/systems/settings/controls_map.gd`, `game_settings.gd` (`set_binding`), `src/ui/ui_focus.gd` |
 | Logbook (lifetime record) | `src/ui/stats/stats_display.gd` |
 | Map replay, key moments | `src/ui/analysis/topo_replay_visualization.gd`, `run_moments.gd` |

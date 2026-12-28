@@ -141,6 +141,8 @@ func _spawn_drone() -> void:
 	# Create drone camera
 	drone_camera = DroneCamera.new()
 	drone_camera.name = "DroneCamera"
+	# As far as the climber sees: the land round the mountain ends there
+	drone_camera.far = 6000.0
 	drone.add_child(drone_camera)
 	drone.drone_camera = drone_camera
 	ServiceLocator.register_service("DroneCamera", drone_camera)
@@ -399,8 +401,8 @@ func miss_shot(duration: float = 0.5) -> void:
 
 ## Make the camera arrive late
 func arrive_late(delay: float = 0.3) -> void:
-	if drone_camera and filming_subject:
-		drone_camera.arrive_late(filming_subject.global_position, delay)
+	if drone_camera:
+		drone_camera.arrive_late(delay)
 
 
 ## Make the camera hesitate

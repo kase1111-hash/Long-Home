@@ -107,6 +107,7 @@ func show_resolution(context: RunContext, result: GameEnums.ResolutionType) -> v
 
 ## Hide the resolution screen
 func hide_resolution() -> void:
+	UIFocus.leave(self)
 	var tween := create_tween()
 	tween.tween_property(self, "modulate:a", 0.0, 0.5)
 	tween.tween_callback(func(): visible = false)
@@ -150,6 +151,9 @@ func _build_stats() -> void:
 				played += "  (your fastest return here)"
 			elif best > 0.0:
 				played += "  (fastest %s)" % SpeedrunTimer.format_clock(best)
+			var old_best := timer.get_old_best(run_context.mountain_id, run_context.is_full_route())
+			if old_best > 0.0:
+				played += "  (old map %s)" % SpeedrunTimer.format_clock(old_best)
 		_add_stat("Played", played)
 		# The splits on the way, each against the best run's
 		if timer != null:
@@ -160,7 +164,7 @@ func _build_stats() -> void:
 	_add_stat("Distance", "%.0f m" % run_context.distance_traveled)
 
 	# Elevation descended
-	var elevation_change := run_context.start_elevation - run_context.current_elevation
+	var elevation_change := run_context.get_height_descended()
 	_add_stat("Descent", "%.0f m" % elevation_change)
 
 	# Injuries (if any)

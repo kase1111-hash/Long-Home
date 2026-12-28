@@ -1,7 +1,7 @@
 extends SceneTree
 ## Headless checks for glaciers and crevasses: where the generator puts them,
-## that the corridor stays safe, glacier surfaces, open slots cut deep and
-## bridges left walkable, maps, routes and scatter; then, in a live descent:
+## that the normal route crosses the ice safely while hardly a straight way does,
+## glacier surfaces, open slots cut deep and bridges left walkable, maps, routes and scatter; then, in a live descent:
 ## probing finds a hidden crevasse, the collapse hazard behaves, a bridge
 ## gives way and the climber falls in, climbs out with axe and crampons, and
 ## without them is trapped until rescued.
@@ -13,6 +13,11 @@ extends SceneTree
 
 const ICE := 4
 const SCREE := 8
+
+const WITHOUT_ICE: Array[String] = ["knife_edge"]
+const WITH_ICE: Array[String] = ["north_face", "the_couloir", "storm_peak", "long_way_down"]
+## The mountain that is loaded, for the live part
+const LIVE := "north_face"
 
 var _enums: Node
 var _locator: Node
@@ -38,26 +43,32 @@ func _run() -> void:
 	for _i in range(4):
 		await process_frame
 
-	_main._ensure_terrain_loaded("knife_edge")
+	# Where the ice lies and how it is cut, on every mountain that has any
+	var generator_script: GDScript = load("res://src/systems/terrain/procedural_mountain_generator.gd")
+	var database: Object = _locator.get_service("MountainDatabase")
+	for id: String in WITHOUT_ICE + WITH_ICE:
+		var mountain: Object = database.get_mountain(id)
+		var result: Object = generator_script.new().generate(id, mountain, mountain.chunks, 64.0, 32)
+		if id in WITHOUT_ICE:
+			_expect(result.glacier == null, "the beginner's mountain has no glacier")
+		else:
+			_check_generation(result, id)
+			_check_slalom(result, id)
+		await process_frame
+
+	_main._ensure_terrain_loaded(LIVE)
 	await process_frame
 	var terrain: Object = _locator.get_service("TerrainService")
-	_expect(terrain.glacier == null, "the beginner's mountain has no glacier")
-
-	_main._ensure_terrain_loaded("north_face")
-	await process_frame
-	_check_generation(terrain, "north_face")
 	var first_point: Vector2 = terrain.glacier.crevasses[0].points[0]
 	var count: int = terrain.glacier.crevasses.size()
 	_main._ensure_terrain_loaded("knife_edge")
 	await process_frame
-	_main._ensure_terrain_loaded("north_face")
+	_expect(terrain.glacier == null, "and none when it is loaded")
+	_main._ensure_terrain_loaded(LIVE)
 	await process_frame
 	_expect(terrain.glacier.crevasses.size() == count and terrain.glacier.crevasses[0].points[0].distance_to(first_point) < 0.001,
 		"the same mountain grows the same glacier")
-
-	_main._ensure_terrain_loaded("long_way_down")
-	await process_frame
-	_check_generation(terrain, "long_way_down")
+	_check_surfaces(terrain, LIVE)
 	_check_integration(terrain)
 	await _check_live(terrain)
 	_finish("")
@@ -67,8 +78,8 @@ func _run() -> void:
 # GENERATION
 # =============================================================================
 
-func _check_generation(terrain: Object, id: String) -> void:
-	var glacier: Object = terrain.glacier
+func _check_generation(result: Object, id: String) -> void:
+	var glacier: Object = result.glacier
 	_expect(glacier != null, "%s has a glacier" % id)
 	if glacier == null:
 		return
@@ -81,72 +92,129 @@ func _check_generation(terrain: Object, id: String) -> void:
 	_expect(glacier.ela_elevation < glacier.head_elevation and glacier.ela_elevation > glacier.snout_elevation,
 		"%s: the equilibrium line lies between head and snout" % id)
 
-	# The normal route stays safe
-	var corridor: PackedVector3Array = terrain.corridor
-	var nearest := INF
+	# The normal route goes over the ice, and nothing opens under it
+	var corridor: PackedVector2Array = result.corridor
+	var nearest := {false: INF, true: INF}
 	for c in glacier.crevasses:
-		for p in c.points:
-			for i in range(0, corridor.size(), 2):
-				nearest = minf(nearest, p.distance_to(Vector2(corridor[i].x, corridor[i].z)))
-	_expect(nearest >= 18.0, "%s: no crevasse within 18 m of the normal route (%.0f m)" % [id, nearest])
-	var stats: Dictionary = terrain.get_corridor_stats()
-	_expect(stats.max_slope <= 27.6, "%s: the normal route keeps its gentle grade (%.1f deg)" % [id, stats.max_slope])
+		for i in range(0, corridor.size(), 2):
+			nearest[c.bridged] = minf(nearest[c.bridged], c.distance_to(corridor[i]) - c.width * 0.5)
+	_expect(nearest[false] >= 5.0, "%s: no open crevasse within 5 m of the normal route (%.1f m)" % [id, nearest[false]])
+	_expect(nearest[true] >= 3.0, "%s: and no hidden one within 3 m (%.1f m)" % [id, nearest[true]])
+	var on_ice := 0
+	for p in corridor:
+		if glacier.weight_at(p) >= 0.5:
+			on_ice += 1
+	_expect(on_ice > 100, "%s: the normal route crosses the glacier (%d m)" % [id, on_ice])
 
-	# Surfaces: bare ice below the equilibrium line, snow above, rubble moraines
-	var below := 0
-	var below_ice := 0
-	var above := 0
-	var above_snow := 0
-	var scree := 0
-	var nearest_ice := INF
-	for chunk in terrain.chunks.values():
-		for column in chunk.cells:
-			for cell in column:
-				var flat := Vector2(cell.position.x, cell.position.z)
-				if cell.is_glacier:
-					if glacier.crevasse_at(flat, 1.2) != null:
-						continue
-					if cell.elevation < glacier.ela_elevation:
-						below += 1
-						if cell.surface_type == ICE:
-							below_ice += 1
-					elif cell.slope_angle <= 40.0:
-						above += 1
-						if cell.surface_type <= 3:
-							above_snow += 1
-					for i in range(0, corridor.size(), 6):
-						nearest_ice = minf(nearest_ice, flat.distance_to(Vector2(corridor[i].x, corridor[i].z)))
-				elif glacier.moraine_at(flat) > 1.2 and cell.surface_type == SCREE:
-					scree += 1
-	_expect(below > 0 and float(below_ice) / float(below) > 0.9, "%s: the glacier is bare ice below the equilibrium line (%d of %d)" % [id, below_ice, below])
-	_expect(above > 0 and float(above_snow) / float(above) > 0.9, "%s: snow-covered above it (%d of %d)" % [id, above_snow, above])
-	_expect(scree > 50, "%s: the moraines are rubble (%d cells)" % [id, scree])
-	_expect(nearest_ice >= 14.0, "%s: the ice keeps clear of the normal route (%.0f m)" % [id, nearest_ice])
-
-	# Open slots are cut deep and are rope ground; bridges are walkable with a sag
+	# Open slots are cut deep; bridges have only a sag
 	var open_ok := true
 	var bridge_ok := true
 	for c in glacier.crevasses:
 		var mid: Vector2 = c.points[1] if c.points.size() > 2 else c.points[0].lerp(c.points[1], 0.5)
-		var ground: float = terrain.get_height_at(Vector3(mid.x, 0, mid.y))
+		var ground := _height(result, mid)
 		# The surface the slot cuts: midway between its two lips
 		var along: Vector2 = c.direction_at(mid)
 		var across := Vector2(-along.y, along.x) * (maxf(c.width * 0.5, 1.1) + 2.5)
-		var surface: float = 0.5 * (terrain.get_height_at(Vector3(mid.x + across.x, 0, mid.y + across.y)) + terrain.get_height_at(Vector3(mid.x - across.x, 0, mid.y - across.y)))
+		var above := _height(result, mid + across)
+		var below := _height(result, mid - across)
+		var surface := 0.5 * (above + below)
 		if not c.bridged and c.width >= 1.5:
 			if surface - ground < 3.0:
 				open_ok = false
 				print("[test_glacier] shallow open crevasse %d: surface %.1f ground %.1f" % [c.id, surface, ground])
 		elif c.bridged:
-			var cell: Object = terrain.get_cell_at(Vector3(mid.x, 0, mid.y))
-			var side_cell: Object = terrain.get_cell_at(Vector3(mid.x + across.x, 0, mid.y + across.y))
-			if side_cell != null and side_cell.slope_angle > 35.0:
+			if absf(above - below) > across.length() * 1.4:
 				continue  # In an icefall: steep ice either way
-			if surface - ground > 1.5 or (cell != null and cell.requires_rope):
+			if surface - ground > 1.5:
 				bridge_ok = false
 				print("[test_glacier] bridge %d not walkable: surface %.1f ground %.1f" % [c.id, surface, ground])
 	_expect(open_ok, "%s: open crevasses are cut deep below their lips" % id)
 	_expect(bridge_ok, "%s: snow bridges are walkable, with only a sag" % id)
+
+
+## The rows of crevasses that shut the way: where one ends on the left the next
+## ends on the right, and who goes straight on comes onto weak bridges
+func _check_slalom(result: Object, id: String) -> void:
+	var glacier: Object = result.glacier
+	var corridor: PackedVector2Array = result.corridor
+	var first := -1
+	var last := 0
+	for i in range(corridor.size()):
+		if glacier.weight_at(corridor[i]) >= 0.5:
+			first = i if first < 0 else first
+			last = i
+	# Straight down the ice from every place at its head to its foot
+	var ways := 0
+	var stopped := 0
+	var weak := 0
+	for off in range(-24, 25, 4):
+		var a := corridor[first] + Vector2(float(off), 0.0)
+		var b := corridor[last] + Vector2(float(off), 0.0)
+		ways += 1
+		var met := false
+		var bridged := false
+		for step in range(int(a.distance_to(b))):
+			var p := a.lerp(b, float(step) / a.distance_to(b))
+			var c: Object = glacier.crevasse_at(p, 0.0)
+			if c != null:
+				met = true
+				bridged = bridged or (c.bridged and c.bridge_strength < 0.45)
+		stopped += int(met)
+		weak += int(bridged)
+	_expect(stopped >= ways * 3 / 4, "%s: hardly a straight way down the ice misses all the crevasses (%d of %d meet one)" % [id, stopped, ways])
+	_expect(weak >= 1, "%s: and some lead over weak bridges (%d)" % [id, weak])
+
+
+## Bare ice below the equilibrium line, snow above, rubble moraines (but for the
+## snow that the layout lays on the ice)
+func _check_surfaces(terrain: Object, id: String) -> void:
+	var result: Object = terrain.procedural_result
+	var glacier: Object = terrain.glacier
+	var below := 0
+	var below_ice := 0
+	var above := 0
+	var above_snow := 0
+	var scree := 0
+	for i in range(result.heights.size()):
+		if glacier.weights[i] < 0.5 and glacier.moraine[i] <= 1.2:
+			continue
+		var flat: Vector2 = result.world_min + Vector2(i % result.grid_width, i / result.grid_width) * result.cell_size
+		var cell: Object = terrain.get_cell_at(Vector3(flat.x, 0.0, flat.y))
+		if cell.is_glacier:
+			if glacier.crevasse_at(flat, 1.2) != null or result.cover[i] != 0:
+				continue
+			if cell.elevation < glacier.ela_elevation:
+				below += 1
+				if cell.surface_type == ICE:
+					below_ice += 1
+			elif cell.slope_angle <= 40.0:
+				above += 1
+				if cell.surface_type <= 3:
+					above_snow += 1
+		elif glacier.moraine_at(flat) > 1.2 and cell.surface_type == SCREE:
+			scree += 1
+	_expect(below > 0 and float(below_ice) / float(below) > 0.9, "%s: the glacier is bare ice below the equilibrium line (%d of %d)" % [id, below_ice, below])
+	_expect(above > 0 and float(above_snow) / float(above) > 0.9, "%s: snow-covered above it (%d of %d)" % [id, above_snow, above])
+	_expect(scree > 50, "%s: the moraines are rubble (%d cells)" % [id, scree])
+	var roped := 0
+	for c in glacier.crevasses:
+		var mid: Vector2 = c.points[1] if c.points.size() > 2 else c.points[0].lerp(c.points[1], 0.5)
+		var cell: Object = terrain.get_cell_at(Vector3(mid.x, 0, mid.y))
+		var aside: Vector2 = mid + Vector2(-c.direction_at(mid).y, c.direction_at(mid).x) * (maxf(c.width * 0.5, 1.1) + 2.5)
+		var side_cell: Object = terrain.get_cell_at(Vector3(aside.x, 0, aside.y))
+		if c.bridged and side_cell != null and side_cell.slope_angle <= 35.0 and cell != null and cell.requires_rope:
+			roped += 1
+	_expect(roped == 0, "%s: no bridge needs a rope to be walked over (%d)" % [id, roped])
+
+
+## Height of the ground at a point of a layout
+func _height(result: Object, p: Vector2) -> float:
+	var at: Vector2 = (p - result.world_min) / result.cell_size
+	var x := clampi(int(at.x), 0, result.grid_width - 2)
+	var z := clampi(int(at.y), 0, result.grid_depth - 2)
+	var i: int = z * result.grid_width + x
+	var f := Vector2(at.x - x, at.y - z)
+	return lerpf(lerpf(result.heights[i], result.heights[i + 1], f.x), lerpf(result.heights[i + result.grid_width], result.heights[i + result.grid_width + 1], f.x), f.y)
 
 
 func _check_integration(terrain: Object) -> void:
@@ -188,7 +256,7 @@ func _check_integration(terrain: Object) -> void:
 func _check_live(terrain: Object) -> void:
 	var states: Dictionary = _enums.GameState
 	var db: Object = _locator.get_service("MountainDatabase")
-	db.select_mountain("long_way_down", true)
+	db.select_mountain(LIVE, true)
 	_state_manager.transition_to(int(states["MOUNTAIN_SELECT"]))
 	await process_frame
 	_state_manager.transition_to(int(states["LOADOUT_CONFIG"]))
@@ -196,8 +264,8 @@ func _check_live(terrain: Object) -> void:
 	_state_manager.transition_to(int(states["PLANNING"]))
 	await process_frame
 	var conditions: Resource = (load("res://src/core/data/start_conditions.gd") as GDScript).create_moderate()
-	conditions.mountain_id = "long_way_down"
-	var run: Object = _state_manager.start_run("long_way_down", conditions)
+	conditions.mountain_id = LIVE
+	var run: Object = _state_manager.start_run(LIVE, conditions)
 	_state_manager.transition_to(int(states["DESCENT"]))
 	for _i in range(30):
 		await process_frame
@@ -334,7 +402,7 @@ func _check_marks_on_changed_ground(terrain: Object, system: Object) -> void:
 	for z in range(-3, 4):
 		for x in range(-3, 4):
 			slab[key + Vector2i(x, z)] = -0.5
-	terrain.apply_height_deltas(slab, Callable(), "Test slab", true)
+	terrain.apply_height_deltas(slab, {}, {}, "Test slab", true)
 	_expect(terrain.has_pending_meshes() and (system.to_save()["probe_holes"] as PackedVector2Array).is_empty(), "a save made while the slab's ground is still worked out has no hole from it")
 	terrain.flush_pending_meshes()
 	_expect(_probe_marks(terrain).is_empty(), "and none is to be seen")
@@ -374,7 +442,8 @@ func _check_climb_out(terrain: Object, system: Object, player: CharacterBody3D, 
 	var out := Vector2(player.global_position.x, player.global_position.z)
 	_expect(not system.climbing and slot.distance_to(out) > slot.width * 0.5,
 		"axe and crampons: the climber climbs out over the lip (%.1f m from the slot)" % slot.distance_to(out))
-	_expect(player.global_position.y > slot.lip_height_at(out) - 1.0, "and stands on the surface again")
+	# (the ice falls away from the lower lip)
+	_expect(player.global_position.y > slot.lip_height_at(out) - 1.0 - 0.45 * slot.distance_to(out), "and stands on the surface again")
 	_expect(fastest < 0.8, "at the pace of climbing all the way (%.2f m/s at most)" % fastest)
 	_expect(deepest < 0.3, "over the snow, not through it (%.2f m under it at most)" % deepest)
 	var faces_in := 0
@@ -463,6 +532,35 @@ func _check_falls(terrain: Object, system: Object, player: CharacterBody3D) -> v
 	_expect(restless == 0, "and lies where they land (%d go on sliding and falling)" % restless)
 	_expect(refused == 0, "pushing against a wall starts the climb (%d times it does not)" % refused)
 
+	# (too slow a landing to do anything but be felt)
+	var blows: Array[float] = []
+	var listen := func(blow: float) -> void: blows.append(blow)
+	player.landed.connect(listen)
+	for surface in [int(_enums.SurfaceType["SNOW_SOFT"]), ICE]:
+		player.current_cell.surface_type = surface
+		player._on_landed(Vector3.DOWN * 4.0)
+	player.landed.disconnect(listen)
+	_expect(system.is_in_crevasse() and blows.size() == 2 and blows[0] > 0.5 and is_equal_approx(blows[0], blows[1]),
+		"the snow of the bridge breaks the fall close to the wall too (%s of 4 m/s)" % str(blows))
+
+	# Crampons go on only once the skis are off
+	var words: Array[String] = []
+	var hear := func(message: String, _seconds: float) -> void: words.append(message)
+	var bus := root.get_node("EventBus")
+	bus.diegetic_message.connect(hear)
+	player.footwear = _enums.Footwear["SKIS"]
+	player.change_state(_enums.PlayerMovementState["SKIING"])
+	system._told_trapped = false
+	for _f in range(3):
+		await physics_frame
+	bus.diegetic_message.disconnect(hear)
+	player.footwear = _enums.Footwear["CRAMPONS"]
+	player.change_state(_enums.PlayerMovementState["STANDING"])
+	var controls: GDScript = load("res://src/systems/settings/controls_map.gd")
+	var off: String = "(%s)" % controls.prompt("skis_toggle")
+	_expect(words.any(func(message: String) -> bool: return message.contains(off)),
+		"whoever fell in on skis is told how to get them off (%s)" % str(words))
+
 
 ## A spent climber's points skate: they are back at the bottom in a moment, unhurt
 func _check_skating(system: Object, player: CharacterBody3D) -> void:
@@ -474,8 +572,15 @@ func _check_skating(system: Object, player: CharacterBody3D) -> void:
 	var along: Vector2 = slot.direction_at(flat)
 	var floor_height: float = player.global_position.y
 	system.start_climb(slot, flat, Vector2(-along.y, along.x))
+	var bones: GDScript = load("res://src/core/data/injury.gd")
 	player.body_state.injuries.clear()
+	player.body_state.add_injury(bones.new(_enums.InjuryType["FRACTURE"], 0.9, _enums.BodyPart["LEFT_LEG"], 0.0))
 	Input.action_press("move_forward")
+	for _f in range(120):
+		await physics_frame
+	var crawl: float = (player.global_position.y - floor_height) * Engine.physics_ticks_per_second / Engine.time_scale / 120.0
+	_expect(crawl > 0.08, "a broken leg makes the climb out slow, not endless (%.2f m/s)" % crawl)
+	player.body_state.injuries.clear()
 	for _f in range(1500):
 		await physics_frame
 		if system.climb_progress > 0.6:

@@ -216,6 +216,9 @@ func _evaluate_shot(delta: float) -> void:
 func _check_cut_opportunity() -> void:
 	if intent_selector == null or rhythm_engine == null:
 		return
+	# Already on it (_on_intent_changed)
+	if intent_selector.get_current_intent() == current_shot_intent:
+		return
 
 	# Check if a cut would be good right now
 	var cut_recommended := rhythm_engine.is_cut_recommended()

@@ -15,9 +15,12 @@ extends SceneTree
 
 const MOUNTAIN := "knife_edge"
 const SPEED_UP := 4.0
-const SEARCH_RADIUS := 200.0
+## Looked for round a place so many metres down the line: the bowl
+const SEARCH_AT := 240
+const SEARCH_RADIUS := 60.0
 
 var board := false
+var mountain := MOUNTAIN
 var _state_manager: Node = null
 var _enums: Node = null
 var _locator: Node = null
@@ -68,11 +71,12 @@ func _run() -> void:
 
 	# A long snow slope, steep enough to run, not steep enough to frighten, with
 	# nothing to run into down its fall line
-	var snow := [int(_enums.SurfaceType["SNOW_FIRM"]), int(_enums.SurfaceType["SNOW_SOFT"]), int(_enums.SurfaceType["SNOW_PACKED"])]
-	var cells: Array = terrain.find_cells(player.global_position, SEARCH_RADIUS,
+	var snow := [int(_enums.SurfaceType["SNOW_FIRM"]), int(_enums.SurfaceType["SNOW_SOFT"]), int(_enums.SurfaceType["SNOW_PACKED"]),
+		int(_enums.SurfaceType["SNOW_POWDER"])]
+	var cells: Array = terrain.find_cells(terrain.corridor[SEARCH_AT], SEARCH_RADIUS,
 		func(cell: Object) -> bool:
 			return cell.slope_angle >= 22.0 and cell.slope_angle <= 30.0 \
-				and int(cell.surface_type) in snow and cell.distance_to_cliff > 80.0)
+				and int(cell.surface_type) in snow and cell.distance_to_cliff > 20.0)
 	var best: Object = null
 	for cell in cells:
 		var clear := true
@@ -89,7 +93,8 @@ func _run() -> void:
 			var aside: Vector3 = Vector3.UP.cross(below.slope_direction) * (2.0 + 0.6 * float(step))
 			for out: float in [-1.0, -0.5, 0.0, 0.5, 1.0]:
 				var ground: Object = terrain.get_cell_at(at + aside * out)
-				if ground == null or ground.slope_angle < 12.0 or ground.slope_angle > 33.0 or not int(ground.surface_type) in snow:
+				# (a drift in the snow is steeper in its lee, and level behind it)
+				if ground == null or ground.slope_angle < 8.0 or ground.slope_angle > 40.0 or not int(ground.surface_type) in snow:
 					clear = false
 			if not clear:
 				break
@@ -216,7 +221,7 @@ func _boot_descent() -> bool:
 	var states: Dictionary = _enums.GameState
 	var mountain_db: Object = _locator.get_service("MountainDatabase")
 	if is_instance_valid(mountain_db):
-		mountain_db.select_mountain(MOUNTAIN)
+		mountain_db.select_mountain(mountain)
 	_state_manager.transition_to(int(states["MOUNTAIN_SELECT"]))
 	await _wait(1)
 	_state_manager.transition_to(int(states["LOADOUT_CONFIG"]))
@@ -226,17 +231,17 @@ func _boot_descent() -> bool:
 	var conditions_script: GDScript = load("res://src/core/data/start_conditions.gd") as GDScript
 	var gear_script: GDScript = load("res://src/core/data/gear_state.gd") as GDScript
 	var conditions: Resource = conditions_script.create_moderate()
-	conditions.mountain_id = MOUNTAIN
+	conditions.mountain_id = mountain
 	var gear: Resource = gear_script.create_ski_loadout()
 	if board:
 		gear.remove_item(int(_enums.GearType["SKIS"]))
 		gear.add_item(gear_script.GearItem.new(int(_enums.GearType["SNOWBOARD"]), 1.0, 3.5))
 	conditions.gear_state = gear
-	_state_manager.start_run(MOUNTAIN, conditions)
+	_state_manager.start_run(mountain, conditions)
 	_state_manager.transition_to(int(states["DESCENT"]))
 	await _wait(30)
 	if _state_manager.current_state != int(states["DESCENT"]):
-		_finish("could not start a descent on '%s'" % MOUNTAIN)
+		_finish("could not start a descent on '%s'" % mountain)
 		return false
 	return true
 

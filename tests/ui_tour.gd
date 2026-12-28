@@ -93,6 +93,14 @@ func _run() -> void:
 	_shot("04_planning.png")
 	var planning_screen: Node = main_scene.get("planning_screen")
 	await _check_day_choice(planning_screen)
+	# The pencil for whoever has no mouse
+	_press(planning_screen, "draw_button")
+	await _wait(SETTLE)
+	var map: Control = planning_screen.get("map_display") as Control
+	_expect(map != null and map.has_focus(), "Draw Route puts the pencil on the map")
+	_shot("04d_pencil.png")
+	if map != null:
+		map.release_focus()
 	var confirm: Button = _find_button(planning_screen, "ConfirmButton")
 	_expect(confirm != null and not confirm.disabled, "Begin Descent is enabled without waypoints")
 	if confirm != null:
@@ -130,6 +138,16 @@ func _run() -> void:
 
 	var pause_menu_node: Node = main_scene.get("pause_menu")
 	if pause_menu_node != null and pause_menu_node.has_method("_on_map_pressed"):
+		# The question laid over the menu has the focus, and gives it back
+		_press(pause_menu_node, "abandon_button")
+		await _wait(SETTLE)
+		_expect((pause_menu_node.get("cancel_button") as Button).has_focus(), "Abandon Run? has the focus, on Cancel")
+		_shot("07a_abandon_question.png")
+		_press(pause_menu_node, "cancel_button")
+		await _wait(SETTLE)
+		_expect((pause_menu_node.get("abandon_button") as Button).has_focus(), "after Cancel the focus is on Abandon Run")
+		_expect_state("PAUSED", "Cancel")
+
 		pause_menu_node._on_map_pressed()
 		await _wait(SETTLE * 2)
 		_expect_state("MAP_CHECK", "pause menu Check Map")
@@ -537,7 +555,7 @@ func _check_map_replay(main_scene: Node) -> void:
 	var run: Object = _state_manager.current_run
 	_expect(replay.path_points_3d.size() >= 2 and replay.path_points_3d.size() == run.path_history.size(),
 		"with the line that was travelled (%d points)" % replay.path_points_3d.size())
-	_expect(replay.topo_texture != null, "drawn over the mountain's topo map")
+	_expect(replay.map_display.map_data != null, "drawn over the mountain's topo map")
 	_expect(replay.total_duration > 0.0, "and a day to play back (%.3f game hours)" % replay.total_duration)
 	await _wait(SETTLE * 2)
 	_shot("10b_map_replay.png")

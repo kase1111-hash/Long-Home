@@ -6,8 +6,13 @@ extends Node
 ## Design Philosophy:
 ## - Record everything needed to understand the descent
 ## - Event-based recording for discrete changes
-## - Keyframe-based for continuous state
-## - Efficient storage with delta compression
+## - Frames for the climber and the camera: many a second for a rider or a
+##   fall, fewer for someone on foot
+## - Packed arrays, a few dozen bytes a frame: a day of hours fits
+##
+## A recording never stops before its run does. When it is full, half of the
+## frames of its older half go (RecordingData.thin_out), so the finish is always
+## in it as it was.
 ##
 ## Times are on the run's own clock (RunContext.real_time_elapsed: seconds
 ## played, pauses not counted), the same clock as the run's path and timer.
@@ -22,7 +27,6 @@ extends Node
 
 signal recording_started()
 signal recording_stopped()
-signal keyframe_recorded(timestamp: float)
 signal event_recorded(event_type: String, data: Dictionary)
 signal recording_saved(path: String)
 
@@ -31,12 +35,17 @@ signal recording_saved(path: String)
 # =============================================================================
 
 @export_group("Recording Rate")
-## Frames per second for continuous recording
+## Frames per second for a climber who slides, rides, falls or works with rope
+## and gear
 @export var recording_fps: float = 30.0
-## Keyframe interval for full state capture
-@export var keyframe_interval: float = 1.0
-## Maximum recording duration (seconds)
-@export var max_duration: float = 3600.0  # 1 hour
+## Frames per second for one who stands, walks or climbs on their feet
+@export var foot_fps: float = 10.0
+## Speed (m/s) above which even a climber on their feet is recorded at full rate
+@export var fast_speed: float = 3.5
+## Seconds between looks at the weather
+@export var weather_interval: float = 1.0
+## Frames kept before the older half is thinned out: two hours at the full rate
+@export var max_frames: int = 216000
 
 @export_group("Data Options")
 ## Record player position/velocity
@@ -47,6 +56,12 @@ signal recording_saved(path: String)
 @export var record_weather: bool = true
 ## Record input commands
 @export var record_inputs: bool = false  # Privacy consideration
+
+## What a climber does on their feet: seldom enough is often enough
+const ON_THEIR_FEET := [ClimberSense.Activity.ON_FOOT, ClimberSense.Activity.CLIMB, ClimberSense.Activity.REST]
+
+## How much the wind (m/s) has to change to be written down again
+const WIND_CHANGE := 0.5
 
 # =============================================================================
 # DATA STRUCTURES
@@ -70,7 +85,6 @@ class RecordedFrame:
 	var camera_position: Vector3
 	var camera_rotation: Vector3
 	var camera_fov: float = 0.0
-	var is_keyframe: bool
 
 	func to_dict() -> Dictionary:
 		return {
@@ -84,8 +98,7 @@ class RecordedFrame:
 			"bc": condition,
 			"cp": [camera_position.x, camera_position.y, camera_position.z],
 			"cr": [camera_rotation.x, camera_rotation.y, camera_rotation.z],
-			"cf": camera_fov,
-			"kf": is_keyframe
+			"cf": camera_fov
 		}
 
 	static func from_dict(data: Dictionary) -> RecordedFrame:
@@ -106,7 +119,6 @@ class RecordedFrame:
 		var bd: Array = data.get("bd", [0, 0, 0])
 		frame.body = Vector3i(bd[0], bd[1], bd[2])
 		frame.condition = data.get("bc", 0)
-		frame.is_keyframe = data.get("kf", false)
 		return frame
 
 
@@ -134,22 +146,148 @@ class RecordingData:
 	## Seconds before the end of a fatal run with no fatal event recorded
 	## that count as its fatal moments
 	const UNSEEN_LOSS := 10.0
+	## Everything in a frame added up is less than this (metres, seconds, radians)
+	const MOST_OF_ALL := 200000.0
 
 	var run_id: String
 	var mountain_id: String
 	var start_time: float
 	var end_time: float
 	var outcome: GameEnums.ResolutionType
-	var frames: Array[RecordedFrame] = []
 	var events: Array[RecordedEvent] = []
-	var keyframes: Array[int] = []  # Indices into frames array
 	var weather_snapshots: Array[Dictionary] = []
 	var metadata: Dictionary = {}
 
+	# The frames, one entry a frame in each (three in _bodies), in order of time:
+	# see frame_count(), get_frame() and add_frame()
+	var _times := PackedFloat32Array()
+	var _positions := PackedVector3Array()
+	var _velocities := PackedVector3Array()
+	var _yaws := PackedFloat32Array()
+	var _states := PackedByteArray()
+	var _feet := PackedByteArray()
+	var _bodies := PackedInt32Array()
+	var _conditions := PackedInt32Array()
+	var _camera_positions := PackedVector3Array()
+	var _camera_rotations := PackedVector3Array()
+	var _camera_fovs := PackedFloat32Array()
+
+	func frame_count() -> int:
+		return _times.size()
+
+	## A frame (0 is the first). A new object each time: a copy to look at.
+	func get_frame(index: int) -> RecordedFrame:
+		var frame := RecordedFrame.new()
+		frame.timestamp = _times[index]
+		frame.player_position = _positions[index]
+		frame.player_velocity = _velocities[index]
+		frame.player_rotation = _yaws[index]
+		var state := int(_states[index])
+		frame.movement_state = (state if state < GameEnums.PlayerMovementState.size() else 0) as GameEnums.PlayerMovementState
+		frame.footwear = _feet[index]
+		frame.body = Vector3i(_bodies[index * 3], _bodies[index * 3 + 1], _bodies[index * 3 + 2])
+		frame.condition = _conditions[index]
+		frame.camera_position = _camera_positions[index]
+		frame.camera_rotation = _camera_rotations[index]
+		frame.camera_fov = _camera_fovs[index]
+		return frame
+
+	## Put a frame at the end
+	func add_frame(frame: RecordedFrame) -> void:
+		_times.append(frame.timestamp)
+		_positions.append(frame.player_position)
+		_velocities.append(frame.player_velocity)
+		_yaws.append(frame.player_rotation)
+		_states.append(int(frame.movement_state))
+		_feet.append(frame.footwear)
+		_bodies.append(frame.body.x)
+		_bodies.append(frame.body.y)
+		_bodies.append(frame.body.z)
+		_conditions.append(frame.condition)
+		_camera_positions.append(frame.camera_position)
+		_camera_rotations.append(frame.camera_rotation)
+		_camera_fovs.append(frame.camera_fov)
+
+	func time_at(index: int) -> float:
+		return _times[index]
+
+	func position_at(index: int) -> Vector3:
+		return _positions[index]
+
+	## When the first and the last frame were (0 when there are none)
+	func first_time() -> float:
+		return _times[0] if not _times.is_empty() else 0.0
+
+	func last_time() -> float:
+		return _times[-1] if not _times.is_empty() else 0.0
+
+	## Index of the last frame at or before a time (the first when it is before
+	## them all)
+	func find_frame(timestamp: float) -> int:
+		var low := 0
+		var high := _times.size() - 1
+		while low < high:
+			var mid := (low + high + 1) / 2
+			if _times[mid] <= timestamp:
+				low = mid
+			else:
+				high = mid - 1
+		return low
+
+	## Make room: every other frame of the older half goes
+	func thin_out() -> void:
+		var half := frame_count() / 2
+		var kept := PackedInt32Array()
+		for i in range(0, half, 2):
+			kept.append(i)
+		var bodies := PackedInt32Array()
+		for i in kept:
+			bodies.append(_bodies[i * 3])
+			bodies.append(_bodies[i * 3 + 1])
+			bodies.append(_bodies[i * 3 + 2])
+		bodies.append_array(_bodies.slice(half * 3))
+		_bodies = bodies
+		var times := PackedFloat32Array()
+		var yaws := PackedFloat32Array()
+		var fovs := PackedFloat32Array()
+		var conditions := PackedInt32Array()
+		var states := PackedByteArray()
+		var feet := PackedByteArray()
+		for i in kept:
+			times.append(_times[i])
+			yaws.append(_yaws[i])
+			fovs.append(_camera_fovs[i])
+			conditions.append(_conditions[i])
+			states.append(_states[i])
+			feet.append(_feet[i])
+		times.append_array(_times.slice(half))
+		yaws.append_array(_yaws.slice(half))
+		fovs.append_array(_camera_fovs.slice(half))
+		conditions.append_array(_conditions.slice(half))
+		states.append_array(_states.slice(half))
+		feet.append_array(_feet.slice(half))
+		_times = times
+		_yaws = yaws
+		_camera_fovs = fovs
+		_conditions = conditions
+		_states = states
+		_feet = feet
+		_positions = _thinned(_positions, kept, half)
+		_velocities = _thinned(_velocities, kept, half)
+		_camera_positions = _thinned(_camera_positions, kept, half)
+		_camera_rotations = _thinned(_camera_rotations, kept, half)
+
+	static func _thinned(all: PackedVector3Array, kept: PackedInt32Array, half: int) -> PackedVector3Array:
+		var out := PackedVector3Array()
+		for i in kept:
+			out.append(all[i])
+		out.append_array(all.slice(half))
+		return out
+
 	func to_dict() -> Dictionary:
 		var frame_dicts: Array[Dictionary] = []
-		for frame in frames:
-			frame_dicts.append(frame.to_dict())
+		for i in range(frame_count()):
+			frame_dicts.append(get_frame(i).to_dict())
 
 		var event_dicts: Array[Dictionary] = []
 		for event in events:
@@ -163,7 +301,6 @@ class RecordingData:
 			"outcome": outcome,
 			"frames": frame_dicts,
 			"events": event_dicts,
-			"keyframes": keyframes,
 			"weather": weather_snapshots,
 			"metadata": metadata
 		}
@@ -193,50 +330,12 @@ class RecordingData:
 		var ended := first_event("run_ended")
 		if ended != null and str(ended.data.get("cause", "")) == RunContext.CAUSE_ABANDONED:
 			return INF
-		var last := frames[-1].timestamp if not frames.is_empty() else end_time
+		var last := last_time() if frame_count() > 0 else end_time
 		return maxf(last - UNSEEN_LOSS, start_time)
 
-	## The recording as plain data in packed arrays (a suspended run's save
-	## file): a few dozen bytes a frame instead of an object each
+	## The recording as plain data (a suspended run's save file): the packed
+	## arrays as they are, a few dozen bytes a frame
 	func to_save() -> Dictionary:
-		var count := frames.size()
-		var times := PackedFloat32Array()
-		var positions := PackedVector3Array()
-		var velocities := PackedVector3Array()
-		var yaws := PackedFloat32Array()
-		var states := PackedByteArray()
-		var feet := PackedByteArray()
-		var bodies := PackedInt32Array()
-		var conditions := PackedInt32Array()
-		var camera_positions := PackedVector3Array()
-		var camera_rotations := PackedVector3Array()
-		var camera_fovs := PackedFloat32Array()
-		times.resize(count)
-		positions.resize(count)
-		velocities.resize(count)
-		yaws.resize(count)
-		states.resize(count)
-		feet.resize(count)
-		bodies.resize(count * 3)
-		conditions.resize(count)
-		camera_positions.resize(count)
-		camera_rotations.resize(count)
-		camera_fovs.resize(count)
-		for i in range(count):
-			var frame := frames[i]
-			times[i] = frame.timestamp
-			positions[i] = frame.player_position
-			velocities[i] = frame.player_velocity
-			yaws[i] = frame.player_rotation
-			states[i] = int(frame.movement_state)
-			feet[i] = frame.footwear
-			bodies[i * 3] = frame.body.x
-			bodies[i * 3 + 1] = frame.body.y
-			bodies[i * 3 + 2] = frame.body.z
-			conditions[i] = frame.condition
-			camera_positions[i] = frame.camera_position
-			camera_rotations[i] = frame.camera_rotation
-			camera_fovs[i] = frame.camera_fov
 		var event_dicts: Array = []
 		for event in events:
 			event_dicts.append({"t": event.timestamp, "type": event.event_type, "data": RunContext._plain(event.data)})
@@ -245,68 +344,59 @@ class RecordingData:
 			"mountain_id": mountain_id,
 			"start_time": start_time,
 			"end_time": end_time,
-			"times": times,
-			"positions": positions,
-			"velocities": velocities,
-			"yaws": yaws,
-			"states": states,
-			"feet": feet,
-			"bodies": bodies,
-			"conditions": conditions,
-			"camera_positions": camera_positions,
-			"camera_rotations": camera_rotations,
-			"camera_fovs": camera_fovs,
-			"keyframes": PackedInt32Array(keyframes),
+			"times": _times.duplicate(),
+			"positions": _positions.duplicate(),
+			"velocities": _velocities.duplicate(),
+			"yaws": _yaws.duplicate(),
+			"states": _states.duplicate(),
+			"feet": _feet.duplicate(),
+			"bodies": _bodies.duplicate(),
+			"conditions": _conditions.duplicate(),
+			"camera_positions": _camera_positions.duplicate(),
+			"camera_rotations": _camera_rotations.duplicate(),
+			"camera_fovs": _camera_fovs.duplicate(),
 			"events": event_dicts,
 			"weather": weather_snapshots.duplicate(true),
 			"metadata": RunContext._plain(metadata),
 		}
 
-	## A recording from to_save() data (null when the data is not one)
+	## A recording from to_save() data (null when the data is not one). What an
+	## older file does not have is zero in every frame.
 	static func from_save(d: Dictionary) -> RecordingData:
 		if not (d.get("times") is PackedFloat32Array) or not (d.get("positions") is PackedVector3Array):
 			return null
-		var times: PackedFloat32Array = d["times"]
-		var positions: PackedVector3Array = d["positions"]
-		var count := mini(times.size(), positions.size())
-		var velocities: PackedVector3Array = d["velocities"] if d.get("velocities") is PackedVector3Array else PackedVector3Array()
-		var yaws: PackedFloat32Array = d["yaws"] if d.get("yaws") is PackedFloat32Array else PackedFloat32Array()
-		var states: PackedByteArray = d["states"] if d.get("states") is PackedByteArray else PackedByteArray()
-		var feet: PackedByteArray = d["feet"] if d.get("feet") is PackedByteArray else PackedByteArray()
-		var bodies: PackedInt32Array = d["bodies"] if d.get("bodies") is PackedInt32Array else PackedInt32Array()
-		var conditions: PackedInt32Array = d["conditions"] if d.get("conditions") is PackedInt32Array else PackedInt32Array()
-		var camera_positions: PackedVector3Array = d["camera_positions"] if d.get("camera_positions") is PackedVector3Array else PackedVector3Array()
-		var camera_rotations: PackedVector3Array = d["camera_rotations"] if d.get("camera_rotations") is PackedVector3Array else PackedVector3Array()
-		var camera_fovs: PackedFloat32Array = d["camera_fovs"] if d.get("camera_fovs") is PackedFloat32Array else PackedFloat32Array()
 		var recording := RecordingData.new()
 		recording.run_id = str(d.get("run_id", ""))
 		recording.mountain_id = str(d.get("mountain_id", ""))
 		recording.start_time = float(d.get("start_time", 0.0))
 		recording.end_time = float(d.get("end_time", 0.0))
-		for i in range(count):
-			var frame := RecordedFrame.new()
-			frame.timestamp = times[i]
-			frame.player_position = positions[i]
-			frame.player_velocity = velocities[i] if i < velocities.size() else Vector3.ZERO
-			frame.player_rotation = yaws[i] if i < yaws.size() else 0.0
-			var state := int(states[i]) if i < states.size() else 0
-			frame.movement_state = (state if state < GameEnums.PlayerMovementState.size() else 0) as GameEnums.PlayerMovementState
-			frame.footwear = int(feet[i]) if i < feet.size() else 0
-			if i * 3 + 2 < bodies.size():
-				frame.body = Vector3i(bodies[i * 3], bodies[i * 3 + 1], bodies[i * 3 + 2])
-			frame.condition = conditions[i] if i < conditions.size() else 0
-			frame.camera_position = camera_positions[i] if i < camera_positions.size() else Vector3.ZERO
-			frame.camera_rotation = camera_rotations[i] if i < camera_rotations.size() else Vector3.ZERO
-			frame.camera_fov = camera_fovs[i] if i < camera_fovs.size() else 0.0
-			recording.frames.append(frame)
-		if d.get("keyframes") is PackedInt32Array:
-			for index in d["keyframes"]:
-				if index >= 0 and index < count:
-					recording.keyframes.append(index)
-					recording.frames[index].is_keyframe = true
+		recording._times = (d["times"] as PackedFloat32Array).duplicate()
+		recording._positions = (d["positions"] as PackedVector3Array).duplicate()
+		if d.get("velocities") is PackedVector3Array:
+			recording._velocities = (d["velocities"] as PackedVector3Array).duplicate()
+		if d.get("yaws") is PackedFloat32Array:
+			recording._yaws = (d["yaws"] as PackedFloat32Array).duplicate()
+		if d.get("states") is PackedByteArray:
+			recording._states = (d["states"] as PackedByteArray).duplicate()
+		if d.get("feet") is PackedByteArray:
+			recording._feet = (d["feet"] as PackedByteArray).duplicate()
+		if d.get("bodies") is PackedInt32Array:
+			recording._bodies = (d["bodies"] as PackedInt32Array).duplicate()
+		if d.get("conditions") is PackedInt32Array:
+			recording._conditions = (d["conditions"] as PackedInt32Array).duplicate()
+		if d.get("camera_positions") is PackedVector3Array:
+			recording._camera_positions = (d["camera_positions"] as PackedVector3Array).duplicate()
+		if d.get("camera_rotations") is PackedVector3Array:
+			recording._camera_rotations = (d["camera_rotations"] as PackedVector3Array).duplicate()
+		if d.get("camera_fovs") is PackedFloat32Array:
+			recording._camera_fovs = (d["camera_fovs"] as PackedFloat32Array).duplicate()
+		recording._set_frame_count(mini(recording._times.size(), recording._positions.size()))
+		if not recording._is_sound():
+			return null
 		if d.get("events") is Array:
 			for entry in d["events"]:
-				if entry is Dictionary:
+				if entry is Dictionary and entry.get("type") is String and entry.get("data") is Dictionary \
+						and entry.get("t") is float and is_finite(entry["t"]):
 					recording.events.append(RecordedEvent.from_dict(entry))
 		if d.get("weather") is Array:
 			for snapshot in d["weather"]:
@@ -315,6 +405,32 @@ class RecordingData:
 		if d.get("metadata") is Dictionary:
 			recording.metadata = d["metadata"]
 		return recording
+
+	## Can it be shown? Frame after frame, none of them nowhere: the engine never
+	## comes back from drawing somebody at a place that is no number.
+	func _is_sound() -> bool:
+		var before := -INF
+		for i in range(frame_count()):
+			var sizes := absf(_times[i]) + _positions[i].length() + _velocities[i].length() + absf(_yaws[i]) \
+				+ _camera_positions[i].length() + _camera_rotations[i].length() + absf(_camera_fovs[i])
+			if not (sizes < MOST_OF_ALL) or not (_times[i] >= before):
+				return false
+			before = _times[i]
+		return is_finite(start_time)
+
+	## All the arrays as long as each other (what is added is zero)
+	func _set_frame_count(count: int) -> void:
+		_times.resize(count)
+		_positions.resize(count)
+		_velocities.resize(count)
+		_yaws.resize(count)
+		_states.resize(count)
+		_feet.resize(count)
+		_bodies.resize(count * 3)
+		_conditions.resize(count)
+		_camera_positions.resize(count)
+		_camera_rotations.resize(count)
+		_camera_fovs.resize(count)
 
 	static func from_dict(d: Dictionary) -> RecordingData:
 		var recording := RecordingData.new()
@@ -325,12 +441,11 @@ class RecordingData:
 		recording.outcome = d.get("outcome", 0)
 
 		for frame_dict in d.get("frames", []):
-			recording.frames.append(RecordedFrame.from_dict(frame_dict))
+			recording.add_frame(RecordedFrame.from_dict(frame_dict))
 
 		for event_dict in d.get("events", []):
 			recording.events.append(RecordedEvent.from_dict(event_dict))
 
-		recording.keyframes.assign(d.get("keyframes", []))
 		recording.weather_snapshots.assign(d.get("weather", []))
 		recording.metadata = d.get("metadata", {})
 		return recording
@@ -351,11 +466,8 @@ var recording_start_time: float = 0.0
 ## Time since last frame
 var frame_accumulator: float = 0.0
 
-## Time since last keyframe
-var keyframe_accumulator: float = 0.0
-
-## Frame interval
-var frame_interval: float = 1.0 / 30.0
+## Time since the weather was looked at last
+var weather_accumulator: float = 0.0
 
 ## Player reference
 var player: PlayerController
@@ -384,8 +496,6 @@ func _ready() -> void:
 	ServiceLocator.get_service_async("PlayerController", func(p): player = p)
 	ServiceLocator.get_service_async("DroneCamera", func(c): drone_camera = c)
 	ServiceLocator.get_service_async("WeatherService", func(w): weather_service = w)
-
-	frame_interval = 1.0 / recording_fps
 
 	_connect_events()
 	print("[RecordingService] Initialized")
@@ -425,22 +535,33 @@ func _process(delta: float) -> void:
 	if not _climber_is_out():
 		return
 
-	# Check max duration
-	if _now() - current_recording.start_time > max_duration:
-		stop_recording()
-		return
+	weather_accumulator += delta
+	if weather_accumulator >= weather_interval:
+		weather_accumulator = 0.0
+		_record_weather()
 
 	frame_accumulator += delta
-	keyframe_accumulator += delta
+	var frame_interval := 1.0 / _frames_a_second()
 	if frame_accumulator < frame_interval:
 		return
 	# One frame a tick at most: after a long tick there is still only the one
 	# moment to record
 	frame_accumulator = fmod(frame_accumulator, frame_interval)
-	var is_keyframe := keyframe_accumulator >= keyframe_interval
-	if is_keyframe:
-		keyframe_accumulator = 0.0
-	_record_frame(is_keyframe)
+	if current_recording.frame_count() >= max_frames:
+		current_recording.thin_out()
+	_record_frame()
+
+
+## How often the climber is recorded now: on their feet, few frames say it all
+## (the replay fills in between them); sliding, riding, falling or at work with
+## their hands, every moment counts
+func _frames_a_second() -> float:
+	if player.smooth_velocity.length() > fast_speed:
+		return recording_fps
+	var animation := player.get_node_or_null("AnimationController") as PlayerAnimationController
+	if animation == null or animation.sense.activity in ON_THEIR_FEET:
+		return foot_fps
+	return recording_fps
 
 
 ## The climber is in the world, to be seen, and being simulated
@@ -460,15 +581,13 @@ func _now() -> float:
 ## steady run would be a jerky one in the replay.
 func _time_of_last_tick() -> float:
 	var ago := clampf(Engine.get_physics_interpolation_fraction(), 0.0, 1.0) * get_physics_process_delta_time()
-	var frames := current_recording.frames
-	var earliest := current_recording.start_time if frames.is_empty() else frames[-1].timestamp + 0.001
+	var earliest := current_recording.start_time if current_recording.frame_count() == 0 else current_recording.last_time() + 0.001
 	return maxf(_now() - ago, earliest)
 
 
-func _record_frame(is_keyframe: bool) -> void:
+func _record_frame() -> void:
 	var frame := RecordedFrame.new()
 	frame.timestamp = _time_of_last_tick()
-	frame.is_keyframe = is_keyframe
 
 	# Player state
 	if is_instance_valid(player) and record_player_state:
@@ -488,18 +607,20 @@ func _record_frame(is_keyframe: bool) -> void:
 		frame.camera_rotation = drone_camera.global_rotation
 		frame.camera_fov = drone_camera.fov
 
-	current_recording.frames.append(frame)
+	current_recording.add_frame(frame)
 
-	if is_keyframe:
-		current_recording.keyframes.append(current_recording.frames.size() - 1)
-		keyframe_recorded.emit(frame.timestamp)
 
-		# Also record weather on keyframes
-		if weather_service and record_weather:
-			current_recording.weather_snapshots.append({
-				"timestamp": frame.timestamp,
-				"conditions": weather_service.get_conditions_summary()
-			})
+## The weather, when it is not what it was: hours of the same sky are one entry
+func _record_weather() -> void:
+	if not is_instance_valid(weather_service) or not record_weather:
+		return
+	var conditions := weather_service.get_conditions_summary()
+	if not current_recording.weather_snapshots.is_empty():
+		var last: Dictionary = current_recording.weather_snapshots[-1].get("conditions", {})
+		if last.get("weather") == conditions["weather"] and last.get("wind_strength") == conditions["wind_strength"] \
+				and absf(float(last.get("wind_speed", INF)) - float(conditions["wind_speed"])) < WIND_CHANGE:
+			return
+	current_recording.weather_snapshots.append({"timestamp": _now(), "conditions": conditions})
 
 
 # =============================================================================
@@ -513,7 +634,8 @@ func start_recording(run_context: RunContext = null) -> void:
 	is_recording = true
 	recording_start_time = Time.get_ticks_msec() / 1000.0
 	frame_accumulator = 0.0
-	keyframe_accumulator = 0.0
+	# (the run's first look at the weather is not a second into it)
+	weather_accumulator = weather_interval
 
 	# A run picked up again goes on with the recording it was set aside with
 	var earlier: RecordingData = RecordingData.from_save(pending_restore) if not pending_restore.is_empty() else null
@@ -544,11 +666,11 @@ func stop_recording() -> void:
 		return
 
 	is_recording = false
-	current_recording.end_time = maxf(_now(), current_recording.frames[-1].timestamp if not current_recording.frames.is_empty() else current_recording.start_time)
+	current_recording.end_time = maxf(_now(), current_recording.last_time() if current_recording.frame_count() > 0 else current_recording.start_time)
 
 	recording_stopped.emit()
 	print("[RecordingService] Recording stopped - %d frames, %d events" % [
-		current_recording.frames.size(),
+		current_recording.frame_count(),
 		current_recording.events.size()
 	])
 
@@ -642,9 +764,11 @@ func _on_run_ended(run_context: RunContext, outcome: GameEnums.ResolutionType) -
 		"cause": run_context.end_cause if run_context != null else ""
 	})
 	current_recording.outcome = outcome
+	# The very end, however long ago the last frame was
+	if is_recording and _climber_is_out():
+		_record_frame()
 	stop_recording()
-	# Kept in memory for the replay. (It used to be written out as JSON at the
-	# end of every run, several megabytes that nothing ever read back.)
+	# (Kept in memory for the replay, and not written to disk)
 
 
 func _on_slide_started(entry_speed: float, slope_angle: float) -> void:
@@ -783,7 +907,7 @@ func get_recording_duration() -> float:
 func get_frame_count() -> int:
 	if current_recording == null:
 		return 0
-	return current_recording.frames.size()
+	return current_recording.frame_count()
 
 
 func get_summary() -> Dictionary:

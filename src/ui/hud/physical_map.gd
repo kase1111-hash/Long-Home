@@ -7,6 +7,9 @@ extends Control
 ## - Map is a physical tool, not a pause screen
 ## - Reading a map in a storm is hard
 ## - Stopping to check location has real costs
+##
+## The sheet is folded to the part of the mountain round the climber, in its full
+## width; a narrow strip at the side shows where on the whole mountain that is.
 
 # =============================================================================
 # SIGNALS
@@ -37,6 +40,12 @@ const STORM_VISIBILITY := 0.4
 ## Update interval for position (seconds)
 const POSITION_UPDATE_INTERVAL := 0.25
 
+## The paper, and the strip with the whole mountain on it (pixels)
+const PAPER_SIZE := Vector2(520, 500)
+const STRIP_WIDTH := 96.0
+## How much higher than the middle of the screen its upper edge is held (pixels)
+const RAISED := 70.0
+
 # =============================================================================
 # STATE
 # =============================================================================
@@ -53,17 +62,11 @@ var run_context: RunContext
 ## Terrain service reference
 var terrain_service: TerrainService
 
-## Topo map generator
-var topo_generator: TopoMapGenerator
+## Player position (world xz)
+var player_world_position: Vector2 = Vector2.ZERO
 
-## Cached map texture
-var map_texture: ImageTexture
-
-## Map data
-var map_data: TopoMapGenerator.TopoMapData
-
-## Player position on map
-var player_map_position: Vector2 = Vector2.ZERO
+## The way travelled so far, seen from above
+var _travelled: PackedVector2Array = PackedVector2Array()
 
 ## Position uncertainty radius
 var uncertainty_radius: float = UNCERTAINTY_BASE
@@ -83,7 +86,8 @@ var shake_time: float = 0.0
 
 var map_container: Control
 var map_background: TextureRect
-var map_display: TextureRect
+var map_display: MapPane
+var map_strip: MapStrip
 
 ## Where the map container sits when it is not shaking
 var _container_base_position: Vector2 = Vector2.ZERO
@@ -104,24 +108,16 @@ func _ready() -> void:
 	visible = false
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 
-	topo_generator = TopoMapGenerator.new()
-
 	# Build UI first: if TerrainService is already registered, the async
-	# callback fires synchronously and _generate_map needs the UI nodes
+	# callback fires synchronously and needs the UI nodes
 	_build_ui()
 	_connect_signals()
 
 	ServiceLocator.get_service_async("TerrainService", func(ts):
 		terrain_service = ts
-		# A different mountain may load later in the session
-		if not terrain_service.terrain_loaded.is_connected(_on_terrain_loaded):
-			terrain_service.terrain_loaded.connect(_on_terrain_loaded)
-		_generate_map()
+		# (A different mountain may load later in the session: the pane follows)
+		map_display.follow_terrain(terrain_service)
 	)
-
-
-func _on_terrain_loaded(_mountain_id: String) -> void:
-	_generate_map()
 
 
 func _build_ui() -> void:
@@ -129,9 +125,11 @@ func _build_ui() -> void:
 	map_container = Control.new()
 	map_container.name = "MapContainer"
 	map_container.set_anchors_preset(Control.PRESET_CENTER)
-	map_container.custom_minimum_size = Vector2(500, 400)
-	map_container.pivot_offset = Vector2(250, 400)  # Pivot at bottom center
+	map_container.custom_minimum_size = PAPER_SIZE
+	map_container.pivot_offset = Vector2(PAPER_SIZE.x * 0.5, PAPER_SIZE.y)  # Pivot at bottom center
 	add_child(map_container)
+	# (above the line with the keys)
+	map_container.position.y -= RAISED
 	# The shake offsets this base position instead of overriding the anchors
 	_container_base_position = map_container.position
 
@@ -172,33 +170,44 @@ func _build_ui() -> void:
 	map_area.name = "MapArea"
 	margin.add_child(map_area)
 
-	# Actual topo map display
-	map_display = TextureRect.new()
+	# The part of the sheet round the climber
+	map_display = MapPane.new()
 	map_display.name = "MapDisplay"
 	map_display.set_anchors_preset(Control.PRESET_FULL_RECT)
-	map_display.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	map_display.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	map_display.offset_right = -STRIP_WIDTH - 8.0
+	map_display.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	map_display.fit_length(1.0)
 	map_area.add_child(map_display)
 
 	# Route overlay
 	route_overlay = Control.new()
 	route_overlay.name = "RouteOverlay"
 	route_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	route_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	route_overlay.draw.connect(_on_route_overlay_draw)
-	map_area.add_child(route_overlay)
+	map_display.add_child(route_overlay)
 
 	# Position marker
 	position_marker = Control.new()
 	position_marker.name = "PositionMarker"
 	position_marker.set_anchors_preset(Control.PRESET_FULL_RECT)
+	position_marker.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	position_marker.draw.connect(_on_position_marker_draw)
-	map_area.add_child(position_marker)
+	map_display.add_child(position_marker)
+
+	# The whole mountain
+	map_strip = MapStrip.beside(map_display)
+	map_strip.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
+	map_strip.offset_left = -STRIP_WIDTH
+	map_strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	map_strip.drawn.connect(_on_strip_draw)
+	map_area.add_child(map_strip)
 
 	# Compass indicator (top right corner)
 	compass_indicator = Control.new()
 	compass_indicator.name = "Compass"
 	compass_indicator.custom_minimum_size = Vector2(40, 40)
-	compass_indicator.position = Vector2(420, 10)
+	compass_indicator.position = Vector2(PAPER_SIZE.x - STRIP_WIDTH - 76.0, 26)
 	compass_indicator.draw.connect(_on_compass_draw)
 	map_container.add_child(compass_indicator)
 
@@ -224,8 +233,8 @@ func _build_ui() -> void:
 	# Guidebook page clipped beside the map
 	route_card_panel = PanelContainer.new()
 	route_card_panel.name = "RouteCardPanel"
-	route_card_panel.position = Vector2(512, 0)
-	route_card_panel.custom_minimum_size = Vector2(300, 400)
+	route_card_panel.position = Vector2(PAPER_SIZE.x + 12.0, 0)
+	route_card_panel.custom_minimum_size = Vector2(300, PAPER_SIZE.y)
 	var card_style := StyleBoxFlat.new()
 	card_style.bg_color = Color(0.93, 0.9, 0.82)
 	card_style.border_width_left = 2
@@ -271,26 +280,8 @@ func _process(delta: float) -> void:
 
 
 # =============================================================================
-# MAP GENERATION
+# WHERE THE CLIMBER IS
 # =============================================================================
-
-func _generate_map() -> void:
-	if terrain_service == null:
-		return
-
-	# Get terrain bounds
-	var bounds_min := terrain_service.terrain_bounds_min
-	var bounds_max := terrain_service.terrain_bounds_max
-
-	# Map data and image are shared with the other map displays (generated
-	# once per terrain load)
-	map_data = topo_generator.get_terrain_map(terrain_service)
-	var image := topo_generator.get_terrain_image(terrain_service, Vector2i(600, 600))
-
-	# Create texture
-	map_texture = ImageTexture.create_from_image(image)
-	map_display.texture = map_texture
-
 
 func _update_player_position() -> void:
 	run_context = GameStateManager.get_current_run()
@@ -298,7 +289,8 @@ func _update_player_position() -> void:
 		return
 
 	var world_pos := run_context.position
-	player_map_position = _world_to_map(Vector2(world_pos.x, world_pos.z))
+	player_world_position = Vector2(world_pos.x, world_pos.z)
+	map_display.centre_on(player_world_position)
 
 	# Calculate uncertainty based on conditions
 	_calculate_uncertainty()
@@ -306,6 +298,7 @@ func _update_player_position() -> void:
 	# Redraw markers
 	position_marker.queue_redraw()
 	route_overlay.queue_redraw()
+	map_strip.queue_redraw()
 
 
 func _calculate_uncertainty() -> void:
@@ -345,20 +338,6 @@ func _calculate_uncertainty() -> void:
 ## True when the run's pack holds the given item
 func _has_gear(type: GameEnums.GearType) -> bool:
 	return run_context != null and run_context.gear_state != null and run_context.gear_state.has_item(type)
-
-
-func _world_to_map(world_pos: Vector2) -> Vector2:
-	if map_data == null or map_display == null:
-		return Vector2.ZERO
-
-	var map_size := map_display.size
-	var bounds_size := map_data.bounds_max - map_data.bounds_min
-
-	if bounds_size.x == 0 or bounds_size.y == 0:
-		return Vector2.ZERO
-
-	var normalized := (world_pos - map_data.bounds_min) / bounds_size
-	return normalized * map_size
 
 
 # =============================================================================
@@ -402,13 +381,12 @@ func _update_shake(delta: float) -> void:
 # =============================================================================
 
 func _on_position_marker_draw() -> void:
-	if map_data == null:
+	if map_display.map_data == null:
 		return
 
-	var map_size := map_display.size
-
 	# Draw uncertainty circle
-	var uncertainty_pixels := (uncertainty_radius / (map_data.bounds_max.x - map_data.bounds_min.x)) * map_size.x
+	var player_map_position := map_display.world_to_map(player_world_position)
+	var uncertainty_pixels := uncertainty_radius * map_display.pixels_per_metre
 	position_marker.draw_arc(
 		player_map_position,
 		uncertainty_pixels,
@@ -437,37 +415,32 @@ func _on_position_marker_draw() -> void:
 
 
 func _on_route_overlay_draw() -> void:
-	if run_context == null or map_data == null:
-		return
+	if run_context != null and map_display.map_data != null:
+		_draw_ways(route_overlay, map_display.to_screen(), 1.0)
 
+
+func _on_strip_draw() -> void:
+	if run_context != null and map_display.map_data != null:
+		_draw_ways(map_strip, map_strip.to_screen(), 0.75)
+		map_strip.draw_circle(map_strip.world_to_map(player_world_position), 3.5, Color(0.8, 0.2, 0.1))
+
+
+## The planned lines and the way travelled, on the map or on the strip
+func _draw_ways(on: Control, to_screen: Transform2D, thickness: float) -> void:
 	# Full route: the pencilled line up, fainter once it is behind you
 	var planned_ascent = run_context.get_meta("planned_ascent", PackedVector3Array())
 	if run_context.is_full_route() and planned_ascent.size() >= 2:
-		var up_points := PackedVector2Array()
-		for wp in planned_ascent:
-			up_points.append(_world_to_map(Vector2(wp.x, wp.z)))
 		var up_alpha := 0.25 if run_context.summit_reached else 0.55
-		route_overlay.draw_polyline(up_points, Color(0.15, 0.4, 0.3, up_alpha), 2.0)
+		MapSheet.draw_way(on, MapSheet.from_above(planned_ascent), Color(0.15, 0.4, 0.3, up_alpha), 2.0 * thickness, to_screen)
 
 	# Draw planned route
 	var planned_route = run_context.get_meta("planned_route", PackedVector3Array())
 	if planned_route.size() >= 2:
-		var points := PackedVector2Array()
-		for wp in planned_route:
-			var map_pos := _world_to_map(Vector2(wp.x, wp.z))
-			points.append(map_pos)
-
-		# Dashed line effect
-		route_overlay.draw_polyline(points, Color(0.2, 0.2, 0.6, 0.5), 2.0)
+		MapSheet.draw_way(on, MapSheet.from_above(planned_route), Color(0.2, 0.2, 0.6, 0.5), 2.0 * thickness, to_screen)
 
 	# Draw traveled path
-	if run_context.path_history.size() >= 2:
-		var points := PackedVector2Array()
-		for pos in run_context.path_history:
-			var map_pos := _world_to_map(Vector2(pos.x, pos.z))
-			points.append(map_pos)
-
-		route_overlay.draw_polyline(points, Color(0.6, 0.2, 0.2, 0.6), 1.5)
+	_travelled = MapSheet.from_above(run_context.path_history, _travelled)
+	MapSheet.draw_way(on, _travelled, Color(0.6, 0.2, 0.2, 0.6), 1.5 * thickness, to_screen)
 
 
 func _on_compass_draw() -> void:
@@ -525,6 +498,7 @@ func _update_route_card() -> void:
 		"on_paper": true,
 		"ascending": card["ascending"],
 		"max_pitches": 12,
+		"altitude": run_context.position.y,
 		"font_size": 11,
 	})
 	route_card_panel.visible = true
@@ -653,5 +627,9 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	# Close on escape or map button
 	if event.is_action_pressed("ui_cancel") or event.is_action_pressed("open_map"):
+		# B folds the map; it does not change what is on the climber's feet too
+		var player := ServiceLocator.get_service("PlayerController") as PlayerController
+		if player != null and player.input_handler != null:
+			player.input_handler.pass_over_presses()
 		close_map()
 		get_viewport().set_input_as_handled()

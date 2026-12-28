@@ -418,7 +418,7 @@ func _apply_camera_instruction(instr: CameraInstruction) -> void:
 
 		"hold":
 			# Maximum stabilization
-			camera.rotation_smoothing = 20.0
+			camera.hold_view()
 
 		"reveal_ascent":
 			# Prepare for final shot

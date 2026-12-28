@@ -24,8 +24,9 @@ signal collapse_imminent()
 # =============================================================================
 
 @export_group("Base Rates")
-## Base fatigue rate per second when moving
-@export var base_fatigue_rate: float = 0.00025
+## Base fatigue rate per second when moving. A whole mountain is up to forty
+## minutes on foot: a steady walk down the longest one ends tired, not spent
+@export var base_fatigue_rate: float = 0.000034
 ## Recovery rate per second when resting
 @export var base_recovery_rate: float = 0.005
 
@@ -114,13 +115,8 @@ func _physics_process(delta: float) -> void:
 
 
 func _apply_fatigue(delta: float) -> void:
-	var rate := _calculate_fatigue_rate()
-	var amount := rate * delta
-
-	# Apply body state modifiers
-	amount *= body_state.get_fatigue_rate_modifier()
-
-	body_state.add_fatigue(amount)
+	# (thirst, cold and injuries count in BodyState.add_fatigue)
+	body_state.add_fatigue(_calculate_fatigue_rate() * delta)
 	fatigue_changed.emit(body_state.fatigue)
 
 

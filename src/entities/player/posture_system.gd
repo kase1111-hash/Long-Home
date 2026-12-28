@@ -201,6 +201,12 @@ func _update_stability(target: float, delta: float) -> void:
 # =============================================================================
 
 func _can_slip() -> bool:
+	# Lying where a slide or a fall ended, they are held by what stopped them
+	if player.is_at_rest_place() and not player.input_handler.has_active_input():
+		return false
+	# So is somebody who climbs along a rock or a trunk, with a hand on it
+	if player.is_clinging() and player.is_against_something():
+		return false
 	return not player.is_in_crevasse() and not player.is_at_the_edge() and player.current_state in [
 		GameEnums.PlayerMovementState.STANDING,
 		GameEnums.PlayerMovementState.WALKING,
@@ -222,7 +228,7 @@ func _trigger_micro_slip() -> void:
 	var chance := TractionModel.slip_escalation_chance(margin) * (1.0 - _catch_chance())
 	if player.is_clinging():
 		chance *= clinging_escalation_scale
-	if randf() < chance:
+	if randf() < chance and not player.is_at_rest_place():
 		_escalate_slip(severity, margin)
 		return
 

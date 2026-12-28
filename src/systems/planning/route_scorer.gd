@@ -40,7 +40,11 @@ const OUTCOME_WORDS := {
 	GameEnums.ResolutionType.FATALITY: "did not return",
 }
 
-## Style deductions per incident type: [per incident, cap for the type, label]
+## Style deductions per incident type: [per incident, cap for the type, label].
+## Small things happen the more often the longer the way is: on a route longer
+## than STYLE_LENGTH each of them costs less in the same measure, so that the
+## same skill earns the same style on every mountain. What costs GRAVE or more
+## counts in full the first time, however long the route.
 const STYLE_COSTS := {
 	"fall_started": [0.10, 0.30, "fall"],
 	"fall_from_slip": [0.06, 0.18, "slip into a fall"],
@@ -67,6 +71,8 @@ const STYLE_COSTS := {
 	"avalanche_burial": [0.15, 0.3, "buried"],
 }
 
+const STYLE_LENGTH := 800.0
+const GRAVE := 0.15
 ## Style never drops below this (the line still went)
 const STYLE_FLOOR := 0.4
 ## Pace factor bounds
@@ -74,8 +80,9 @@ const PACE_MIN := 0.75
 const PACE_MAX := 1.25
 ## A path within this of the plan is "on plan" (metres)
 const PLAN_TOLERANCE := 25.0
-## Reference vertical for line points (metres)
+## Reference vertical for line points (metres), and how many of them count
 const REFERENCE_VERTICAL := 300.0
+const MOST_VERTICALS := 5.0
 ## Share of the ascent's points kept on a retreat
 const RETREAT_SHARE := 0.3
 const ONSIGHT_BONUS := 1.10
@@ -191,6 +198,7 @@ static func score_run(run: RunContext, terrain: TerrainService, routes: Array = 
 		legs.append({"phase": GameEnums.RunPhase.DESCENT, "path": path, "modes": modes, "rappels": _rappels_made(run, -INF, INF)})
 
 	var hardest := 0.0
+	var travelled := 0.0
 	for leg in legs:
 		var leg_path: PackedVector3Array = leg["path"]
 		if leg_path.size() < 2 or terrain == null:
@@ -201,7 +209,8 @@ static func score_run(run: RunContext, terrain: TerrainService, routes: Array = 
 		var m := RouteMetrics.measure(leg_path, terrain, leg_options)
 		var points := line_points(m.grade_value, m.controlled_vertical)
 		var is_ascent: bool = leg["phase"] == GameEnums.RunPhase.ASCENT
-		var matched := RouteSurvey.match_route(_voluntary_path(leg_path, leg["modes"]), guide)
+		var chosen_path := _voluntary_path(leg_path, leg["modes"])
+		var matched := RouteSurvey.match_climb(chosen_path, guide) if is_ascent else RouteSurvey.match_route(chosen_path, guide)
 		var matched_name := matched.name if matched != null else ""
 		if is_ascent:
 			score.ascent_grade = m.grade
@@ -214,6 +223,7 @@ static func score_run(run: RunContext, terrain: TerrainService, routes: Array = 
 		score.line_points += points
 		score.book_minutes += m.minutes
 		score.vertical += m.controlled_vertical
+		travelled += m.length
 		score.rappels += m.rappels
 		if m.grade_value >= hardest:
 			hardest = m.grade_value
@@ -233,11 +243,11 @@ static func score_run(run: RunContext, terrain: TerrainService, routes: Array = 
 	# --- outcome ------------------------------------------------------------
 	var outcome_word: String = OUTCOME_WORDS.get(run.outcome, "")
 	if score.retreated:
-		outcome_word = "retreated to base camp"
+		outcome_word = "turned back before the summit"
 	score.lines.append({"label": "Outcome: %s" % outcome_word, "value": "x%.2f" % score.outcome_factor})
 
 	# --- style --------------------------------------------------------------
-	_score_style(run, score)
+	_score_style(run, score, travelled)
 	var style_text := "Style: %s" % score.style_label
 	if not score.style_notes.is_empty():
 		style_text += " (%s)" % ", ".join(score.style_notes)
@@ -245,7 +255,7 @@ static func score_run(run: RunContext, terrain: TerrainService, routes: Array = 
 
 	# --- pace against the book (only for a finished route) ------------------
 	var success := run.outcome == GameEnums.ResolutionType.CLEAN_RETURN or run.outcome == GameEnums.ResolutionType.INJURED_RETURN
-	if success and score.book_minutes > 0.0 and score.minutes_taken > 0.0:
+	if success and run.is_on_its_own_ground() and score.book_minutes > 0.0 and score.minutes_taken > 0.0:
 		score.pace_factor = pace_factor(score.minutes_taken, score.book_minutes)
 		score.lines.append({
 			"label": "Pace: %s against the book's %s" % [RouteMetrics.format_minutes(score.minutes_taken), RouteMetrics.format_minutes(score.book_minutes)],
@@ -288,9 +298,10 @@ static func score_run(run: RunContext, terrain: TerrainService, routes: Array = 
 
 
 ## Points for a line: grows with the grade (about x1.22 per grade step) and
-## with the height covered under control (a little less than in proportion)
+## with the height covered under control (a little less than in proportion, up to
+## 1500 m)
 static func line_points(grade_value: float, vertical: float) -> float:
-	var height_factor := pow(clampf(vertical / REFERENCE_VERTICAL, 0.0, 3.0), 0.8)
+	var height_factor := pow(clampf(vertical / REFERENCE_VERTICAL, 0.0, MOST_VERTICALS), 0.8)
 	return 100.0 * pow(1.22, grade_value) * height_factor
 
 
@@ -301,8 +312,9 @@ static func pace_factor(minutes_taken: float, book_minutes: float) -> float:
 	return clampf(1.0 + 0.5 * log(book_minutes / minutes_taken), PACE_MIN, PACE_MAX)
 
 
-## Style factor and label from the run's incidents
-static func _score_style(run: RunContext, score: RouteScore) -> void:
+## Style factor and label from the run's incidents, on a way so many metres long
+static func _score_style(run: RunContext, score: RouteScore, length: float) -> void:
+	var long := maxf(1.0, length / STYLE_LENGTH)
 	var counts := {}
 	for incident in run.incidents:
 		var incident_type: String = incident.get("type", "")
@@ -312,7 +324,9 @@ static func _score_style(run: RunContext, score: RouteScore) -> void:
 	for incident_type in counts:
 		var cost: Array = STYLE_COSTS[incident_type]
 		var count: int = counts[incident_type]
-		deduction += minf(float(cost[0]) * float(count), float(cost[1]))
+		var each := float(cost[0])
+		var in_full := 1.0 if each >= GRAVE else 0.0
+		deduction += minf(each * (in_full + (float(count) - in_full) / long), float(cost[1]))
 		if float(cost[0]) >= 0.02:
 			var label: String = cost[2]
 			score.style_notes.append("%d %s%s" % [count, label, "" if count == 1 else "s"] if count > 1 else label)
