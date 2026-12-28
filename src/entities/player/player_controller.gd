@@ -61,9 +61,10 @@ const FLOOR_MAX_SLOPE := 60.0
 const WALK_SNAP_LENGTH := 0.3
 const MOTOR_SNAP_LENGTH := 0.6
 ## A lip lets go of skis and board that come to its edge faster than LIP_SPEED
-## (m/s). It is one where the ground LIP_AHEAD metres on lies LIP_STEP metres lower
-## than the slope as a whole falls away by (measured from LIP_REACH metres behind
-## to as far in front): more than a drift or a roll of snow does.
+## (m/s); a body that slides keeps to the snow. It is one where the ground
+## LIP_AHEAD metres on lies LIP_STEP metres lower than the slope as a whole falls
+## away by (measured from LIP_REACH metres behind to as far in front): more than a
+## drift or a roll of snow does.
 const LIP_SPEED := 6.0
 const LIP_AHEAD := 2.2
 const LIP_STEP := 1.1
@@ -379,7 +380,7 @@ func _apply_physics(delta: float) -> void:
 			velocity.z *= max(0, 1.0 - friction_force)
 
 	floor_snap_length = MOTOR_SNAP_LENGTH if motor else WALK_SNAP_LENGTH
-	if motor and is_at_a_lip():
+	if current_state == GameEnums.PlayerMovementState.SKIING and is_at_a_lip():
 		floor_snap_length = 0.0
 		_left_a_lip = true
 
@@ -665,7 +666,7 @@ func _on_landed(pre_velocity: Vector3) -> void:
 	var normal := Vector3.UP
 	if is_on_floor():
 		normal = get_floor_normal()
-	elif is_motor_driven() and terrain_service != null:
+	elif _left_a_lip and current_state == GameEnums.PlayerMovementState.SKIING:
 		# Skis and board touch down a hand's breadth before the body does
 		normal = terrain_service.get_normal_at(global_position)
 	var impact := maxf(0.0, -pre_velocity.dot(normal))

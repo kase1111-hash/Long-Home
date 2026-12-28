@@ -4,12 +4,15 @@ extends "res://tests/smoke_ski.gd"
 ##   1. every lip throws a rider who comes to it at 11 to 16 m/s into the air for
 ##      0.5 to 1.1 seconds, who then comes down on skis and rides on
 ##   2. slowly over its edge one keeps to the snow
-##   3. nothing else lets go of the skis on the line and beside it: no drift, no
+##   3. who slides over it, skis still on, keeps to the snow as well
+##   4. a hop where there is no lip comes down as hard as one falls
+##   5. nothing else lets go of the skis on the line and beside it: no drift, no
 ##      roll of snow
 ##
 ##   godot --headless --audio-driver Dummy --path . -s res://tests/smoke_lip.gd [-- --board]
 
-## ProceduralMountainGenerator.StretchKind.BOWL
+## ProceduralMountainGenerator.StretchKind
+const RUN := 1
 const BOWL := 3
 const RUN_UP := 22.0
 const AIR := Vector2(0.5, 1.1)
@@ -68,6 +71,10 @@ func _run() -> void:
 			_expect(ride["crashes"] == 0 and _state_name(player.current_state) == "SKIING", "and one comes down on one's skis")
 	var slow := await _ride(player, terrain, lips[0], down, 2.5, 4.0)
 	_expect(slow["speed"] < 6.0 and slow["air"] < 0.35, "slowly over its edge one keeps to the snow (%.2f s at %.1f m/s)" % [slow["air"], slow["speed"]])
+	for lip in lips:
+		var slide := await _slide(player, terrain, lip, down, 10.0)
+		_expect(slide["air"] < 0.35 and slide["state"] == "SLIDING", "who slides over it keeps to the snow (%.2f s in the air, then %s)" % [slide["air"], slide["state"]])
+	await _check_hop(player, terrain)
 	Engine.time_scale = 1.0
 	Engine.physics_ticks_per_second = 60
 	_check_open_snow(player, terrain, lips)
@@ -114,6 +121,49 @@ func _ride(player: Node3D, terrain: Object, lip: Vector2, down: Vector3, speed: 
 	player.landed.disconnect(landed)
 	out["crashes"] = _crashes - before
 	return out
+
+
+## Down over a lip on one's back, skis still on
+func _slide(player: Node3D, terrain: Object, lip: Vector2, down: Vector3, speed: float) -> Dictionary:
+	_place(player, terrain, lip - Vector2(down.x, down.z) * 12.0)
+	var ahead: float = terrain.get_height_at(player.global_position + down * 3.0)
+	player.velocity = (Vector3(0.0, ahead - terrain.get_height_at(player.global_position), 0.0) + down * 3.0).normalized() * speed
+	player.current_cell = terrain.get_cell_at(player.global_position)
+	player.set_stability(0.5)
+	player.start_slide(true, "test")
+	var out := {"air": 0.0, "state": ""}
+	for _i in range(100):
+		await physics_frame
+		out["air"] = maxf(out["air"], player.air_time)
+		out["state"] = _state_name(player.current_state)
+		if out["state"] != "SLIDING":
+			break
+	return out
+
+
+## A metre above the snow of a run, on skis at 12 m/s: only behind a lip does one
+## come down softly on the slope
+func _check_hop(player: Node3D, terrain: Object) -> void:
+	for stretch in terrain.procedural_result.stretches:
+		if stretch.kind != RUN:
+			continue
+		var line: PackedVector2Array = terrain.procedural_result.corridor
+		var i: int = (stretch.from_index + stretch.to_index) / 2 - 12
+		var way := (line[i + 6] - line[i]).normalized()
+		_place(player, terrain, line[i])
+		player.velocity = Vector3(way.x * 6.0, terrain.get_height_at(player.global_position + Vector3(way.x, 0.0, way.y) * 6.0) - terrain.get_height_at(player.global_position), way.y * 6.0).normalized() * 12.0
+		player.global_position.y += 1.0
+		player.look_at(player.global_position + Vector3(way.x, 0.0, way.y), Vector3.UP)
+		player.change_state(_enums.PlayerMovementState["SKIING"])
+		player.ski.heading = Vector3(way.x, 0.0, way.y)
+		player.set_stability(1.0)
+		var blow := [0.0]
+		var landed := func(impact: float) -> void: blow[0] = maxf(blow[0], impact)
+		player.landed.connect(landed)
+		await _seconds(1.2)
+		player.landed.disconnect(landed)
+		_expect(blow[0] > 5.0, "a hop where there is no lip comes down as hard as one falls (%.1f m/s)" % blow[0])
+		return
 
 
 ## Nothing but a lip is taken for one: not where the line goes and beside it, and
