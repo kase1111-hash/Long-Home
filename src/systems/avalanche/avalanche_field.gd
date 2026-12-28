@@ -469,7 +469,8 @@ func slab_area(trigger: int, target_area: float, wet_activity: float) -> PackedI
 	return area
 
 
-## Cells of an area whose uphill neighbour is outside it: the crown
+## Cells of an area whose uphill neighbour is outside it, or is no higher (the top
+## of a hump): the crown
 func crown_of(area: PackedInt32Array) -> PackedInt32Array:
 	var inside := {}
 	for i in area:
@@ -480,7 +481,7 @@ func crown_of(area: PackedInt32Array) -> PackedInt32Array:
 		if up.length_squared() < 0.0001:
 			continue
 		var above := index_of(world_of(i) + up.normalized() * STEP)
-		if not inside.has(above):
+		if not inside.has(above) or elevation[above] <= elevation[i]:
 			crown.append(i)
 	return crown
 

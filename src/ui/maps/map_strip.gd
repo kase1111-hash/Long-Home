@@ -6,7 +6,10 @@ extends Control
 ## and down then move the window along the mountain.
 ##
 ## What else belongs on it (the climber, a line) is drawn by its owner, on the
-## signal draw, with world_to_map().
+## signal drawn, with world_to_map().
+
+## The mountain is on it: whoever has something to add draws it now
+signal drawn()
 
 const FRAME_COLOR := Color(0.85, 0.2, 0.12)
 ## Pixels a second that the window moves while up or down is held
@@ -18,6 +21,9 @@ var is_steerable: bool = false:
 	set(value):
 		is_steerable = value
 		focus_mode = Control.FOCUS_ALL if value else Control.FOCUS_NONE
+		# Up and down are its own; left and right lead away from it
+		focus_neighbor_top = NodePath(".") if value else NodePath()
+		focus_neighbor_bottom = focus_neighbor_top
 
 var _picture: Texture2D = null
 var _shown: TopoMapGenerator.TopoMapData = null
@@ -74,6 +80,7 @@ func _draw() -> void:
 	var rect := get_map_rect()
 	draw_texture_rect(_picture, rect, false)
 	draw_rect(rect, Color(0.3, 0.27, 0.22), false, 1.0)
+	drawn.emit()
 	# The part in the window
 	var view := pane.get_view().intersection(Rect2(pane.world_bounds_min, pane.world_bounds_max - pane.world_bounds_min))
 	var frame := Rect2(world_to_map(view.position), Vector2.ZERO).expand(world_to_map(view.end))

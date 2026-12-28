@@ -43,6 +43,8 @@ const POSITION_UPDATE_INTERVAL := 0.25
 ## The paper, and the strip with the whole mountain on it (pixels)
 const PAPER_SIZE := Vector2(520, 500)
 const STRIP_WIDTH := 96.0
+## How much higher than the middle of the screen its upper edge is held (pixels)
+const RAISED := 70.0
 
 # =============================================================================
 # STATE
@@ -126,6 +128,8 @@ func _build_ui() -> void:
 	map_container.custom_minimum_size = PAPER_SIZE
 	map_container.pivot_offset = Vector2(PAPER_SIZE.x * 0.5, PAPER_SIZE.y)  # Pivot at bottom center
 	add_child(map_container)
+	# (above the line with the keys)
+	map_container.position.y -= RAISED
 	# The shake offsets this base position instead of overriding the anchors
 	_container_base_position = map_container.position
 
@@ -196,7 +200,7 @@ func _build_ui() -> void:
 	map_strip.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
 	map_strip.offset_left = -STRIP_WIDTH
 	map_strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	map_strip.draw.connect(_on_strip_draw)
+	map_strip.drawn.connect(_on_strip_draw)
 	map_area.add_child(map_strip)
 
 	# Compass indicator (top right corner)
@@ -494,6 +498,7 @@ func _update_route_card() -> void:
 		"on_paper": true,
 		"ascending": card["ascending"],
 		"max_pitches": 12,
+		"altitude": run_context.position.y,
 		"font_size": 11,
 	})
 	route_card_panel.visible = true

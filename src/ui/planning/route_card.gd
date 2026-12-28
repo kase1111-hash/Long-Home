@@ -18,6 +18,8 @@ const SCREEN_DIM := Color(0.62, 0.62, 0.66)
 ##   description  String  guidebook blurb under the title
 ##   ascending    bool    the line is climbed (pitch words change)
 ##   max_pitches  int     cap on listed pitches (default all)
+##   altitude     float   where the climber is: with a cap, the list begins with
+##                        the pitch at this height (default: with the first)
 ##   font_size    int     body size (default 13)
 static func fill(container: Control, title: String, metrics: RouteMetrics.Result, options: Dictionary = {}) -> void:
 	for child in container.get_children():
@@ -57,15 +59,29 @@ static func fill(container: Control, title: String, metrics: RouteMetrics.Result
 	container.add_child(avalanche)
 
 	var max_pitches: int = options.get("max_pitches", 99)
-	var shown := 0
-	for pitch in metrics.pitches:
-		if shown >= max_pitches:
-			container.add_child(_label("  … %d more" % (metrics.pitches.size() - shown), body_size - 1, dim))
-			break
-		shown += 1
-		var line := _label("%d.  %s  [%s]" % [shown, RouteMetrics.describe_pitch(pitch, ascending), RouteMetrics.format_minutes(pitch.minutes)], body_size - 1, ink)
+	var first := 0
+	if options.has("altitude"):
+		first = clampi(pitch_at(metrics, options["altitude"]), 0, maxi(metrics.pitches.size() - max_pitches, 0))
+	var end := mini(first + max_pitches, metrics.pitches.size())
+	if first > 0:
+		container.add_child(_label("  … %d before" % first, body_size - 1, dim))
+	for i in range(first, end):
+		var pitch := metrics.pitches[i]
+		var line := _label("%d.  %s  [%s]" % [i + 1, RouteMetrics.describe_pitch(pitch, ascending), RouteMetrics.format_minutes(pitch.minutes)], body_size - 1, ink)
 		line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		container.add_child(line)
+	if end < metrics.pitches.size():
+		container.add_child(_label("  … %d more" % (metrics.pitches.size() - end), body_size - 1, dim))
+
+
+## The pitch a climber with an altimeter is on: the last that begins at this height
+## or before it
+static func pitch_at(metrics: RouteMetrics.Result, altitude: float) -> int:
+	for i in range(metrics.pitches.size() - 1, 0, -1):
+		var begins := metrics.pitches[i].start_elevation
+		if (begins <= altitude) if metrics.ascending else (begins >= altitude):
+			return i
+	return 0
 
 
 ## "1h 34m · 526 m, down 205 m · 1 abseil"

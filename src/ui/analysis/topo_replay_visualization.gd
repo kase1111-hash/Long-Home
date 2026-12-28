@@ -189,7 +189,7 @@ func _build_map_column(parent: Control) -> void:
 	map_strip.offset_right = -4.0
 	map_strip.offset_top = 4.0
 	map_strip.offset_bottom = -4.0
-	map_strip.draw.connect(_on_strip_draw)
+	map_strip.drawn.connect(_on_strip_draw)
 	map_panel.add_child(map_strip)
 
 	legend = HBoxContainer.new()

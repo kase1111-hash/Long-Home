@@ -300,11 +300,11 @@ func _check_window() -> void:
 	var pane: Control = (load("res://src/ui/planning/topo_map_display.gd") as GDScript).new()
 	var strip: Control = pane.make_strip()
 	var frame := Control.new()
+	pane.size = Vector2(1310, 920)
+	strip.size = Vector2(200, 912)
 	root.add_child(frame)
 	frame.add_child(pane)
 	frame.add_child(strip)
-	pane.size = Vector2(1310, 920)
-	strip.size = Vector2(200, 912)
 	for _i in range(300):
 		if pane.map_data != null:
 			break
@@ -320,7 +320,7 @@ func _check_window() -> void:
 	var along: Vector2 = pane.world_to_map(start + Vector2(0, 100)) - origin
 	_expect(is_equal_approx(across.x, along.y) and across.x > 80.0, "100 m are as long down the mountain as across it (%.0f and %.0f pixels)" % [across.x, along.y])
 	_expect(pane.map_to_world(pane.world_to_map(camp)).distance_to(camp) < 0.01, "a place on the map leads back to the place on the mountain")
-	_expect(pane.world_to_map(pane.world_bounds_min).x >= -0.5 and pane.world_to_map(pane.world_bounds_max).x <= pane.size.x + 0.5, "the width of the mountain goes in")
+	_expect(absf(pane.world_to_map(pane.world_bounds_min).x) < 1.0 and absf(pane.world_to_map(pane.world_bounds_max).x - pane.size.x) < 1.0, "the width of the mountain fills the window")
 	_expect(not Rect2(Vector2.ZERO, pane.size).has_point(pane.world_to_map(camp)), "its length does not")
 
 	# The wheel goes along it, and stops at its end (north is up, wherever the camp is)
@@ -543,6 +543,21 @@ func _check_length() -> void:
 		_scorer._score_style(run, score, 800.0 * times)
 		styles.append(score.style_factor)
 	_expect(styles[0] < 1.0 and is_equal_approx(styles[0], styles[1]), "as clean a style over five times the way is as good a style (x%.2f and x%.2f)" % styles)
+
+	# The card in the hand begins where the climber is: a long line has more pitches
+	# than there is room for on it
+	var card: GDScript = load("res://src/ui/planning/route_card.gd")
+	var metrics: Object = _survey.lines(_locator.get_service("TerrainService"))[0].metrics
+	var middle: int = metrics.pitches.size() / 2
+	var altitude: float = (metrics.pitches[middle].start_elevation + metrics.pitches[middle].end_elevation) * 0.5
+	var listed := []
+	for options: Dictionary in [{"max_pitches": 5}, {"max_pitches": 5, "altitude": altitude}]:
+		var box := VBoxContainer.new()
+		card.fill(box, "A line", metrics, options)
+		listed.append(box.get_children().filter(func(row: Node) -> bool: return row is Label and row.text.contains(".  ")).map(func(row: Node) -> int: return int(row.text)))
+		box.free()
+	_expect(listed[0] == [1, 2, 3, 4, 5], "at the hut the route card begins with the first pitch (%s)" % [listed[0]])
+	_expect(listed[1].size() == 5 and absi(listed[1][0] - middle - 1) <= 3, "half way down with the pitch there (%s of %d, at %d m)" % [listed[1], metrics.pitches.size(), roundi(altitude)])
 
 
 # =============================================================================

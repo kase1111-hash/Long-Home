@@ -131,7 +131,7 @@ func _ready() -> void:
 func make_strip() -> MapStrip:
 	strip = MapStrip.beside(self)
 	strip.is_steerable = true
-	strip.draw.connect(_draw_on_strip)
+	strip.drawn.connect(_draw_on_strip)
 	strip.focus_entered.connect(queue_redraw)
 	strip.focus_exited.connect(queue_redraw)
 	return strip

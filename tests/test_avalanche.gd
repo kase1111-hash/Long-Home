@@ -23,6 +23,8 @@ const SNOW_POWDER := 3
 const SLAB_DRAWS := 60
 ## Natural avalanches start this close to the climber (AvalancheSystem.NATURAL_REACH)
 const REACH := 400.0
+## The field is worked out in squares of 64 m, near when their middle is near
+const HALF_A_SQUARE := 46.0
 
 var _enums: Node
 var _locator: Node
@@ -191,24 +193,24 @@ func _check_forest(terrain: Object) -> void:
 	var service: Object = _locator.get_service("AvalancheService")
 	var day: Object = service.generate_with_danger("knife_edge", 3, 11)
 	var field: Object = _field_script.build(terrain, day)
+	# The same slopes with their trees and without: where the woods stand, the slopes
+	# face other ways and lie lower than those above the treeline
 	var open_sum := 0.0
-	var open_n := 0
 	var wood_sum := 0.0
 	var wood_n := 0
 	for i in range(field.slope.size()):
-		if field.snow[i] == 0 or field.slope[i] < 32.0 or field.slope[i] > 45.0:
+		if field.snow[i] == 0 or field.slope[i] < 32.0 or field.slope[i] > 45.0 or field.forest[i] < 0.6:
 			continue
-		var value: float = maxf(field.dry[i], field.wet[i])
-		if field.forest[i] >= 0.6:
-			wood_sum += value
-			wood_n += 1
-		elif field.forest[i] == 0.0:
-			open_sum += value
-			open_n += 1
-	if wood_n >= 5 and open_n >= 5:
-		_expect(wood_sum / wood_n < 0.5 * open_sum / open_n, "dense forest anchors the snowpack (%.2f in the trees, %.2f in the open)" % [wood_sum / wood_n, open_sum / open_n])
-	else:
-		_expect(true, "too little steep forest on the beginner's mountain to compare (%d cells)" % wood_n)
+		var trees: float = field.forest[i]
+		field._rate_cell(i, 0.0)
+		wood_sum += maxf(field.dry[i], field.wet[i])
+		field.forest[i] = 0.0
+		field._rate_cell(i, 0.0)
+		open_sum += maxf(field.dry[i], field.wet[i])
+		field.forest[i] = trees
+		wood_n += 1
+	_expect(wood_n >= 5, "there is steep forest on the beginner's mountain (%d places)" % wood_n)
+	_expect(wood_sum < 0.5 * open_sum, "dense forest anchors the snowpack (%.2f with the trees, %.2f without)" % [wood_sum / maxi(wood_n, 1), open_sum / maxi(wood_n, 1)])
 
 
 func _check_field(terrain: Object) -> void:
@@ -308,7 +310,7 @@ func _check_field_in_pieces(terrain: Object, day: Object, whole: Object) -> void
 	var furthest := 0.0
 	for _draw in range(200):
 		furthest = maxf(furthest, whole.world_of(whole.pick_start_near(rng, 0.0, at, REACH)).distance_to(at))
-	_expect(furthest > 100.0 and furthest <= REACH, "natural avalanches start in the climber's part of the mountain (%.0f m away at most)" % furthest)
+	_expect(furthest > 100.0 and furthest <= REACH + HALF_A_SQUARE, "natural avalanches start in the climber's part of the mountain (%.0f m away at most)" % furthest)
 
 
 # =============================================================================

@@ -410,9 +410,9 @@ static func describe(route: GuideRoute) -> String:
 				lead += ", though the rope still comes out."
 		Style.DIRECT:
 			if m.rappels > 0:
-				lead = "Straight down the fall line. Short and committing: the cliff bands are abseiled, not avoided, and once the rope is pulled there is no way back up."
+				lead = "Straight down the fall line: the shortest way, and a committing one. The cliff bands are abseiled, not avoided, and once the rope is pulled there is no way back up."
 			else:
-				lead = "Straight down the fall line: steeper than the normal route and far shorter."
+				lead = "Straight down the fall line: steeper than the normal route, and shorter."
 		Style.SNOW:
 			lead = "Keeps to snow the whole way: the ski and glissade line. Fast when the snow is good; know where it runs out before you commit."
 		Style.RIB:

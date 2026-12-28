@@ -94,7 +94,7 @@ func refresh_map() -> void:
 	set_process(true)
 	if _printer.is_printed(_terrain):
 		_take_map()
-	_place_sheet()
+	_fit()
 
 
 func _process(_delta: float) -> void:

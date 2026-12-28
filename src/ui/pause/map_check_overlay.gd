@@ -135,7 +135,7 @@ func _build_ui() -> void:
 	map_strip.offset_top = HEADER_HEIGHT
 	map_strip.offset_bottom = -10.0
 	map_strip.is_steerable = true
-	map_strip.draw.connect(_on_strip_draw)
+	map_strip.drawn.connect(_on_strip_draw)
 	map_container.add_child(map_strip)
 
 	# Info panel (right side)
@@ -319,7 +319,7 @@ func _draw_ways(on: Control, to_screen: Transform2D, thickness: float) -> void:
 	# Draw planned route if available
 	var planned_route = run_context.get_meta("planned_route", PackedVector3Array())
 	if planned_route.size() >= 2:
-		MapSheet.draw_way(on, MapSheet.from_above(planned_route), Color(0.9, 0.4, 0.3, 0.6), 3.0 * thickness, to_screen)
+		MapSheet.draw_way(on, MapSheet.from_above(planned_route), Color(0.2, 0.2, 0.65, 0.7), 3.0 * thickness, to_screen)
 
 	# Draw traveled path
 	MapSheet.draw_way(on, MapSheet.from_above(run_context.path_history), Color(0.2, 0.55, 0.3, 0.8), 2.0 * thickness, to_screen)
@@ -401,6 +401,7 @@ func _update_info_panel() -> void:
 			RouteCard.fill(card_box, card["title"], card["metrics"], {
 				"ascending": card["ascending"],
 				"max_pitches": 10,
+				"altitude": player_position.y,
 				"font_size": 11,
 			})
 			content.add_child(HSeparator.new())
