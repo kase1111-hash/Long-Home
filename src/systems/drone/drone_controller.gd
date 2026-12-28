@@ -96,6 +96,9 @@ var _track: Vector3 = Vector3.ZERO
 var _track_motion: Vector3 = Vector3.ZERO
 var _subject_was: Vector3 = Vector3.ZERO
 var _has_track: bool = false
+## How much of that the drone still goes along with once it lets them go (in x): less and
+## less. Where they stop dead it stops behind them, and does not run on over their heads
+var _along := EasedMotion.new()
 
 ## Horizontal unit vector pointing back up the fall line from the subject
 ## (behind them on flat ground), and its bearing about the vertical. It swings
@@ -106,13 +109,15 @@ var _bearing := EasedMotion.new()
 var _bearing_wanted: float = 0.0
 
 ## How closely the evened-out way follows the real one (1/s): along it, and to the
-## sides when the subject is fast. Turns that swing to and fro are theirs to make:
-## the drone goes down the middle of them
+## sides and up and down when the subject is fast. Turns that swing to and fro, and
+## jumps and dips, are theirs to make: the drone goes down the middle of them
 const TRACK_RATE := 1.2
 const TRACK_RATE_ASIDE := 0.8
 const FAST := 12.0
 ## How closely the drone's point follows that (1/s): what is left of a jolt is spread out
 const TRAIL_RATE := 4.0
+## How soon the drone lets a subject go (1/s): at 25 m/s it runs on for about 30 m
+const LET_GO_RATE := 1.6
 ## Further than this in one tick (m), the subject was put there and did not move
 const JUMP := 3.0
 ## Below this slope there is no fall line worth following
@@ -173,6 +178,10 @@ func _physics_process(delta: float) -> void:
 
 	_process_pending_moves()
 	_update_track(delta)
+	if is_following or is_orbiting:
+		_along.put(Vector3.RIGHT)
+	else:
+		_along.toward(Vector3.ZERO, LET_GO_RATE, delta)
 	_update_drift(delta)
 
 	if is_orbiting:
@@ -221,8 +230,7 @@ func _update_track(delta: float) -> void:
 	var way := Vector3(_even_speed.x, 0.0, _even_speed.z)
 	var aside := Vector3.ZERO
 	if way.length() > 0.1:
-		var across := Vector3.UP.cross(way.normalized())
-		aside = across * across.dot(off)
+		aside = off - way.normalized() * way.normalized().dot(off)
 	var rate := lerpf(TRACK_RATE, TRACK_RATE_ASIDE, smoothstep(0.0, 1.0, way.length() / FAST))
 	off -= aside
 	_even_speed += (off * TRACK_RATE * TRACK_RATE + aside * rate * rate) * delta
@@ -313,9 +321,9 @@ func get_movement_input() -> Vector3:
 
 
 ## The part of the drone's speed that is its subject's: it is taken along with
-## them, however fast they go
+## them, however fast they go, and lets them go softly
 func get_carried_velocity() -> Vector3:
-	return _track_motion if is_following or is_orbiting else Vector3.ZERO
+	return _track_motion if is_following or is_orbiting else _track_motion * _along.at.x
 
 
 ## How fast the subject is going, without the bumps
@@ -456,7 +464,12 @@ func _lift_to_see_from(offset: Vector3) -> float:
 ## True when neither ground, rock nor a tree lies between a point and the subject
 ## (`gone`: when they have gone this much further)
 func _can_see_subject_from(point: Vector3, gone: Vector3 = Vector3.ZERO) -> bool:
-	var eye := drone.subject.global_position + gone + Vector3.UP * SIGHT_HEIGHT
+	var eye := drone.subject.global_position + gone
+	# (straight on is not always over the ground: where the slope eases off they go
+	# along it)
+	if gone != Vector3.ZERO and drone.terrain_service != null:
+		eye.y = maxf(eye.y, drone.terrain_service.get_height_at(eye))
+	eye.y += SIGHT_HEIGHT
 	if drone.is_inside_tree():
 		var space := drone.get_world_3d().direct_space_state
 		if space != null:

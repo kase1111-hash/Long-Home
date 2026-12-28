@@ -8,8 +8,8 @@ extends SceneTree
 ##   3. with a skier at 25 m/s it keeps up, keeps them in the frame and mostly in
 ##      sight, and does not run past them, nor hang over them, when they stop
 ##   4. late, missed and badly framed moments drift: the view never jumps
-##   5. once a fatal event begins it lets the climber go, stops soon, and then the
-##      view rests
+##   5. once a fatal event begins it lets the climber go, stops soon, not over their
+##      head, and then the view rests
 ##
 ##   godot --headless --audio-driver Dummy --path . -s res://tests/test_drone.gd
 ##
@@ -121,6 +121,7 @@ func _run() -> void:
 	await _check_standing(run)
 	await _check_shots(run)
 	await _check_imperfection()
+	_check_looking_ahead(run)
 	await _check_skier(run)
 	await _check_fatal(run)
 	_finish("")
@@ -200,6 +201,18 @@ func _check_imperfection() -> void:
 	_expect(_eye._slow_for <= 0.0 and _eye._framing_for <= 0.0, "and passes")
 
 
+## Where the drone looks for a clear view of a skier who will be there in a moment:
+## where a slope eases off, straight on is below the snow, and they are not
+func _check_looking_ahead(run: Object) -> void:
+	_blow(false)
+	_put_climber(run)
+	var at := _player.global_position
+	var gone := _flat(run.slope_direction) * 20.0
+	gone.y = float(_terrain.get_height_at(at + gone)) - 3.0 - at.y
+	var over := at + gone + Vector3(0.0, 23.0, 0.0) - gone.normalized() * 5.0
+	_expect(_drone.controller._can_see_subject_from(over, gone), "a slope that eases off ahead does not hide the skier from the drone")
+
+
 func _check_skier(run: Object) -> void:
 	for storm: bool in [false, true]:
 		_blow(storm)
@@ -240,23 +253,36 @@ func _check_skier(run: Object) -> void:
 
 
 func _check_fatal(run: Object) -> void:
-	_blow(false)
-	_put_climber(run)
-	_drones.execute_context_shot()
-	_drone.reposition_to_subject()
-	await _seconds(1.0)
-	_set_off(run)
-	await _seconds(FAST / SETS_OFF + 3.0)
-	var phases: Dictionary = _enums.FatalPhase
-	var from := _drone.global_position
-	var speed: float = _drone.velocity.length()
-	_event_bus.fatal_event_started.emit(int(phases["MOMENT_OF_ERROR"]))
-	_expect(_drone.let_subject_go and speed > FAST * 0.6, "a fatal event begins with the drone at %.0f m/s" % speed)
-	await _watch(5.0)
-	var gone := 0.0
-	for place in _places:
-		gone = maxf(gone, place.distance_to(from))
-	_expect(gone < 45.0, "the drone lets the climber go: %.0f m further at most" % gone)
+	# Once with a skier who stops dead against something, once with one who goes on
+	for dead: bool in [true, false]:
+		_blow(false)
+		_put_climber(run)
+		_drones._end_fatal_sequence()
+		_drones.execute_context_shot()
+		_drone.reposition_to_subject()
+		await _seconds(1.0)
+		_set_off(run)
+		await _seconds(FAST / SETS_OFF + 3.0)
+		var phases: Dictionary = _enums.FatalPhase
+		var from := _drone.global_position
+		var speed: float = _drone.velocity.length()
+		_event_bus.fatal_event_started.emit(int(phases["MOMENT_OF_ERROR"]))
+		_expect(_drone.let_subject_go and speed > FAST * 0.6, "a fatal event begins with the drone at %.0f m/s" % speed)
+		if dead:
+			_speed = 0.0
+			_speed_wanted = 0.0
+		await _watch(5.0)
+		if dead:
+			var steepest := 0.0
+			for picture in _pictures:
+				steepest = maxf(steepest, picture["above"])
+			_expect(steepest < 62.0, "the climber stops dead and the drone does not run on over them (%.0f degrees up at most)" % steepest)
+			_way = Vector3.ZERO
+			continue
+		var gone := 0.0
+		for place in _places:
+			gone = maxf(gone, place.distance_to(from))
+		_expect(gone < 45.0, "the drone lets the climber go: %.0f m further at most" % gone)
 	_drones.hold_position()
 	_eye.lose_subject()
 	await _seconds(4.0)
