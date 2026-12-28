@@ -50,6 +50,9 @@ const MOST_SIGNS := 12
 const SIGNS_LENGTH := 1000.0
 ## Further than this in one step is not walked or ridden (metres)
 const LONGEST_STEP := 3.0
+## The snow that is read before all other: what can break when the climber sets off
+## a slope (metres)
+const NEAR_REACH := 180.0
 ## A collapse can release a steep slope this far away (metres)
 const REMOTE_REACH := 25.0
 ## Natural releases and serac falls start this close to the climber (metres)
@@ -60,6 +63,9 @@ const NATURAL_RATE: Array[float] = [0.0, 0.0, 0.15, 0.8, 3.0, 8.0]
 const ICEFALL_RATE := 0.6
 ## Slab area by size (m^2)
 const SLAB_AREA: Array[float] = [0.0, 220.0, 1100.0, 4000.0, 10000.0]
+## and how much smaller or bigger than that one can be
+const LEAST_SLAB := 0.6
+const MOST_SLAB := 1.4
 ## Parcels per avalanche (bigger slabs share them out)
 const MAX_PARCELS := 220
 const PRESIM_PARCELS := 70
@@ -182,11 +188,18 @@ var _signs_left: int = MOST_SIGNS
 var _was_at: Vector2 = Vector2.INF
 var _moved: float = 0.0
 ## The last day's avalanches that are still to be laid on the mountain: the place
-## on the route each is to be near. And the one that is being worked out
+## on the route each is to be near. And the one that is being worked out: the cell
+## it starts in, then the snow itself
 var _recent_places: PackedVector2Array = PackedVector2Array()
+var _recent_start: int = -1
 var _recent_flow: AvalancheFlow = null
 var _recent_tries: int = 0
 var _recent_dice: RandomNumberGenerator = null
+## Is it part of the ground already? (It is drawn a frame later)
+var _recent_is_laid: bool = false
+## What the flows that have come to rest will do to the ground (by flow id), made
+## ready before it is done
+var _edits: Dictionary = {}
 var _cracks: Array[ShootingCracks] = []
 var _rng := RandomNumberGenerator.new()
 
@@ -272,7 +285,12 @@ func _reset() -> void:
 	_was_at = Vector2.INF
 	_moved = 0.0
 	_recent_places.clear()
+	_recent_start = -1
 	_recent_flow = null
+	_recent_dice = null
+	_recent_tries = 0
+	_recent_is_laid = false
+	_edits.clear()
 	_settled.clear()
 	field = null
 	active = false
@@ -302,7 +320,10 @@ func _physics_process(delta: float) -> void:
 	if _recent_places.is_empty():
 		field.go_on(_was_at, NATURAL_REACH + 80.0, Time.get_ticks_usec() + FIELD_BUDGET)
 	elif flows.is_empty():
-		_place_next_recent(Time.get_ticks_usec() + RECENT_BUDGET, false)
+		# (the snow the climber could set off comes before any of it)
+		var until := Time.get_ticks_usec() + RECENT_BUDGET
+		if field.go_on(_was_at, NEAR_REACH, until):
+			_place_next_recent(until, false)
 
 	if caught_flow != null or buried:
 		_update_caught(delta)
@@ -525,6 +546,9 @@ func _check_naturals(delta: float) -> void:
 
 ## The day's avalanche state as plain data, for a suspended run's save file
 func to_save() -> Dictionary:
+	if _recent_is_laid:
+		# It is in the ground, which is saved too: what is seen of it belongs to it
+		_place_next_recent(NEVER, false)
 	return {
 		"settled": _settled.duplicate(true),
 		"next_id": _next_id,
@@ -626,31 +650,51 @@ func _place_next_recent(until_usec: int, at_once: bool) -> bool:
 			_recent_dice = RandomNumberGenerator.new()
 			_recent_dice.seed = hash([conditions.seed, place])
 			_recent_tries = 0
-		_recent_tries += 1
-		_recent_flow = _start_recent(place)
+		if _recent_start < 0:
+			_recent_tries += 1
+			_recent_start = field.pick_start_near(_recent_dice, 0.6, place, RECENT_REACH)
+		if _recent_start >= 0:
+			# (as far as the slab can reach)
+			var problem := field.problem_now(_recent_start, 0.6)
+			var area := SLAB_AREA[problem.size] * MOST_SLAB if problem != null else 0.0
+			if not field.know_round(field.world_of(_recent_start), AvalancheField.slab_reach(area), until_usec):
+				return false
+			_recent_flow = _start_recent(_recent_start)
+			_recent_start = -1
+			if Time.get_ticks_usec() >= until_usec and _recent_flow != null:
+				return false
 	while _recent_flow != null and not _recent_flow.finished:
 		_recent_flow.step(0.2, terrain_service)
 		if Time.get_ticks_usec() >= until_usec:
 			return false
-	if _recent_flow != null and _is_in_the_way(_recent_flow, at_once):
-		_recent_flow = null
+	if _recent_flow != null and not _recent_is_laid:
+		if not _make_ready(_recent_flow, until_usec):
+			return false
+		# (looked at last of all: the climber has gone on in the meantime)
+		if _is_in_the_way(_recent_flow, at_once):
+			_edits.erase(_recent_flow.id)
+			_recent_flow = null
 	if _recent_flow == null and _recent_tries < 4:
 		return false if until_usec != NEVER else _place_next_recent(until_usec, at_once)
 	if _recent_flow != null:
-		_apply_terrain([_recent_flow], at_once)
+		if not _recent_is_laid:
+			_apply_terrain([_recent_flow], at_once)
+			_recent_is_laid = true
+			if Time.get_ticks_usec() >= until_usec:
+				return false
 		_show_settled(_recent_flow)
 	_recent_flow = null
+	_recent_is_laid = false
 	_recent_dice = null
 	_recent_places.remove_at(0)
 	return true
 
 
 ## (with dice of its own: the day's are thrown for what happens on the way)
-func _start_recent(place: Vector2) -> AvalancheFlow:
+func _start_recent(start: int) -> AvalancheFlow:
 	var dice := _rng
 	_rng = _recent_dice
-	var start := field.pick_start_near(_rng, 0.6, place, RECENT_REACH)
-	var flow := _build_flow(start, true, PRESIM_PARCELS, 0.6) if start >= 0 else null
+	var flow := _build_flow(start, true, PRESIM_PARCELS, 0.6)
 	_rng = dice
 	return flow
 
@@ -798,7 +842,7 @@ func _build_flow(i: int, natural: bool, max_parcels: int, wet: float = -1.0) -> 
 
 	var cells := PackedInt32Array()
 	if problem.is_slab():
-		cells = field.slab_area(i, SLAB_AREA[size] * _rng.randf_range(0.6, 1.4), wet)
+		cells = field.slab_area(i, SLAB_AREA[size] * _rng.randf_range(LEAST_SLAB, MOST_SLAB), wet)
 	else:
 		# Loose snow starts at a point and fans out, gathering snow as it goes
 		cells.append(i)
@@ -855,7 +899,8 @@ func _step_flows(delta: float) -> void:
 		var visual: AvalancheVisual = _visuals.get(flow.id)
 		if visual != null:
 			visual.update(flow, delta)
-		if flow.finished:
+		# (one that has the climber in it goes on to the burial without a pause)
+		if flow.finished and _make_ready(flow, NEVER if flow == caught_flow else Time.get_ticks_usec() + RECENT_BUDGET):
 			done.append(flow)
 	for flow in done:
 		flows.erase(flow)
@@ -900,42 +945,76 @@ func _lift_onto_debris() -> void:
 		body.cut()
 
 
-## One terrain edit for the beds and the debris of finished flows: the bed
-## a slab slid off is lowered by the slab's thickness, the debris raised
-## where it stopped. at_once: do not spread the work over the next frames
+## What the snow that came down does to the ground: vertex key -> metres of height,
+## metres of debris, and where the bed is that a slab slid off
+class GroundEdit:
+	var deltas := {}
+	var debris := {}
+	var beds := {}
+	## The cells of the slab, and the chunks that are touched
+	var slab := PackedInt32Array()
+	var chunks: Array[Vector2i] = []
+
+
+## Get everything ready that laying a flow on the ground needs (_apply_terrain),
+## until this time: the debris spread out, the vertices it changes, and the ground
+## there read as it is now. True when it is all there.
+func _make_ready(flow: AvalancheFlow, until_usec: int) -> bool:
+	while not flow.is_spread_out():
+		flow.smooth_deposit()
+		if Time.get_ticks_usec() >= until_usec:
+			return false
+	var edit: GroundEdit = _edits.get(flow.id)
+	if edit == null:
+		edit = _edit_by(flow)
+		_edits[flow.id] = edit
+		if Time.get_ticks_usec() >= until_usec:
+			return false
+	if edit.chunks.is_empty():
+		edit.chunks = terrain_service.chunks_round(edit.deltas.keys())
+	return terrain_service.read_ahead(edit.chunks, until_usec)
+
+
+## The bed a slab slid off is lowered by the slab's thickness, the debris raised
+## where it stopped
+func _edit_by(flow: AvalancheFlow) -> GroundEdit:
+	var edit := GroundEdit.new()
+	if flow.kind == AvalancheFlow.Kind.SLAB or flow.kind == AvalancheFlow.Kind.WET:
+		var nodes := {}
+		var lo := Vector2(INF, INF)
+		var hi := Vector2(-INF, -INF)
+		for point in flow.slab_points:
+			nodes[field.index_of(point)] = true
+			lo = Vector2(minf(lo.x, point.x), minf(lo.y, point.y))
+			hi = Vector2(maxf(hi.x, point.x), maxf(hi.y, point.y))
+		var k_lo := terrain_service.vertex_key(lo - Vector2.ONE * AvalancheField.STEP)
+		var k_hi := terrain_service.vertex_key(hi + Vector2.ONE * AvalancheField.STEP)
+		for kz in range(k_lo.y, k_hi.y + 1):
+			for kx in range(k_lo.x, k_hi.x + 1):
+				var key := Vector2i(kx, kz)
+				if nodes.has(field.index_of(terrain_service.vertex_position(key))):
+					edit.deltas[key] = -flow.slab_depth
+					edit.beds[key] = true
+		edit.slab = PackedInt32Array(nodes.keys())
+	for k in flow.deposit:
+		var depth := flow.debris_depth(k)
+		if depth < AvalancheFlow.MIN_DEBRIS:
+			continue
+		var key := terrain_service.vertex_key(flow.deposit_point(k))
+		edit.deltas[key] = float(edit.deltas.get(key, 0.0)) + depth
+		edit.debris[key] = float(edit.debris.get(key, 0.0)) + depth
+	return edit
+
+
+## Lay finished flows on the mountain. at_once: do not spread the work over the
+## next frames
 func _apply_terrain(finished: Array, at_once: bool = false) -> void:
-	var deltas := {}  # vertex key -> metres
-	var debris_at := {}  # vertex key -> metres of debris
-	var bed_keys := {}
-	for f in finished:
-		var flow: AvalancheFlow = f
-		flow.smooth_deposit()
-		flow.smooth_deposit()
-		if flow.kind == AvalancheFlow.Kind.SLAB or flow.kind == AvalancheFlow.Kind.WET:
-			var nodes := {}
-			var lo := Vector2(INF, INF)
-			var hi := Vector2(-INF, -INF)
-			for point in flow.slab_points:
-				nodes[field.index_of(point)] = true
-				lo = Vector2(minf(lo.x, point.x), minf(lo.y, point.y))
-				hi = Vector2(maxf(hi.x, point.x), maxf(hi.y, point.y))
-			var k_lo := terrain_service.vertex_key(lo - Vector2.ONE * AvalancheField.STEP)
-			var k_hi := terrain_service.vertex_key(hi + Vector2.ONE * AvalancheField.STEP)
-			for kz in range(k_lo.y, k_hi.y + 1):
-				for kx in range(k_lo.x, k_hi.x + 1):
-					var key := Vector2i(kx, kz)
-					if nodes.has(field.index_of(terrain_service.vertex_position(key))):
-						deltas[key] = float(deltas.get(key, 0.0)) - flow.slab_depth
-						bed_keys[key] = true
-			field.has_slid(PackedInt32Array(nodes.keys()))
-		for k in flow.deposit:
-			var depth := flow.debris_depth(k)
-			if depth < AvalancheFlow.MIN_DEBRIS:
-				continue
-			var key := terrain_service.vertex_key(flow.deposit_point(k))
-			deltas[key] = float(deltas.get(key, 0.0)) + depth
-			debris_at[key] = float(debris_at.get(key, 0.0)) + depth
-	terrain_service.apply_height_deltas(deltas, debris_at, bed_keys, "Avalanche", not at_once)
+	for flow: AvalancheFlow in finished:
+		_make_ready(flow, NEVER)
+		var edit: GroundEdit = _edits[flow.id]
+		_edits.erase(flow.id)
+		field.has_slid(edit.slab)
+		terrain_service.apply_height_deltas(edit.deltas, edit.debris, edit.beds, "Avalanche", not at_once)
 
 
 # =============================================================================

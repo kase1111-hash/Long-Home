@@ -173,14 +173,18 @@ func go_on(place: Vector2, reach: float, until_usec: int) -> bool:
 			_row = 0
 			if _tile < 0:
 				return true
-		_read_row(_tile, _row)
-		_row += 1
-		if _row >= TILE:
-			_close_tile(_tile)
-			_tile = -1
+		_read_next_row()
 		if Time.get_ticks_usec() >= until_usec:
 			return false
 	return true
+
+
+func _read_next_row() -> void:
+	_read_row(_tile, _row)
+	_row += 1
+	if _row >= TILE:
+		_close_tile(_tile)
+		_tile = -1
 
 
 ## See to it that a cell is known
@@ -190,13 +194,21 @@ func know(i: int) -> void:
 		_finish_tile(tile)
 
 
-## See to it that all cells within a radius of a place are known
-func know_round(place: Vector2, radius: float) -> void:
+## See to it that all cells within a radius of a place are known, now or until this
+## time (Time.get_ticks_usec). True when they are.
+func know_round(place: Vector2, radius: float, until_usec: int = TerrainDetail.NEVER) -> bool:
 	var tiles := _tiles_round(place, radius)
 	for z in range(tiles.position.y, tiles.end.y):
 		for x in range(tiles.position.x, tiles.end.x):
-			if _known[z * tiles_across + x] == 0:
-				_finish_tile(z * tiles_across + x)
+			var tile := z * tiles_across + x
+			while _known[tile] == 0:
+				if _tile != tile:
+					_tile = tile
+					_row = 0
+				_read_next_row()
+				if Time.get_ticks_usec() >= until_usec:
+					return false
+	return true
 
 
 ## Snow that slid off these cells is not there any more
@@ -411,6 +423,11 @@ func pack_problem_at(i: int) -> AvalancheConditions.AvalancheProblem:
 	return conditions.problems[k]
 
 
+## No slab of this area reaches further from its trigger (metres)
+static func slab_reach(target_area: float) -> float:
+	return sqrt(target_area) * 1.25
+
+
 ## The slab that breaks around a trigger: cells spreading out from it, up
 ## to the crown and across the slope, over steep snow of the same problem,
 ## until the target area is reached or the slope runs out. Uphill spreads
@@ -419,26 +436,25 @@ func slab_area(trigger: int, target_area: float, wet_activity: float) -> PackedI
 	var area := PackedInt32Array()
 	if trigger < 0:
 		return area
-	know_round(world_of(trigger), sqrt(target_area) * 1.25)
+	var limit := slab_reach(target_area)
+	know_round(world_of(trigger), limit)
 	if snow[trigger] == 0:
 		return area
 	var trigger_value := maxf(instability(trigger, wet_activity), 0.05)
-	var limit := sqrt(target_area) * 1.25
 	var origin := world_of(trigger)
-	var cost := {trigger: 0.0}
 	var done := {}
+	# The cells it can go on to, in the order they were come to, and how far from the
+	# trigger they are
 	var frontier: Array[int] = [trigger]
+	var costs: Array[float] = [0.0]
 	var cells_wanted := maxi(1, int(ceil(target_area / (STEP * STEP))))
 	while not frontier.is_empty() and area.size() < cells_wanted:
-		# Cheapest frontier cell next (small sets: a linear scan is fine)
-		var best := 0
-		for k in range(1, frontier.size()):
-			if cost[frontier[k]] < cost[frontier[best]]:
-				best = k
-		var current: int = frontier[best]
+		# The nearest next, of several the first
+		var cost: float = costs.min()
+		var best := costs.find(cost)
+		var current := frontier[best]
 		frontier.remove_at(best)
-		if done.has(current):
-			continue
+		costs.remove_at(best)
 		done[current] = true
 		area.append(current)
 		var cx := current % width
@@ -462,10 +478,13 @@ func slab_area(trigger: int, target_area: float, wet_activity: float) -> PackedI
 					continue
 				var step_length := STEP * (1.4142 if dx != 0 and dz != 0 else 1.0)
 				var uphill := elevation[n] > elevation[current]
-				var c: float = cost[current] + step_length * (1.0 if uphill else 1.7)
-				if c < cost.get(n, INF):
-					cost[n] = c
+				var c := cost + step_length * (1.0 if uphill else 1.7)
+				var at := frontier.find(n)
+				if at < 0:
 					frontier.append(n)
+					costs.append(c)
+				elif c < costs[at]:
+					costs[at] = c
 	return area
 
 

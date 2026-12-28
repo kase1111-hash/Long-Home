@@ -67,6 +67,8 @@ const MIN_DEBRIS := 0.05
 ## snow meets the valley floor beyond (extra friction) and fans out there
 const EDGE_APRON := 40.0
 const EDGE_FRICTION := 1.5
+## So many times the debris is smoothed before it is laid on the ground
+const SMOOTHINGS := 2
 ## Height of the moving snow above the ground, for drawing (metres)
 const FLOW_LIFT := 0.35
 
@@ -119,6 +121,7 @@ var lost_volume: float = 0.0
 ## Deposit (Vector2i on the 2 m vertex grid -> m^3 of snow)
 var deposit: Dictionary = {}
 var deposit_origin: Vector2 = Vector2.ZERO
+var _smoothings_left: int = SMOOTHINGS
 
 var time: float = 0.0
 var finished: bool = false
@@ -400,6 +403,12 @@ func smooth_deposit() -> void:
 		if total > 0.0:
 			smoothed[key] = total / 9.0
 	deposit = smoothed
+	_smoothings_left -= 1
+
+
+## Is the debris smoothed as it will lie on the ground?
+func is_spread_out() -> bool:
+	return _smoothings_left <= 0
 
 
 ## World xz of a deposit key

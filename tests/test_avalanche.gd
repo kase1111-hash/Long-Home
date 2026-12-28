@@ -431,6 +431,7 @@ func _check_live(terrain: Object) -> void:
 		"the others come while the climber is on the way (%d)" % system.find_children("RecentAvalanche*", "", false, false).size())
 	system.finish_recent_avalanches()
 	terrain.flush_pending_meshes()
+	_check_small_steps(terrain, system)
 	# (what the checks below look for may lie anywhere on the mountain)
 	while not field.go_on(Vector2(player.global_position.x, player.global_position.z), 100000.0, system.NEVER):
 		pass
@@ -844,6 +845,80 @@ func _check_free_when_it_settles(terrain: Object, system: Object, player: Charac
 		falls = falls or player.current_state == _enums.PlayerMovementState["FALLING"]
 	_expect(rose > 0.5 and lowest > -0.1 and not falls,
 		"debris that settles where the climber stands lifts them onto it (%.1f m up, %.2f m over the snow at least)" % [rose, lowest])
+
+
+## An avalanche becomes part of the ground in small steps: all that takes long, the
+## reading of the ground under it above all, is done before it is laid there
+func _check_small_steps(terrain: Object, system: Object) -> void:
+	var chunk_script: GDScript = load("res://src/systems/terrain/terrain_chunk.gd")
+	var read: int = chunk_script.Stage.SURFACES
+	var count: int = terrain.corridor.size()
+	var settled: int = system._settled.size()
+	var laid: Object = null
+	# Touched chunks nobody had read when the last look was taken at them, one step
+	# before the ground changed
+	var touched: Array = []
+	var unread := 0
+	var saved: Dictionary = {}
+	for k in range(2, 10):
+		var place: Vector3 = terrain.corridor[count * k / 11]
+		system._recent_places = PackedVector2Array([Vector2(place.x, place.z)])
+		laid = null
+		touched = []
+		while not system._recent_places.is_empty():
+			var flow: Object = system._recent_flow
+			var edit: Object = system._edits.get(flow.id) if flow != null else null
+			if edit != null:
+				if touched.is_empty():
+					# (as on a mountain where the climber has not come this far)
+					touched = terrain.chunks_round(edit.deltas.keys())
+					for coords in touched:
+						terrain.chunks[coords].go_back_to(chunk_script.Stage.NOTHING)
+				unread = touched.filter(func(coords: Vector2i) -> bool: return terrain.chunks[coords].stage < read).size()
+			system._place_next_recent(Time.get_ticks_usec() + 1, false)
+			if system._recent_is_laid:
+				laid = flow
+				saved = system.to_save()
+		if laid != null and touched.size() > 3:
+			break
+	_expect(laid != null and touched.size() > 3 and unread <= 1,
+		"the ground is read before an avalanche is laid on it, not in the same moment (%d chunks, %d of them unread just before)" % [touched.size(), unread])
+	_expect(laid != null and saved["recent_places"].is_empty() and saved["settled"].size() == system._settled.size() and system._settled.size() > settled,
+		"a run put aside in between has it on the mountain, and not once more to come")
+	terrain.flush_pending_meshes()
+
+	# The same for one that ran before the climber's eyes
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 8
+	var flow: Object = null
+	for _attempt in range(16):
+		flow = system._build_flow(system.field.pick_start(rng, 0.0), true, 120)
+		if flow != null and flow.slab_points.size() > 40:
+			break
+	flow.run_to_end(terrain, 0.05)
+	settled = system._settled.size()
+	system.flows.assign([flow])
+	system._step_flows(1.0 / 60.0)
+	var waits: bool = not system.flows.is_empty()
+	for _step in range(2000):
+		if system.flows.is_empty():
+			break
+		system._step_flows(1.0 / 60.0)
+	_expect(waits and system.flows.is_empty() and system._settled.size() == settled + 1, "nor does the snow that has just come to rest hold up the picture")
+	terrain.flush_pending_meshes()
+
+	# A run that ends while one is being looked for
+	system._recent_places = PackedVector2Array([Vector2(terrain.start_position.x, terrain.start_position.z)])
+	while system._recent_dice == null and not system._recent_places.is_empty():
+		system._place_next_recent(Time.get_ticks_usec() + 1, false)
+	var busy: bool = system._recent_dice != null
+	var conditions: Object = system.conditions
+	var field: Object = system.field
+	system._reset()
+	_expect(busy and system._recent_dice == null and system._recent_tries == 0 and system._recent_start < 0, "leaves nothing to the next one")
+	system.conditions = conditions
+	system.field = field
+	system.active = true
 
 
 ## Wait until the climber is out of the snow (or the run ends); returns the
