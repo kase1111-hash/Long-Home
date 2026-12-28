@@ -139,7 +139,7 @@ static func _is_free(terrain: TerrainService, at: Vector3) -> bool:
 		return false
 	if terrain.scatter != null:
 		# What lies on ground far from the climber is only known once it is made
-		terrain.ensure_area(at, PAD_RADIUS)
+		terrain.look_into_area(at, PAD_RADIUS)
 		for object in terrain.scatter.get_objects_near(at, PAD_RADIUS):
 			if object.collider_radius > 0.0:
 				return false

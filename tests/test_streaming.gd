@@ -720,6 +720,9 @@ func _check_waiting(terrain: Object) -> bool:
 	_expect(not is_ready.call(terrain.start_position), "just loaded, there is detail only close to the start")
 	wait.call(400)
 	_expect(is_ready.call(terrain.start_position), "while somebody plans, the ground round the start is got ready")
+	load("res://src/systems/high_camp.gd").place_on(terrain)
+	wait.call(400)
+	_expect(is_ready.call(terrain.start_position), "and stays so when the map asks where the high camp stands")
 	climber.process_mode = Node.PROCESS_MODE_INHERIT
 	wait.call(400)
 	_expect(is_ready.call(terrain.goal_position) and not is_ready.call(terrain.start_position), "a climber who is up has it round them")

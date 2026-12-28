@@ -484,6 +484,13 @@ func ensure_area(position: Vector3, radius: float = 40.0) -> void:
 		_detail.ensure_area(position, radius)
 
 
+## The same for whoever only wants to know what lies there, while the climber stays
+## where they are: the detail goes on being made round them
+func look_into_area(position: Vector3, radius: float) -> void:
+	if is_loaded():
+		_detail.make_area(position, radius, TerrainDetail.NEVER)
+
+
 ## Have the slopes, surfaces and cliff distances of a chunk exact now
 func ensure_analysed(coords: Vector2i) -> void:
 	TerrainChunk.work_on(chunks, coords, TerrainChunk.Stage.ALL, surface_classifier, TerrainDetail.NEVER)
