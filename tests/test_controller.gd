@@ -288,15 +288,14 @@ func _test_pause_menu() -> void:
 		var opener: Button = menu.get(row[0])
 		for way_back in [JOY_BUTTON_B, JOY_BUTTON_START]:
 			await _go_to(opener)
+			_state_manager.current_run.current_time = 13.61
 			await _press(JOY_BUTTON_A)
 			var screen: Control = _main.get(row[1])
 			_expect(screen != null and screen.visible and not menu.visible, "A on %s opens it" % opener.text)
 			_reach_all(screen, opener.text)
 			if opener == menu.map_button:
-				var hour: float = _state_manager.current_run.current_time
-				var clock := "%02d:%02d" % [int(hour), int(fmod(hour * 60.0, 60.0))]
-				_expect(screen.info_content.find_children("*", "Label", true, false).any(func(label: Label) -> bool: return label.text == clock),
-					"the map check says what the time is (%s)" % clock)
+				var says: Array = screen.info_content.find_children("*", "Label", true, false).map(func(label: Label) -> String: return label.text)
+				_expect("13:36" in says, "the map check says what the time is (13:36 in %s)" % [says])
 			await _press(way_back, 0.4)
 			_expect(not screen.visible and menu.visible and paused, "%s is left with %s" % [opener.text, "B" if way_back == JOY_BUTTON_B else "Start"])
 			_has_focus(opener, "and the focus is back on %s" % opener.text)
