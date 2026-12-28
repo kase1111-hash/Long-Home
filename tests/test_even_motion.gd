@@ -94,8 +94,10 @@ func _run() -> void:
 	if run == null:
 		_finish("")
 		return
-	# A slip shakes the camera, and an avalanche may come down: not what is looked at
+	# A slip shakes the camera and takes a foot along, and an avalanche may come
+	# down: not what is looked at
 	_pivot.motion_scale = 0.0
+	_player.posture.micro_slip_probability_scale = 0.0
 	(_locator.get_service("AvalancheSystem") as Node).trigger_scale = 0.0
 	var watcher := Watcher.new()
 	watcher.look = _look
