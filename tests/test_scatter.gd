@@ -1636,12 +1636,15 @@ func _check_map(terrain: Object) -> void:
 	_expect(map.boulder_points.size() > 0, "the map stipples the big boulders (%d)" % map.boulder_points.size())
 	_expect(map.landmark_points.size() >= 20 and map.landmark_points.size() * 2 < map.boulder_points.size(),
 		"and gives the landmark blocks among them a bigger dot (%d)" % map.landmark_points.size())
-	var image: Image = generator.get_terrain_image(terrain, Vector2i(640, 640))
-	var tree_point: Vector2 = map.tree_points[0]
-	var px := Vector2i(int((tree_point.x - map.bounds_min.x) / (map.bounds_max.x - map.bounds_min.x) * 640.0),
-		int((tree_point.y - map.bounds_min.y) / (map.bounds_max.y - map.bounds_min.y) * 640.0))
-	var colour := image.get_pixelv(px.clamp(Vector2i.ZERO, Vector2i(639, 639)))
-	_expect(colour.g > colour.r and colour.g > colour.b, "woodland is printed green (%s)" % str(colour))
+	# (Pixel for pixel: a smaller picture leaves out rows, and single trees with them.
+	# Contour lines, blocks and rock are printed over some of the wood)
+	var image: Image = generator.get_terrain_image(terrain, map.sample_count)
+	var scale: Vector2 = Vector2(map.sample_count) / (map.bounds_max - map.bounds_min)
+	var green := 0
+	for tree: Vector2 in map.tree_points:
+		var colour := image.get_pixelv(Vector2i((tree - map.bounds_min) * scale).clamp(Vector2i.ZERO, map.sample_count - Vector2i.ONE))
+		green += int(colour.g > colour.r and colour.g > colour.b)
+	_expect(green > 0.75 * map.tree_points.size(), "woodland is printed green (%d of %d trees)" % [green, map.tree_points.size()])
 
 
 ## An avalanche takes the snow away under what stands on it: everything comes

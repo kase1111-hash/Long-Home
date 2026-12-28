@@ -40,6 +40,10 @@ const SIDES := 4
 ## and the share of these tries that may come to nothing
 const STEEP_ROCKS := 14
 const IN_VAIN := 0.005
+## Where on the way down things and open snow are looked for (shares of the way), and
+## how far round (metres)
+const PLACES: Array[float] = [0.12, 0.35, 0.6, 0.85]
+const ROUND := 130.0
 ## More states than this one after the other, on the spot, is a flicker
 const CALM := 4
 
@@ -62,6 +66,8 @@ var _states: Dictionary = {}
 var _player: CharacterBody3D = null
 var _terrain: Object = null
 var _slides: Node = null
+## What stands and lies round these places
+var _objects: Array = []
 var _failures: Array[String] = []
 var _changes: Array[String] = []
 var _deepest: float = 0.0
@@ -69,6 +75,7 @@ var _biggest_step: float = 0.0
 ## Seconds without a break in which they fell only by their own account
 var _hanging: float = 0.0
 var _longest_hanging: float = 0.0
+var _hanging_where: String = ""
 
 
 func _init() -> void:
@@ -100,6 +107,7 @@ func _run() -> void:
 			_player.global_position = _terrain.start_position
 		await _rest()
 		print("[test_unstuck] --- %s" % mountain)
+		_gather()
 		var things := _pick_things(hash(mountain))
 		await _check_beside(things)
 		await _check_after_crashes(things)
@@ -204,7 +212,7 @@ func _check_on_rocks() -> void:
 	var low := func(thing: Object) -> bool:
 		return thing.is_shaped() and thing.collider_radius > 0.0 and thing.collider_height < 2.0 \
 			and _terrain.get_slope_at(thing.position) < 45.0
-	var rocks: Array = _terrain.scatter.objects.filter(low)
+	var rocks: Array = _objects.filter(low)
 	var places := 0
 	var stuck: Array[String] = []
 	for i in range(mini(LOW_ROCKS, rocks.size())):
@@ -228,7 +236,7 @@ func _check_on_rocks() -> void:
 		await _rest()
 	_expect(places >= 20, "%d places on the edges of low rocks" % places)
 	_expect(stuck.is_empty(), "somebody pushing gets off every one of them %s" % _some_of(stuck))
-	_expect(_longest_hanging < 0.3, "nobody gathers speed for a fall while a rock holds them (%.2f s at most)" % _longest_hanging)
+	_expect(_longest_hanging < 0.3, "nobody gathers speed for a fall while a rock holds them (%.2f s at most: %s)" % [_longest_hanging, _hanging_where])
 
 
 ## Close to rocks on steep ground, on every side of them
@@ -237,7 +245,7 @@ func _check_past_corners() -> void:
 	rng.seed = 3
 	var steep := func(at: Vector3) -> bool:
 		return _terrain.get_slope_at(at) >= 36.0 and _terrain.get_slope_at(at) <= 50.0
-	var rocks: Array = _terrain.scatter.objects.filter(func(thing: Object) -> bool:
+	var rocks: Array = _objects.filter(func(thing: Object) -> bool:
 		return thing.is_shaped() and thing.collider_radius > 0.0 and steep.call(thing.position))
 	var tries := 0
 	var vain: Array[String] = []
@@ -417,13 +425,27 @@ func _check_under_the_ground() -> void:
 # PLACES
 # =============================================================================
 
+## Small stones and all colliders are only there where the ground has its detail, and
+## it goes again as soon as frames go by with the climber elsewhere (see _set_down)
+func _gather() -> void:
+	_objects.clear()
+	# (whoever scrapes down a steep face is held by no rock)
+	_longest_hanging = 0.0
+	for share in PLACES:
+		var place: Vector3 = _terrain.corridor[int(share * (_terrain.corridor.size() - 1))]
+		_terrain.ensure_area(place, ROUND + 20.0)
+		for thing in _terrain.scatter.get_objects_near(place, ROUND):
+			if not _objects.has(thing):
+				_objects.append(thing)
+
+
 ## Things of every kind on slopes of 5 to 45 degrees, and pairs with a narrow gap
 func _pick_things(salt: int) -> Array:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = salt
 	var groups := {}
 	var all: Array = []
-	for thing in _terrain.scatter.objects:
+	for thing in _objects:
 		if thing.collider_radius <= 0.0:
 			continue
 		var cell: Object = _terrain.get_cell_at(thing.position)
@@ -484,21 +506,26 @@ func _gap_between(one: Object, other: Object) -> Vector3:
 	return _up_against(middle, -_terrain.get_slope_direction_at(middle), 3.0)
 
 
-## Open, even snow of about so many degrees with nothing in the way uphill
+## Open, even snow of about so many degrees with nothing in the way uphill: the most
+## even there is round the places looked at
 func _open_snow(steep: float) -> Vector3:
 	var even := func(cell: Object) -> bool:
 		return absf(cell.slope_angle - steep) < 1.5 and int(cell.surface_type) == int(_enums.SurfaceType["SNOW_FIRM"])
-	for cell in _terrain.find_cells(_terrain.start_position, 300.0, even):
-		var good := true
-		for ahead: float in [2.0, 4.0]:
-			var above: Object = _terrain.get_cell_at(cell.position - cell.slope_direction * ahead)
-			if above == null or absf(above.slope_angle - steep) > 3.0:
-				good = false
-		if good and not _is_beside_something(cell.position, 6.0):
-			var spot: Vector3 = cell.position
-			spot.y = _standing_height(spot)
-			return spot
-	return Vector3.INF
+	var best := Vector3.INF
+	var least := 3.0
+	for share in PLACES:
+		for cell in _terrain.find_cells(_terrain.corridor[int(share * (_terrain.corridor.size() - 1))], ROUND, even):
+			var astray := 0.0
+			for ahead: float in [1.0, 2.0, 3.0, 4.0]:
+				for aside: float in [-1.0, 0.0, 1.0]:
+					var above: Vector3 = cell.position + (cell.slope_direction.cross(Vector3.UP) * aside - cell.slope_direction * ahead)
+					astray = maxf(astray, absf(_terrain.get_slope_at(above) - steep))
+			if astray < least and not _is_beside_something(cell.position, 6.0):
+				least = astray
+				best = cell.position
+	if best != Vector3.INF:
+		best.y = _standing_height(best)
+	return best
 
 
 ## Feet a little over the ground: the round bottom of the body touches it uphill of them
@@ -543,6 +570,7 @@ static func _flat(v: Vector3) -> Vector3:
 func _set_down(spot: Vector3, foot: int, salt: int, going: Vector3 = Vector3.ZERO) -> void:
 	seed(salt)
 	_let_go()
+	_terrain.ensure_area(spot)
 	if _slides.is_sliding:
 		_slides.end_slide(int(_enums.SlideOutcome["CLEAN_STOP"]), false)
 	_player.global_position = spot
@@ -640,7 +668,9 @@ func _tick() -> void:
 	_slides.controller._physics_process(TICK)
 	var falling := (height - _player.global_position.y) / TICK
 	_hanging = _hanging + TICK if -_player.velocity.y > falling + 2.0 else 0.0
-	_longest_hanging = maxf(_longest_hanging, _hanging)
+	if _hanging > _longest_hanging:
+		_longest_hanging = _hanging
+		_hanging_where = "%s at %s, %s" % [_enums.Footwear.keys()[_player.footwear], _player.global_position, _states.keys()[_player.current_state]]
 
 
 func _let_go() -> void:
