@@ -631,13 +631,23 @@ func _check_shader() -> bool:
 	_expect(code.contains("ALPHA =") and not code.contains("FRAGCOORD"), "the land fades without a pattern of dots")
 	_expect(code.contains("depth_draw_always") and material.render_priority < 0, "it hides what lies behind it and goes before clouds and snow")
 	# The bank of haze behind it gathers with the fog, and at no time stands above
-	# the horizon: there it would be a wall before the sky
-	var bank := Expression.new()
+	# the horizon: there it would be a wall before the sky. Land that goes for being
+	# too far away leaves the same haze where it was, since it has hidden the bank
+	var left := Expression.new()
+	var all := Expression.new()
 	var above_and_below := []
-	if bank.parse(code.get_slice("if (curtain > 0.0) {", 1).get_slice("ALPHA = ", 1).get_slice(";", 0), ["above", "lost"]) == OK:
+	var near_land := []
+	if left.parse(code.get_slice("float left = ", 1).get_slice(";", 0), ["above", "melted", "gone"]) == OK \
+			and all.parse(code.get_slice("ALPHA = ", 1).get_slice(";", 0), ["left", "above", "lost", "gone"]) == OK:
 		for lost: float in [0.0, 0.1, 0.5, 1.0]:
-			above_and_below.append([bank.execute([1.0, lost]), bank.execute([0.0, lost])])
+			var both := []
+			for above: float in [1.0, 0.0]:
+				both.append(all.execute([left.execute([above, lost, 1.0]), above, lost, 1.0]))
+			above_and_below.append(both)
+			near_land.append(all.execute([left.execute([0.0, lost, 0.0]), 0.0, lost, 0.0]))
 	_expect(above_and_below == [[0.0, 0.0], [0.0, 0.1], [0.0, 0.5], [0.0, 1.0]], "the bank of haze ends at the horizon and gathers with the fog %s" % str(above_and_below))
+	_expect(near_land == [1.0, 1.0, 1.0, 1.0], "the land before it hides it below the horizon %s" % str(near_land))
+	_expect(code.contains("float gone = curtain > 0.0 ? 1.0 : smoothstep("), "and where the land is too far away the bank takes its place")
 	var indices: PackedInt32Array = _named("Land")[0].mesh.surface_get_arrays(0)[Mesh.ARRAY_INDEX]
 	var width: int = _horizon._row_slots[_horizon.FLANK_ROWS.size() - 1].size()
 	var backwards := 0

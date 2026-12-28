@@ -297,14 +297,16 @@ void fragment() {
 	if (melted > 0.0) {
 		above = smoothstep(-0.11, 0.0, (INV_VIEW_MATRIX * vec4(VERTEX / far, 0.0)).y);
 	}
-	ALPHA = (1.0 - above * melted) * (1.0 - smoothstep(0.78 * SIGHT, 0.97 * SIGHT, far));
-	// The curtain ends at the horizon in any weather, and gathers with the fog
-	if (curtain > 0.0) {
-		ALPHA = (1.0 - above) * lost;
-	}
+	// The curtain ends at the horizon in any weather, and gathers with the fog. The
+	// land hides it, so where the land goes for being too far away the curtain takes
+	// its place: the bare sky down there would be darker than the haze
+	float gone = curtain > 0.0 ? 1.0 : smoothstep(0.78 * SIGHT, 0.97 * SIGHT, far);
+	float left = (1.0 - gone) * (1.0 - above * melted);
+	ALPHA = left + gone * (1.0 - above) * lost;
 	if (ALPHA < 0.05) {
 		discard;
 	}
+	melted = mix(1.0, melted, left / ALPHA);
 	ALBEDO = albedo * (1.0 - melted);
 	EMISSION = haze_color.rgb * melted;
 	NORMAL = normalize(mat3(VIEW_MATRIX) * normal);
