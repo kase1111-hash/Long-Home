@@ -14,6 +14,8 @@ extends SceneTree
 ##   6. on the edge of a rock, neither on it nor off it, one gets off it, and what a
 ##      corner of it holds up does not count as falling
 ##   7. a broken leg makes everybody slow, but does not nail them to a slope
+##   8. whoever climbs on steep ground is not held by the corner of a rock at their
+##      feet: every way but the one into the rock leads on
 ##
 ##   godot --headless --audio-driver Dummy --path . -s res://tests/test_unstuck.gd
 ##
@@ -34,6 +36,10 @@ const CRASHES := 10
 ## Low rocks somebody is set down on, and on how many sides of each
 const LOW_ROCKS := 12
 const SIDES := 4
+## Rocks on steep ground somebody climbs past, on six sides and in eight directions,
+## and the share of these tries that may come to nothing
+const STEEP_ROCKS := 14
+const IN_VAIN := 0.005
 ## More states than this one after the other, on the spot, is a flicker
 const CALM := 4
 
@@ -98,6 +104,7 @@ func _run() -> void:
 		await _check_beside(things)
 		await _check_after_crashes(things)
 		await _check_on_rocks()
+		await _check_past_corners()
 		await _check_steep_rock()
 	await _check_climbing()
 	await _check_hurt()
@@ -222,6 +229,51 @@ func _check_on_rocks() -> void:
 	_expect(places >= 20, "%d places on the edges of low rocks" % places)
 	_expect(stuck.is_empty(), "somebody pushing gets off every one of them %s" % _some_of(stuck))
 	_expect(_longest_hanging < 0.3, "nobody gathers speed for a fall while a rock holds them (%.2f s at most)" % _longest_hanging)
+
+
+## Close to rocks on steep ground, on every side of them
+func _check_past_corners() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 3
+	var steep := func(at: Vector3) -> bool:
+		return _terrain.get_slope_at(at) >= 36.0 and _terrain.get_slope_at(at) <= 50.0
+	var rocks: Array = _terrain.scatter.objects.filter(func(thing: Object) -> bool:
+		return thing.is_shaped() and thing.collider_radius > 0.0 and steep.call(thing.position))
+	var tries := 0
+	var vain: Array[String] = []
+	for i in range(mini(STEEP_ROCKS, rocks.size())):
+		var rock: Object = rocks.pop_at(rng.randi_range(0, rocks.size() - 1))
+		for side in range(6):
+			var out := Vector3.FORWARD.rotated(Vector3.UP, TAU * (float(side) / 6.0 + 0.03 * float(i)))
+			var spot: Vector3 = rock.position
+			for step in range(300):
+				spot += out * 0.02
+				spot.y = _standing_height(spot)
+				if not _overlaps(spot, 0.3, 4):
+					break
+			if not steep.call(spot) or _overlaps(spot, 0.3, 4):
+				continue
+			for direction in range(8):
+				var way := Vector3.FORWARD.rotated(Vector3.UP, TAU * float(direction) / 8.0)
+				if way.dot(out) < -0.65:
+					continue
+				tries += 1
+				_set_down(spot, 1, i)
+				_be(int(_states["DOWNCLIMBING"]))
+				_look(spot, way)
+				Input.action_press("move_forward")
+				var far := 0.0
+				var left := 2.0
+				while left > 0.0 and far < 0.1:
+					_tick()
+					left -= TICK
+					far = _flat(_player.global_position - spot).length()
+				_let_go()
+				if far < 0.1:
+					vain.append("%s towards %s (%.2f m)" % [spot, way, far])
+		await _rest()
+	_expect(tries >= 200, "%d tries to climb past a rock on steep ground" % tries)
+	_expect(vain.size() <= IN_VAIN * tries, "hardly any of them comes to nothing (%d) %s" % [vain.size(), _some_of(vain)])
 
 
 ## The furthest any of the keys leads from a place (it stops at the first that leads away)
@@ -601,7 +653,12 @@ func _look_downhill(spot: Vector3) -> void:
 	var down: Vector3 = _terrain.get_slope_direction_at(spot)
 	if down.length() < 0.1:
 		down = Vector3.FORWARD
-	root.get_camera_3d().global_transform = Transform3D(Basis.looking_at(down, Vector3.UP), spot - down * 4.0 + Vector3.UP * 2.0)
+	_look(spot, down)
+
+
+## The camera behind a climber looks this way, which is forward for them
+func _look(spot: Vector3, way: Vector3) -> void:
+	root.get_camera_3d().global_transform = Transform3D(Basis.looking_at(way, Vector3.UP), spot - way * 4.0 + Vector3.UP * 2.0)
 
 
 # =============================================================================

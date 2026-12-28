@@ -38,6 +38,10 @@ var downclimb_move_length: float = 0.45
 ## touches a tree or a rock
 const BESIDE_ROCK_SPEED := 0.35
 
+## Metres a climber on a face keeps above the height the body rests at. Pressed
+## against the ground, the physics takes small moves along it for none at all
+const OFF_THE_FACE := 0.02
+
 ## Degrees at which a climber turns to face the slope, and at which they turn
 ## side-on again
 const FACE_IN_FROM := 45.0
@@ -389,9 +393,9 @@ func _hold_on_face(_delta: float) -> void:
 	player.velocity.y = _settle_speed()
 
 
-## Gentle vertical correction toward resting contact with the face
+## Gentle vertical correction toward the face, just short of resting on it
 func _settle_speed() -> float:
-	var gap := get_contact_height(player.global_position) - player.global_position.y
+	var gap := get_contact_height(player.global_position) + OFF_THE_FACE - player.global_position.y
 	return clampf(gap * 4.0, -0.6, 0.6)
 
 

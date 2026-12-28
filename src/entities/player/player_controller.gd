@@ -64,6 +64,8 @@ const CLEAR_SPEED := 0.9
 const CLEAR_ABOVE := 0.45
 ## A tree or a rock touched counts as within reach for so long (seconds)
 const TOUCH_LASTS := 1.5
+## Whoever is pushed back has a rock to thank for it that is this near (metres)
+const CORNER_WITHIN := 0.03
 
 ## Whoever has come to rest after a slide or a fall has found a hold there: they
 ## do not go down again before they have moved this far from it (metres)
@@ -434,8 +436,8 @@ func _apply_physics(delta: float) -> void:
 		collision_mask = 0
 	move_and_slide()
 	collision_mask = solid
-	_note_touched(delta)
 	var moved := global_position - before
+	_note_touched(pre_velocity * delta, moved, delta)
 	if is_against_something() and moved.y > velocity.length() * delta + THROWN_UP:
 		# The physics throws a body off a corner of a rock that has got into it. It
 		# goes that way, but no faster than one steps clear
@@ -771,7 +773,8 @@ func past_what_is_touched(heading: Vector3) -> Vector3:
 	return past.normalized() if past.length() > 0.1 else heading
 
 
-func _note_touched(delta: float) -> void:
+## The body was to move by one step and moved by another: was that a tree or a rock?
+func _note_touched(asked: Vector3, moved: Vector3, delta: float) -> void:
 	_touched_ago += delta
 	for i in range(get_slide_collision_count()):
 		var touch := get_slide_collision(i)
@@ -779,6 +782,16 @@ func _note_touched(delta: float) -> void:
 			_touched_ago = 0.0
 			_touched_normal = touch.get_normal()
 			return
+	# The corner of a rock can push the body back without counting as a collision
+	asked.y = 0.0
+	if asked.length() < 0.05 * delta or moved.dot(asked) > TREADING_SHARE * asked.length_squared():
+		return
+	var query := _body_query(collision_shape.shape, collision_shape.global_position)
+	query.margin = CORNER_WITHIN
+	var corner := get_world_3d().direct_space_state.get_rest_info(query)
+	if not corner.is_empty():
+		_touched_ago = 0.0
+		_touched_normal = corner["normal"]
 
 
 ## Is there room for the body and a little more between trees and rocks here?
@@ -913,12 +926,17 @@ func _is_inside_something() -> bool:
 
 
 func _overlaps(shape: Shape3D, middle: Vector3) -> bool:
+	return not get_world_3d().direct_space_state.intersect_shape(_body_query(shape, middle), 1).is_empty()
+
+
+## What asks the physics for the trees and rocks a shape is in
+func _body_query(shape: Shape3D, middle: Vector3) -> PhysicsShapeQueryParameters3D:
 	var query := PhysicsShapeQueryParameters3D.new()
 	query.shape = shape
 	query.transform = Transform3D(Basis.IDENTITY, middle)
 	query.collision_mask = TerrainScatter.OBSTACLE_LAYER
 	query.exclude = [get_rid()]
-	return not get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty()
+	return query
 
 
 # =============================================================================
