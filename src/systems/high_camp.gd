@@ -74,8 +74,8 @@ static func place_on(terrain: TerrainService) -> Vector3:
 
 static func _look_for_it(terrain: TerrainService) -> Vector3:
 	var line := terrain.corridor
-	var best := Vector3.INF
-	var least := INF
+	var places: Array[Vector3] = []
+	var costs: PackedFloat32Array = PackedFloat32Array()
 	var walked := 0.0
 	var looked_at := -LOOK_STEP
 	for i in range(1, line.size()):
@@ -89,20 +89,24 @@ static func _look_for_it(terrain: TerrainService) -> Vector3:
 		var side := Vector3(-along.z, 0.0, along.x)
 		for step in range(-int(LOOK_ASIDE / LOOK_STEP), int(LOOK_ASIDE / LOOK_STEP) + 1):
 			var aside := step * LOOK_STEP
-			var cost := absf(walked - LINE_BELOW_SUMMIT) * COST_ALONG + absf(aside) * COST_ASIDE
-			if cost >= least:
-				continue
 			var at := line[i] + side * aside
 			var steepness := _slope_of_pad(terrain, at)
-			if steepness > MAX_SLOPE or cost + steepness >= least or not _is_free(terrain, at):
-				continue
-			least = cost + steepness
-			best = at
-	if best == Vector3.INF:
-		# Nowhere flat: on the line itself, where someone can stand
-		best = terrain.find_footing(point_below(line, LINE_BELOW_SUMMIT))
-	best.y = terrain.get_height_at(best)
-	return best
+			if steepness <= MAX_SLOPE:
+				places.append(at)
+				costs.append(steepness + absf(walked - LINE_BELOW_SUMMIT) * COST_ALONG + absf(aside) * COST_ASIDE)
+	# The best of them that is free. Whether it is takes longer to find out, so
+	# the best is asked first
+	var order := range(places.size())
+	order.sort_custom(func(a: int, b: int) -> bool: return costs[a] < costs[b])
+	for i: int in order:
+		if _is_free(terrain, places[i]):
+			return _on_the_ground(terrain, places[i])
+	# Nowhere flat: on the line itself, where someone can stand
+	return _on_the_ground(terrain, terrain.find_footing(point_below(line, LINE_BELOW_SUMMIT)))
+
+
+static func _on_the_ground(terrain: TerrainService, at: Vector3) -> Vector3:
+	return Vector3(at.x, terrain.get_height_at(at), at.z)
 
 
 ## The steepest way across a camp's ground, over its whole width (degrees; more
@@ -129,6 +133,8 @@ static func _is_free(terrain: TerrainService, at: Vector3) -> bool:
 	if cell == null or cell.is_glacier or cell.requires_rope or cell.distance_to_cliff < MIN_CLIFF_DISTANCE:
 		return false
 	if terrain.scatter != null:
+		# What lies on ground far from the climber is only known once it is made
+		terrain.ensure_area(at, PAD_RADIUS)
 		for object in terrain.scatter.get_objects_near(at, PAD_RADIUS):
 			if object.collider_radius > 0.0:
 				return false
