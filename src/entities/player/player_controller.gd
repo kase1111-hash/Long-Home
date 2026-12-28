@@ -671,8 +671,10 @@ func _keep_off_the_edge() -> void:
 	kept.z = clampf(motion.z, minf((low.z + EDGE_ROOM - global_position.z) * EDGE_EASE, 0.0), maxf((high.z - EDGE_ROOM - global_position.z) * EDGE_EASE, 0.0))
 	if kept == motion:
 		return
-	# It goes down no faster than the rest of its speed takes it along the ground
-	velocity = Vector3(kept.x, maxf(velocity.y, TractionModel.onto_slope_plane(kept, normal).y), kept.z)
+	# It goes down no faster than the rest of its speed takes it along the ground,
+	# and up no faster than it was
+	var along := TractionModel.onto_slope_plane(kept, normal, motion.length())
+	velocity = Vector3(kept.x, maxf(velocity.y, along.y), kept.z)
 	if _distance_to_edge(global_position) < EDGE_ROOM + EDGE_SEEN:
 		_say_turn_back()
 

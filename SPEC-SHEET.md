@@ -282,12 +282,13 @@ draw calls all round, no colliders and no shadows.
 
 | Detail | Triangles in the heaviest views | Draw calls | The sun's shadow map (Compatibility) |
 |--------|---------------------------------|------------|--------------------------------------|
-| High   | about 375,000 | 200 | 4096 dots over 180 m |
-| Medium | about 315,000 | 175 | 2048 dots over 110 m |
-| Low    | about 270,000 | 170 | 1024 dots over 60 m |
+| High   | about 565,000 | 210 | 4096 dots over 180 m |
+| Medium | about 455,000 | 180 | 2048 dots over 110 m |
+| Low    | about 380,000 | 155 | 1024 dots over 60 m |
 
-These are the browser's figures, shadow map and picture together. The desktop draws a pass for the
-depth alone as well.
+These are the browser's figures, shadow map and picture together, in the middle of a forest or at its
+gates; over open ground it is 200,000 to 460,000 at High. The desktop draws a pass for the depth
+alone as well.
 
 - **The ground.** One shader draws beds, blocks, cracks, stones and plates of ice as irregular
   cells. A pixel works out only the kinds of ground that lie there. Two small pictures made at the
