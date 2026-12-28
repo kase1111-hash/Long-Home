@@ -231,6 +231,9 @@ func _test_the_way_to_the_mountain() -> bool:
 	_has_focus(map, "A on Draw Route takes the pencil up on the map")
 	_expect(map.is_copied() and map.waypoints.size() > 2, "with the normal route still on it (%d waypoints)" % map.waypoints.size())
 	var notes: Label = plan.route_info_panel.get_node("RecommendationsLabel")
+	var planner: GDScript = load("res://src/ui/planning/route_planner.gd")
+	plan.current_analysis.recommendations.append(planner.OTHER_LINE)
+	plan._update_route_info()
 	_expect(notes.text.contains("the normal route") and not notes.text.contains("alternative"),
 		"and nobody advises another line than the easiest (%s)" % notes.text.replace("\n", " / "))
 	var zoom: float = map.zoom
