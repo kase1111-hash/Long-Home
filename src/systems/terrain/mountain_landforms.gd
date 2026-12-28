@@ -141,8 +141,13 @@ func _keep_row(z: int) -> void:
 				free[row + x] *= smoothstep(plateau.z, reach, away)
 	if ice.part != null and s > ice.head - ICE_CLEAR - ICE_FADE and s < ice.snout + ICE_CLEAR + ICE_FADE:
 		var middle := ice.middle(s)
+		var weights := ice.field.weights
+		var moraine := ice.field.moraine
 		for x in range(_column(middle - 100.0), _column(middle + 100.0) + 1):
-			free[row + x] *= smoothstep(ICE_CLEAR, ICE_CLEAR + ICE_FADE, ice.distance(Vector2(corner.x + float(x) * cell, s)))
+			if weights[row + x] > 0.0 or moraine[row + x] > 0.2:
+				free[row + x] = 0.0
+			else:
+				free[row + x] *= smoothstep(ICE_CLEAR, ICE_CLEAR + ICE_FADE, ice.distance(Vector2(corner.x + float(x) * cell, s)))
 
 
 ## Nothing between two places on a row, and what there is rises beyond them

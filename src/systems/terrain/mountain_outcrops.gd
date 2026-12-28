@@ -288,10 +288,10 @@ func _is_kept_open(p: Vector2, reach: float) -> bool:
 	return false
 
 
-func _is_by_a_lip(p: Vector2) -> bool:
+func _is_by_a_lip(p: Vector2, clear: float) -> bool:
 	for part in plan.parts:
 		for lip in part.lips:
-			if absf(p.x - lip.at.x) < lip.half_width + LIP_CLEAR and p.y > lip.at.y - LIP_CLEAR - 8.0 and p.y < lip.at.y + LANDING:
+			if absf(p.x - lip.at.x) < lip.half_width + clear and p.y > lip.at.y - clear - 8.0 and p.y < lip.at.y + LANDING + clear:
 				return true
 	return false
 
@@ -360,7 +360,7 @@ func _outcrop_at(form: Landform, p: Vector2, gap: float) -> bool:
 	var reach := maxf(form.half_length, form.half_width)
 	if index < 0 or is_covered(index) or route[index] < ROUTE_CLEAR + minf(form.half_length, form.half_width) * 0.5:
 		return false
-	if p.distance_to(ground.summit) < SUMMIT_CLEAR + reach or p.distance_to(ground.camp) < CAMP_CLEAR + reach:
+	if p.distance_to(ground.summit) < SUMMIT_CLEAR + reach or p.distance_to(ground.camp) < CAMP_CLEAR + reach or _is_by_a_lip(p, reach):
 		return false
 	if _is_kept_open(p, reach):
 		return false
@@ -509,7 +509,7 @@ func _clear_patch(p: Vector2, scale: float) -> float:
 	var middle := ground.index_at(p)
 	if middle < 0 or is_covered(middle) or route[middle] < PATCH_ROUTE_CLEAR:
 		return 0.0
-	if p.distance_to(ground.camp) < PATCH_CAMP_CLEAR + half_width or not is_off_the_ice(p, 0.0):
+	if p.distance_to(ground.camp) < PATCH_CAMP_CLEAR + half_width or not is_off_the_ice(p, 0.0) or _is_by_a_lip(p, half_length * 1.45):
 		return 0.0
 	var along := ground.fall_line(p).rotated(turn)
 	for reach_down: float in [-0.7, 0.0, 0.7]:
@@ -630,11 +630,12 @@ func _lay_drift(p: Vector2, end: Vector2, places: PackedInt32Array, profile: Pac
 	if not is_off_the_ice(p, 7.0) or not is_off_the_ice(p + crest * 9.0, 2.0) or not is_off_the_ice(p - crest * 9.0, 2.0):
 		return
 	var by_the_ice := not is_off_the_ice(p, DRIFT_REACH + 4.0)
+	var moraines := ice.part != null
 	var inset := DRIFT_REACH + cell
 	var from := p - corner
 	if from.x < inset or from.y < inset or from.x > float(columns - 1) * cell - inset or from.y > float(rows - 1) * cell - inset:
 		return
-	if p.distance_to(ground.summit) < SUMMIT_CLEAR + DRIFT_REACH or p.distance_to(ground.camp) < CAMP_CLEAR + DRIFT_REACH or _is_by_a_lip(p):
+	if p.distance_to(ground.summit) < SUMMIT_CLEAR + DRIFT_REACH or p.distance_to(ground.camp) < CAMP_CLEAR + DRIFT_REACH or _is_by_a_lip(p, LIP_CLEAR):
 		return
 	var grade := maxf(ground.grade(p), maxf(ground.grade(p + end * 0.7), ground.grade(p - end * 0.7)))
 	height = minf(height, (DRIFT_MAX_GRADE - grade) * 4.0)
@@ -645,7 +646,7 @@ func _lay_drift(p: Vector2, end: Vector2, places: PackedInt32Array, profile: Pac
 		var route := route[index]
 		if route < ROUTE_CLEAR or rock[index] > 0.0 or bareness[index] > 0.4 or rubble[index] > 0.4:
 			continue
-		if soft[index] < 0.0:
+		if soft[index] < 0.0 or (moraines and ice.field.moraine[index] > 0.2):
 			continue
 		var h := profile[k] * height * clampf((route - ROUTE_CLEAR) / DRIFT_ROUTE_FADE, 0.0, 1.0)
 		if by_the_ice and not is_off_the_ice(corner + Vector2(index % columns, index / columns) * cell, 0.0):

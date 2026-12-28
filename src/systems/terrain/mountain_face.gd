@@ -89,14 +89,23 @@ func setup(sheet: MountainGround, seed_value: int) -> void:
 	_spurs.fractal_type = FastNoiseLite.FRACTAL_RIDGED
 	_spurs.fractal_gain = 0.42
 	_fine = MountainGround.noise(seed_value + 202, 16.0, 0)
-	plan.lay_brinks(ground.width, ground.cell)
-	_lay_ridges()
 	_at = 0
 
 
 # =============================================================================
 # THE COARSE SHAPE
 # =============================================================================
+
+## The edges of the cliffs, one after the other, then the ridges to either side
+func brinks_step() -> float:
+	if _at < plan.barriers.size():
+		plan.lay_brink(plan.barriers[_at], ground.width, ground.cell)
+		_at += 1
+		return float(_at) / float(plan.barriers.size() + 1)
+	_lay_ridges()
+	_at = 0
+	return 1.0
+
 
 func _lay_ridges() -> void:
 	var n := plan.line_v.size()

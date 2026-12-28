@@ -152,9 +152,11 @@ func exposure(p: Vector2) -> float:
 
 ## A smaller grid of samples blown up to a larger one, with nothing to be seen
 ## of its own grid. times: samples of the large one to each of the small one;
-## sample i of the small one lies in the middle of its own
-static func enlarge(small: PackedFloat32Array, columns: int, times: int, way: int = Image.INTERPOLATE_CUBIC) -> Image:
+## sample i of the small one lies in the middle of its own. (Not with
+## INTERPOLATE_CUBIC, which Godot 4.2 lays half a sample beside where later
+## versions do: a mountain has to be the same in all of them.)
+static func enlarge(small: PackedFloat32Array, columns: int, times: int) -> Image:
 	var rows := small.size() / columns
 	var image := Image.create_from_data(columns, rows, false, Image.FORMAT_RF, small.to_byte_array())
-	image.resize(columns * times, rows * times, way)
+	image.resize(columns * times, rows * times, Image.INTERPOLATE_LANCZOS)
 	return image

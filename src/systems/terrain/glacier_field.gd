@@ -3,17 +3,18 @@ extends RefCounted
 ## A glacier on the mountain and its crevasses, as built by
 ## ProceduralMountainGenerator.
 ##
-## The glacier is a tongue of ice lying in the flank beside the normal route:
-## a smooth surface flowing down the fall line, icefalls where the rock steps
-## are, lateral moraines along its edges. Below the equilibrium line
-## (ela_elevation) it is bare ice; above, snow-covered.
+## The glacier is a tongue of ice across the whole way down, a stretch of it
+## (MountainIce lays it): a smooth surface flowing down the fall line, lateral
+## moraines along its edges. Below the equilibrium line (ela_elevation) it is
+## bare ice; above, snow-covered.
 ##
 ## Crevasses open where the ice is stretched: transverse rows across the
-## glacier where it steepens (icefalls), chevrons at the margins where the
-## edges drag, and the bergschrund at its head. Open ones are cut into the
-## terrain; bridged ones are hidden under snow with only a faint sag, and a
-## bridge can give way under the climber (CrevasseSystem), at which point the
-## terrain is carved open (TerrainService.carve_crevasse_section).
+## glacier, open by turns to the left and to the right so that one goes down in
+## a slalom, chevrons at the margins where the edges drag, and the bergschrund
+## at its head. Open ones are cut into the terrain; bridged ones are hidden under
+## snow with only a faint sag, and a bridge can give way under the climber
+## (CrevasseSystem), at which point the terrain is carved open
+## (TerrainService.carve_crevasse_section).
 
 # =============================================================================
 # DATA

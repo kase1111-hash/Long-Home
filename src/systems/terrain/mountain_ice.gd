@@ -23,7 +23,7 @@ const SWELL := 1.6
 const BRIDGE_SAG := 0.45
 ## Half width of the opening that the line goes through, measured from the line
 ## to the end of a slot (metres)
-const OPENING := 6.2
+const OPENING := 7.7
 ## Slots that may be anywhere keep this far from the line (metres)
 const CLEAR := 14.0
 ## Between the edges of two crevasses (metres)

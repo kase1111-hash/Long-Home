@@ -239,34 +239,35 @@ func begin(
 	_landforms = MountainLandforms.new()
 	_outcrops = MountainOutcrops.new()
 	_cover = MountainCover.new()
-	_add_pass(_lay_plan, 0.05)
+	_add_pass(_lay_plan, 0.015)
+	_add_pass(_face.brinks_step, 0.015)
 	_add_pass(_face.noise_step, 0.03)
-	_add_pass(_face.coarse_step, 0.22)
-	_add_pass(_face.enlarge_step, 0.05)
-	_add_pass(_face.cliffs_step, 0.1)
-	_add_pass(_ice.ice_step, 0.03)
-	_add_pass(_follow_line, 0.01)
-	_add_pass(_face.distance_step, 0.1)
-	_add_pass(_face.bench_step, 0.05)
-	_add_pass(_face.direct_step, 0.02)
-	_add_pass(_face.lips_step, 0.01)
-	_add_pass(_ice.crevasses_step, 0.05)
+	_add_pass(_face.coarse_step, 0.16)
+	_add_pass(_face.enlarge_step, 0.03)
+	_add_pass(_face.cliffs_step, 0.02)
+	_add_pass(_ice.ice_step, 0.01)
+	_add_pass(_follow_line, 0.005)
+	_add_pass(_face.distance_step, 0.075)
+	_add_pass(_face.bench_step, 0.017)
+	_add_pass(_face.direct_step, 0.002)
+	_add_pass(_face.lips_step, 0.001)
+	_add_pass(_ice.crevasses_step, 0.007)
 	if with_landforms:
-		_add_pass(_begin_landforms, 0.01)
-		_add_pass(_landforms.keep_step, 0.04)
-		_add_pass(_landforms.plan_step, 0.05)
-		_add_pass(_landforms.stamp_step, 0.2)
-		_add_pass(_landforms.faces_step, 0.1)
+		_add_pass(_begin_landforms, 0.001)
+		_add_pass(_landforms.keep_step, 0.035)
+		_add_pass(_landforms.plan_step, 0.04)
+		_add_pass(_landforms.stamp_step, 0.15)
+		_add_pass(_landforms.faces_step, 0.085)
 		if with_near_ground:
-			_add_pass(_begin_outcrops, 0.01)
-			_add_pass(_outcrops.dress_step, 0.1)
-			_add_pass(_outcrops.gaps_step, 0.05)
-			_add_pass(_outcrops.drifts_step, 0.08)
-			_add_pass(_outcrops.dry_step, 0.02)
-		_add_pass(_landforms.raise_step, 0.1)
-	_add_pass(_begin_cover, 0.01)
-	_add_pass(_cover.cover_step, 0.05)
-	_add_pass(_finish, 0.05)
+			_add_pass(_begin_outcrops, 0.001)
+			_add_pass(_outcrops.dress_step, 0.13)
+			_add_pass(_outcrops.gaps_step, 0.016)
+			_add_pass(_outcrops.drifts_step, 0.055)
+			_add_pass(_outcrops.dry_step, 0.008)
+		_add_pass(_landforms.raise_step, 0.11)
+	_add_pass(_begin_cover, 0.001)
+	_add_pass(_cover.cover_step, 0.02)
+	_add_pass(_finish, 0.003)
 
 
 ## Go on with the work for about so many milliseconds; true when it is done
@@ -415,6 +416,11 @@ func _stretch_of(part: MountainPlan.Part, turn: Turn) -> Stretch:
 	return stretch
 
 
+## Which way round a mountain is built (see orientation)
+static func orientation_for(seed_value: int) -> int:
+	return (absi(seed_value) / 1000) % 4
+
+
 ## The way the wind blows that shapes the snow of a mountain (xz, unit length).
 ## TerrainGenerator draws the ripples in the snow along the same one.
 static func prevailing_wind(seed_value: int) -> Vector2:
@@ -443,7 +449,7 @@ class Turn:
 		var result := generator.result
 		var way := generator.orientation
 		if way < 0:
-			way = (absi(result.seed) / 1000) % 4
+			way = ProceduralMountainGenerator.orientation_for(result.seed)
 		upside = way & 1 != 0
 		mirrored = way & 2 != 0
 		width = result.grid_width

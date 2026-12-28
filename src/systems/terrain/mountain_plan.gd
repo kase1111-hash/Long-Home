@@ -34,7 +34,11 @@ const FLATTEST := 0.07
 ## own way, or a snowboard would come to a stop on it (rise over run: 9.5 degrees)
 const SLOWEST := 0.167
 ## No cliff is lower than this where there is no way through it (metres)
-const LEAST_CLIFF := 10.0
+const LEAST_CLIFF := 11.0
+## No bend of the line is much tighter than this (radius, metres): it is ridden at
+## ten metres a second and more. It takes so many rounds of easing at most.
+const LEAST_BEND := 22.0
+const EASINGS := 10
 ## A brink stays this far below the line above it and above the line below it (metres)
 const BRINK_ROOM := 11.0
 
@@ -422,11 +426,16 @@ func _shape_band(part: Part, grade: PackedFloat32Array, i0: int, i1: int) -> voi
 			barrier.right_tilt = 0.0
 	part.barriers.append(barrier)
 	barriers.append(barrier)
+	var swings := maxf(absf(part.v_to - part.v_from) / 80.0, 1.0)
+	var phase := _rng.randf_range(0.0, TAU)
 	for i in range(i0, i1 + 1):
 		var f := clampf((float(i) - part.from) / maxf(there - part.from, 1.0), 0.0, 1.0)
-		# Straight across a shelf, in a curve over a band's bench
+		# In one long swing over a band's bench; across a shelf it follows the rock,
+		# a little up and down
 		var over := lerpf(f, smoothstep(0.0, 1.0, f), 0.35) if shelf else smoothstep(0.0, 1.0, f)
 		line_v[i] = lerpf(part.v_from, part.v_to, over)
+		if shelf:
+			line_v[i] += 14.0 * f * (1.0 - f) * sin(TAU * f * swings + phase)
 		half_left[i] = 9.0 if shelf else 24.0
 		half_right[i] = half_left[i]
 		side_left[i] = 0.1
@@ -586,6 +595,7 @@ func _smooth_tables() -> void:
 		line_v[i] = clampf(line_v[i], -room, room)
 	# Level ground round the summit and the camp: the line does not turn there
 	line_v = blur(blur(line_v, 6), 6)
+	_ease_bends()
 	middle = blur(blur(middle, BLEND), BLEND)
 	var follow := blur(blur(line_v, 14), 14)
 	for i in range(middle.size()):
@@ -606,6 +616,29 @@ func _smooth_tables() -> void:
 	for barrier in barriers:
 		if barrier.chute == INF:
 			barrier.gap = line_v[clampi(int(barrier.at), 0, line_v.size() - 1)]
+
+
+## No bend of the line is tighter than one can ride at speed (LEAST_BEND): where
+## one is, the line cuts the corner a little more
+func _ease_bends() -> void:
+	for _round in range(EASINGS):
+		var tight := _table()
+		var found := false
+		for i in range(4, line_v.size() - 4):
+			var before := line_v[i] - line_v[i - 4]
+			var after := line_v[i + 4] - line_v[i]
+			var along := 1.0 + pow((before + after) / 8.0, 2.0)
+			if absf(after - before) / 16.0 > along * sqrt(along) / LEAST_BEND:
+				found = true
+				for k in range(maxi(i - 10, 0), mini(i + 10, line_v.size() - 1) + 1):
+					tight[k] = 1.0
+		if not found:
+			return
+		tight = blur(tight, 6)
+		var eased := blur(line_v, 9)
+		for i in range(line_v.size()):
+			line_v[i] = lerpf(line_v[i], eased[i], tight[i])
+
 
 
 ## How steep the line may be: gentle on the easier mountains, more in ramps and
@@ -698,12 +731,7 @@ func _fit_barrier(barrier: Barrier, grade: PackedFloat32Array, soft: PackedFloat
 
 ## Where the brinks run: wandering up and down the face, below the open ground
 ## of what comes before them and above that of what comes after
-func lay_brinks(columns: int, cell: float) -> void:
-	for barrier in barriers:
-		_lay_brink(barrier, columns, cell)
-
-
-func _lay_brink(barrier: Barrier, columns: int, cell: float) -> void:
+func lay_brink(barrier: Barrier, columns: int, cell: float) -> void:
 	var noise := FastNoiseLite.new()
 	noise.seed = barrier.seed
 	noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH

@@ -53,12 +53,15 @@ const HELD := 33.0
 const NEVER := 34.0
 ## The line is held to this over so many metres to either side
 const CORE := 3.0
+## Tightest bend of the line (radius, metres): at 11 metres a second it takes two
+## thirds of one's weight to hold it
+const LEAST_BEND := 19.0
 ## No open crevasse nearer to the line than this (metres)
 const CREVASSE_CLEAR := 5.0
 
 ## How far off the line a way counts as another one (metres), and how steep it
 ## must be at least in one place (degrees), for each kind of stretch that asks
-## something of the rider
+## something of the rider. Steeper than 44 degrees there is no snow, only rock.
 const ROUND := {
 	COULOIR: Vector2(20.0, 40.0),
 	BAND: Vector2(20.0, 45.0),
@@ -66,7 +69,7 @@ const ROUND := {
 	GLACIER: Vector2(35.0, 40.0),
 	GATES: Vector2(43.0, 40.0),
 	ICY_PITCH: Vector2(35.0, 40.0),
-	FORK: Vector2(20.0, 38.0),
+	FORK: Vector2(20.0, 36.0),
 }
 
 var _script: GDScript
@@ -99,7 +102,12 @@ func _run() -> void:
 			_check_line(id, name, result)
 			_check_layout(id, name, result)
 			_check_ways_round(name, result)
+			_check_lips(name, result)
+			_check_cover(name, result)
 			await process_frame
+	_check_turns(chosen[0])
+	await process_frame
+	_check_slices(chosen[-1])
 	_database.free()
 	print("[test_stretches] %d checks, %d failed" % [_checks, _failures.size()])
 	for failure in _failures:
@@ -224,13 +232,18 @@ func _check_line(id: String, name: String, result: Object) -> void:
 	_expect(not_firm == 0, "%s: firm snow all along the line (%d samples are not)" % [name, not_firm])
 	_expect(climbs < 0.25, "%s: the line never climbs (%.2f m)" % [name, climbs])
 	_expect(rad_to_deg(atan(across)) < 14.0, "%s: the line is level across (%.1f degrees)" % [name, rad_to_deg(atan(across))])
+	var tightest := INF
+	for i in range(6, line.size() - 6):
+		var turn := absf((line[i] - line[i - 6]).angle_to(line[i + 6] - line[i]))
+		tightest = minf(tightest, 6.0 / maxf(turn, 0.001))
+	_expect(tightest >= LEAST_BEND, "%s: no bend of the line is too tight to ride (radius %.0f m)" % [name, tightest])
 	_check_pace(name, result)
 	if result.glacier != null:
 		var nearest := INF
 		for crevasse in result.glacier.crevasses:
 			if not crevasse.bridged:
 				for i in range(0, line.size(), 2):
-					nearest = minf(nearest, crevasse.distance_to(line[i]) if crevasse.has_method("distance_to") else _distance_to_path(line[i], crevasse.points) - crevasse.width * 0.5)
+					nearest = minf(nearest, crevasse.distance_to(line[i]) - crevasse.width * 0.5)
 		_expect(nearest >= CREVASSE_CLEAR, "%s: no open crevasse beside the line (%.1f m)" % [name, nearest])
 
 
@@ -321,6 +334,149 @@ func _check_fork(what: String, result: Object, stretch: Object) -> void:
 		drop = maxf(drop, _height(result, a) - _height(result, a + (b - a).normalized() * 2.0))
 	_expect(direct < long_way * 0.93, "%s: the direct line is shorter (%.0f m, the other %.0f)" % [what, direct, long_way])
 	_expect(steepest > 33.0 and steepest < 50.0, "%s: and steeper, but it goes (%.0f degrees)" % [what, steepest])
+
+
+## A rider who comes straight to the edge of a lip flies, not for too long, and
+## comes down on the slope below at a slant, on snow that is clear of rock
+func _check_lips(name: String, result: Object) -> void:
+	var down := Vector2(0.0, signf(result.goal_xz.y - result.start_xz.y))
+	var shortest := INF
+	var longest := 0.0
+	var hardest := 0.0
+	var rock := 0
+	var lips := 0
+	for stretch in result.stretches:
+		for lip: Vector2 in stretch.lips:
+			lips += 1
+			var grade := (_height(result, lip - down * 4.0) - _height(result, lip)) / 4.0
+			for speed: float in [10.0, 12.5, 15.0]:
+				var along := speed / sqrt(1.0 + grade * grade)
+				var sink := along * grade
+				var p := lip
+				var h := _height(result, lip)
+				var air := 0.0
+				while air < 3.0:
+					air += 0.01
+					sink += 9.8 * 0.01
+					p += down * along * 0.01
+					h -= sink * 0.01
+					if h < _height(result, p):
+						break
+				var below := (_height(result, p) - _height(result, p + down * 2.0)) / 2.0
+				shortest = minf(shortest, air)
+				longest = maxf(longest, air)
+				hardest = maxf(hardest, (sink - along * below) / sqrt(1.0 + below * below))
+			for ahead in range(2, 36, 2):
+				for k in _samples_beside(result, lip + down * float(ahead), 5.0):
+					if result.bareness[k] >= 0.5 or result.rubble[k] >= 0.5:
+						rock += 1
+	if lips == 0:
+		return
+	_expect(shortest >= 0.5 and longest <= 1.1, "%s: %d lips, off which one flies for %.2f to %.2f seconds" % [name, lips, shortest, longest])
+	_expect(hardest < 6.5, "%s: and comes down softly (%.1f m/s at most)" % [name, hardest])
+	_expect(rock == 0, "%s: on snow that is clear of rock (%d samples are not)" % [name, rock])
+
+
+## What the layout lays on the ground itself: powder in the bowls, ice on the icy
+## pitches, and none of it on rock or where the ground is too steep for it
+func _check_cover(name: String, result: Object) -> void:
+	var width: int = result.grid_width
+	var steep := _steepness(result, 0, result.grid_depth - 1)
+	var misplaced := 0
+	for k in range(width, result.cover.size() - width):
+		if result.cover[k] != 0 and (result.bareness[k] >= 0.5 or result.rubble[k] >= 0.5 or steep[k] > 44.5):
+			misplaced += 1
+			print("  %s: cover %d at column %d, row %d: slope %.1f, bareness %.2f, rubble %.2f" % [name, result.cover[k], k % width, k / width, steep[k], result.bareness[k], result.rubble[k]])
+	_expect(misplaced == 0, "%s: neither snow nor ice is laid on rock or on a face (%d samples)" % [name, misplaced])
+	for stretch in result.stretches:
+		if stretch.kind != BOWL and stretch.kind != ICY_PITCH:
+			continue
+		var wanted := POWDER if stretch.kind == BOWL else ICE
+		var found := 0
+		var a: Vector2 = result.corridor[stretch.from_index]
+		var b: Vector2 = result.corridor[stretch.to_index]
+		for z in range(_row_of(result, minf(a.y, b.y)), _row_of(result, maxf(a.y, b.y)) + 1):
+			for x in range(width):
+				if result.cover[z * width + x] == wanted:
+					found += 1
+		var wide: float = found * result.cell_size * result.cell_size / absf(a.y - b.y)
+		_expect(wide >= (25.0 if wanted == POWDER else 10.0), "%s: %s for %.0f m across on the %s" % [name, "powder" if wanted == POWDER else "ice", wide, NAMES[stretch.kind]])
+
+
+# =============================================================================
+# BUILDING IT
+# =============================================================================
+
+## A mountain may look either way and have its sides swapped: it is the same
+## mountain. (Only the drifts, the outcrops and the patches beside the line go by
+## the wind, which blows from where it does.)
+func _check_turns(id: String) -> void:
+	var ways: Array[Object] = []
+	for orientation in range(4):
+		var generator: Object = _script.new()
+		generator.orientation = orientation
+		generator.with_near_ground = false
+		ways.append(generator.generate(id, _mountain(id), Vector2i(SIZES[id].x, SIZES[id].y), 64.0, 32))
+	var width: int = ways[0].grid_width
+	var depth: int = ways[0].grid_depth
+	_expect(ways[0].start_xz.y < ways[0].goal_xz.y and ways[1].start_xz.y > ways[1].goal_xz.y, "%s: the way down leads towards +z or towards -z" % id)
+	for orientation in range(1, 4):
+		var other: Object = ways[orientation]
+		var same := true
+		for z in range(depth):
+			var to := depth - 1 - z if orientation & 1 != 0 else z
+			for field: String in ["heights", "bareness", "rubble", "line_distance", "cover"]:
+				var row: Variant = ways[0].get(field).slice(z * width, (z + 1) * width)
+				if orientation & 2 != 0:
+					row.reverse()
+				same = same and row == other.get(field).slice(to * width, (to + 1) * width)
+		_expect(same, "%s: turned about (%d) it is the same ground" % [id, orientation])
+		var turn := Vector2(-1.0 if orientation & 2 != 0 else 1.0, -1.0 if orientation & 1 != 0 else 1.0)
+		var off := 0.0
+		for i in range(other.corridor.size()):
+			off = maxf(off, other.corridor[i].distance_to(ways[0].corridor[i] * turn))
+		for k in range(other.stretches.size()):
+			for list: String in ["lips", "gates", "direct_line"]:
+				for i in range(other.stretches[k].get(list).size()):
+					off = maxf(off, other.stretches[k].get(list)[i].distance_to(ways[0].stretches[k].get(list)[i] * turn))
+		for k in range(other.landforms.size()):
+			off = maxf(off, other.landforms[k].center.distance_to(ways[0].landforms[k].center * turn))
+		_expect(off < 0.01, "%s: with the line, the lips, the gates and the ribs where they belong (%.3f m off)" % [id, off])
+	var seen := {}
+	for mountain in MOUNTAINS:
+		seen[_script.orientation_for(hash(mountain))] = true
+	_expect(seen.size() == 4, "the seed decides which way, and the five mountains look all ways (%d of 4)" % seen.size())
+
+
+## Built a little at a time it is the mountain one gets in one go
+func _check_slices(id: String) -> void:
+	var whole := _generate(id, id)
+	var generator: Object = _script.new()
+	var mountain := _mountain(id)
+	generator.begin(id, mountain, Vector2i(SIZES[id].x, SIZES[id].y), 64.0, 32)
+	var steps := 1
+	var longest := 0
+	var done := 0.0
+	var backwards := 0
+	var finished := false
+	while not finished:
+		var started := Time.get_ticks_usec()
+		finished = generator.step(0.2 if steps % 3 == 0 else 2.0)
+		longest = maxi(longest, Time.get_ticks_usec() - started)
+		steps += 1
+		if generator.get_progress() < done:
+			backwards += 1
+		done = generator.get_progress()
+	print("  %s: %d steps, the longest of %.1f ms" % [id, steps, longest / 1000.0])
+	_expect(steps > 100 and backwards == 0 and is_equal_approx(done, 1.0), "%s: it is built in slices (%d), and always gets on" % [id, steps])
+	var other: Object = generator.result
+	var same := true
+	for field: String in ["heights", "bareness", "rubble", "cover", "line_distance", "corridor", "snow_line_elevation"]:
+		same = same and whole.get(field) == other.get(field)
+	same = same and whole.landforms.size() == other.landforms.size() and whole.stretches.size() == other.stretches.size()
+	if whole.glacier != null:
+		same = same and whole.glacier.weights == other.glacier.weights and whole.glacier.crevasses.size() == other.glacier.crevasses.size()
+	_expect(same, "%s: and is the same as in one go" % id)
 
 
 # =============================================================================
