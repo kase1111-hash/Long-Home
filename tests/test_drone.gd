@@ -315,8 +315,12 @@ func _look(delta: float) -> void:
 	var ahead := -eye.basis.z
 	var pitch := asin(clampf(ahead.y, -1.0, 1.0))
 	var yaw := atan2(-ahead.x, -ahead.z)
+	# How far the picture moves sideways, not how far the compass does
+	var across := 0.0
 	if not _pictures.is_empty():
-		yaw = _pictures[-1]["yaw"] + wrapf(yaw - float(_pictures[-1]["yaw"]), -PI, PI)
+		var turned := wrapf(yaw - float(_pictures[-1]["yaw"]), -PI, PI)
+		yaw = _pictures[-1]["yaw"] + turned
+		across = (_pictures[-1]["view"] as Vector3).y + rad_to_deg(turned) * cos(pitch)
 	var lean := asin(clampf(eye.basis.y.dot(ahead.cross(Vector3.UP).normalized()), -1.0, 1.0))
 	var climber := _drawn(_player).origin + Vector3.UP
 	var there := eye.affine_inverse() * climber
@@ -327,8 +331,7 @@ func _look(delta: float) -> void:
 		"above": rad_to_deg(asin(clampf(way.y / maxf(way.length(), 0.01), -1.0, 1.0))),
 		"framed": there.z < 0.0 and absf(there.y) < edge and absf(there.x) < edge * 16.0 / 9.0,
 		"seen": _drone.controller._can_see_subject_from(eye.origin),
-		# How far the picture moves, not how far the compass does
-		"view": Vector3(rad_to_deg(pitch), rad_to_deg(yaw) * cos(pitch), rad_to_deg(lean)),
+		"view": Vector3(rad_to_deg(pitch), across, rad_to_deg(lean)),
 	})
 
 
