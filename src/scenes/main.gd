@@ -148,6 +148,7 @@ func _initialize_game() -> void:
 
 	# Create the always-on services (databases, persistence, audio, camera AI)
 	_bootstrap_core_services()
+	ui.add_child(UIFocus.StickScroll.new())
 
 	# In a browser: ahead of the main menu, which offers the run it kept, and
 	# last in the tree, so that it hears of input first
@@ -1420,6 +1421,9 @@ func _hide_topo_replay() -> void:
 
 func _on_topo_replay_closed() -> void:
 	_hide_topo_replay()
+	# Back on the day's summary, where the focus was
+	if post_game_screen != null:
+		UIFocus.take(post_game_screen.replay_button)
 
 
 # =============================================================================

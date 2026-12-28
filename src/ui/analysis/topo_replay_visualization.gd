@@ -190,6 +190,7 @@ func _build_map_column(parent: Control) -> void:
 	timeline_track.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	timeline_track.draw.connect(_on_timeline_draw)
 	timeline_track.gui_input.connect(_on_timeline_input)
+	UIFocus.make_steerable(timeline_track, func(direction: int) -> void: _seek(playback_time + direction * total_duration * 0.02))
 	column.add_child(timeline_track)
 
 	var controls := HBoxContainer.new()
@@ -231,6 +232,7 @@ func _build_moments_column(parent: Control) -> void:
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
 	column.add_child(scroll)
 
 	moments_list = VBoxContainer.new()

@@ -77,8 +77,10 @@ func _build_ui() -> void:
 		return
 	ui_built = true
 
-	# Clear existing content
+	# Clear existing content (freed at the end of the frame: take it out of the
+	# tree now, so that the new content gets the names it is looked up by)
 	for child in get_children():
+		remove_child(child)
 		child.queue_free()
 
 	# Main layout
@@ -145,6 +147,7 @@ func _create_header(parent: Control) -> void:
 func _create_mountain_grid(parent: Control) -> void:
 	var scroll := ScrollContainer.new()
 	scroll.name = "MountainScroll"
+	scroll.follow_focus = true
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.custom_minimum_size = Vector2(600, 0)
 	parent.add_child(scroll)

@@ -7,6 +7,18 @@ extends Node
 # CONFIGURATION
 # =============================================================================
 
+## The actions whose presses are tracked
+const ACTION_NAMES: Array[String] = [
+	"slide_initiate",
+	"rope_deploy",
+	"check_self",
+	"open_map",
+	"crampons_toggle",
+	"skis_toggle",
+	"probe",
+	"snow_pit",
+]
+
 ## Maximum input delay in seconds
 var max_input_delay: float = 0.3
 
@@ -63,6 +75,7 @@ var is_self_checking: bool = false
 
 func _init(controller: PlayerController) -> void:
 	player = controller
+	EventBus.pause_state_changed.connect(_on_pause_state_changed)
 
 
 # =============================================================================
@@ -179,24 +192,24 @@ func _update_hesitation(delta: float) -> void:
 
 
 func _update_actions() -> void:
-	# Track action presses
-	var action_names := [
-		"slide_initiate",
-		"rope_deploy",
-		"check_self",
-		"open_map",
-		"crampons_toggle",
-		"skis_toggle",
-		"probe",
-		"snow_pit"
-	]
-
-	for action in action_names:
+	for action in ACTION_NAMES:
 		var was_pressed: bool = actions_held.get(action, false)
 		var is_pressed: bool = Input.is_action_pressed(action)
 
 		actions_just_pressed[action] = is_pressed and not was_pressed
 		actions_held[action] = is_pressed
+
+
+## What is down now was pressed for something else (B to leave the pause menu
+## or to fold the map away): held, and not a new press for the climber
+func pass_over_presses() -> void:
+	for action in ACTION_NAMES:
+		actions_held[action] = Input.is_action_pressed(action)
+
+
+func _on_pause_state_changed(paused: bool) -> void:
+	if not paused:
+		pass_over_presses()
 
 
 # =============================================================================

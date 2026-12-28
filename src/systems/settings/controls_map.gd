@@ -14,7 +14,8 @@ extends RefCounted
 ## and the device in the player's hands:
 ##   ControlsMap.fill("{slide_initiate} self-arrest")   # "Space self-arrest", or "A self-arrest"
 ##   ControlsMap.prompt("crampons_toggle")              # "F", or "B"
-## Besides every action, there are {move}, {look}, {lean} and {steer}.
+## Besides every action, there are {move}, {look}, {lean} and {steer}, and
+## {choose}, {back} and {page} for the menus.
 
 enum Device { KEYBOARD, GAMEPAD }
 
@@ -262,6 +263,13 @@ static func fill(text: String) -> String:
 				label = "Right stick" if device == Device.GAMEPAD else "Mouse"
 			"lean":
 				label = "%s/%s" % [prompt("lean_left"), prompt("lean_right")]
+			"choose":
+				label = _menu_label("ui_accept", "Enter")
+			"back":
+				label = _menu_label("ui_cancel", "Esc")
+			"page":
+				label = "%s/%s" % [pad_label(JOY_BUTTON_LEFT_SHOULDER, int(settings.get("pad_style"))), pad_label(JOY_BUTTON_RIGHT_SHOULDER, int(settings.get("pad_style")))] \
+					if device == Device.GAMEPAD else "Page Up/Down"
 			"steer":
 				label = "Left stick" if device == Device.GAMEPAD else "%s/%s" % [prompt("move_left"), prompt("move_right")]
 			_:
@@ -270,6 +278,14 @@ static func fill(text: String) -> String:
 				label = prompt(name)
 		out = out.replace("{%s}" % name, label)
 	return out
+
+
+## What a menu action is called on the device in the player's hands
+static func _menu_label(action: String, key: String) -> String:
+	var settings := _settings()
+	if settings == null or int(settings.get("device")) != Device.GAMEPAD:
+		return key
+	return pad_label(int(MENU_BUTTONS[action]), int(settings.get("pad_style")))
 
 
 ## Several keys as one label: "WASD" when each is a single letter, else "Up/Left/Down/Right"

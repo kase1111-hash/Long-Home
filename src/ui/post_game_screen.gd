@@ -123,6 +123,7 @@ func show_analysis(context: RunContext) -> void:
 ## Hide the analysis screen
 func hide_analysis() -> void:
 	is_drawing_path = false
+	UIFocus.leave(self)
 	var tween := create_tween()
 	tween.tween_property(self, "modulate:a", 0.0, 0.3)
 	tween.tween_callback(func(): visible = false)

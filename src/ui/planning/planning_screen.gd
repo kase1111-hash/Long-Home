@@ -51,6 +51,7 @@ var elevation_profile: Control
 var controls_panel: Control
 var weather_panel: Control
 var confirm_button: Button
+var draw_button: Button
 var clear_button: Button
 var back_button: Button
 
@@ -224,7 +225,8 @@ func _resolve_nodes() -> void:
 	controls_panel = get_node_or_null("ControlsPanel") as Control
 	weather_panel = find_child("WeatherPanel", true, false) as Control
 	confirm_button = get_node_or_null("ControlsPanel/ConfirmButton") as Button
-	clear_button = get_node_or_null("ControlsPanel/ClearButton") as Button
+	draw_button = find_child("DrawButton", true, false) as Button
+	clear_button = find_child("ClearButton", true, false) as Button
 	back_button = get_node_or_null("ControlsPanel/BackButton") as Button
 	leg_bar = find_child("LegBar", true, false) as HBoxContainer
 	ascent_button = find_child("AscentLegButton", true, false) as Button
@@ -252,6 +254,9 @@ func _connect_signals() -> void:
 
 	if confirm_button:
 		confirm_button.pressed.connect(_on_confirm_pressed)
+
+	if draw_button and map_display:
+		draw_button.pressed.connect(map_display.take_pencil)
 
 	if clear_button:
 		clear_button.pressed.connect(_on_clear_pressed)
@@ -723,7 +728,7 @@ func _update_route_info() -> void:
 
 	# Recommendations
 	var notes: Array[String] = []
-	notes.append("Double-click the map to add waypoints, or follow a line from the guidebook.")
+	notes.append("Double-click the map to add waypoints, or take the pencil with Draw Route; or follow a line from the guidebook.")
 	if route_mode == GameEnums.RouteMode.FULL_ROUTE:
 		notes.append("Plan both legs: the way up from base camp and the way down from the summit.")
 	for recommendation in current_analysis.recommendations:
@@ -918,15 +923,27 @@ func _input(event: InputEvent) -> void:
 	if not visible:
 		return
 
+	# With the pencil in hand on the map, both of these are for the map
+	var drawing := map_display != null and map_display.is_drawing
+
 	if event.is_action_pressed("ui_cancel"):
-		_on_back_pressed()
+		# (handled first: the screen this goes back to would take it as well)
+		get_viewport().set_input_as_handled()
+		if drawing:
+			map_display.put_pencil_down()
+			UIFocus.take(draw_button)
+		else:
+			_on_back_pressed()
 		return
 
 	# LB/RB or Page Up/Down: the next page of the plan (guidebook, bulletin)
 	var step := UIFocus.page_step(event)
 	var pages := find_child("Tabs", true, false) as TabContainer
-	if step != 0 and pages != null:
-		pages.current_tab = wrapi(pages.current_tab + step, 0, pages.get_tab_count())
+	if step != 0 and drawing:
+		map_display.zoom_at_pencil(step)
+		get_viewport().set_input_as_handled()
+	elif step != 0 and pages != null:
+		UIFocus.turn_page(pages, step)
 		get_viewport().set_input_as_handled()
 
 
@@ -1052,6 +1069,7 @@ func _build_ui() -> void:
 	var plan_scroll := ScrollContainer.new()
 	plan_scroll.name = "Plan"
 	plan_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	plan_scroll.follow_focus = true
 	tabs.add_child(plan_scroll)
 	var plan := VBoxContainer.new()
 	plan.name = "PlanContent"
@@ -1136,6 +1154,7 @@ func _build_ui() -> void:
 	var guide_scroll := ScrollContainer.new()
 	guide_scroll.name = "Guidebook"
 	guide_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	guide_scroll.follow_focus = true
 	tabs.add_child(guide_scroll)
 	var guide := VBoxContainer.new()
 	guide.name = "GuideContent"
@@ -1235,10 +1254,21 @@ func _build_ui() -> void:
 	confirm.disabled = true
 	controls.add_child(confirm)
 
+	var route_row := HBoxContainer.new()
+	route_row.name = "RouteRow"
+	controls.add_child(route_row)
+	var draw := Button.new()
+	draw.name = "DrawButton"
+	draw.text = "Draw Route"
+	draw.tooltip_text = "Waypoints without a mouse: arrow keys or a gamepad move the pencil"
+	draw.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	route_row.add_child(draw)
 	var clear := Button.new()
 	clear.name = "ClearButton"
 	clear.text = "Clear Route"
-	controls.add_child(clear)
+	clear.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	route_row.add_child(clear)
+	UIFocus.link_row([draw, clear])
 
 	var back := Button.new()
 	back.name = "BackButton"

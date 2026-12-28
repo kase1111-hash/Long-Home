@@ -108,6 +108,16 @@ var base_position: Vector2 = Vector2.ZERO
 ## Current cursor world position
 var cursor_world_pos: Vector2 = Vector2.ZERO
 
+## Drawing without a mouse: the pencil is in hand, and where on the screen it is
+var is_drawing: bool = false
+var _pencil: Vector2 = Vector2.ZERO
+
+## How fast the pencil moves (pixels a second), and how much LB and RB zoom
+const PENCIL_SPEED := 420.0
+const PENCIL_ZOOM := 0.25
+## What to do, shown on the map meanwhile
+const PENCIL_HINT := "Arrows, D-pad or left stick move the pencil  ·  {choose} marks a waypoint  ·  {page} zoom  ·  {back} when done"
+
 ## Terrain service reference
 var terrain_service: TerrainService
 
@@ -133,6 +143,7 @@ func _ready() -> void:
 
 	# Enable input processing
 	mouse_filter = Control.MOUSE_FILTER_STOP
+	focus_exited.connect(put_pencil_down)
 
 
 func _on_terrain_loaded(_mountain_id: String) -> void:
@@ -439,6 +450,23 @@ func _draw() -> void:
 		var cursor_screen := _world_to_screen(cursor_world_pos)
 		draw_circle(cursor_screen, 5, Color(1, 1, 1, 0.5))
 
+	if is_drawing:
+		_draw_pencil()
+
+
+## The pencil, and what to press; a frame shows that the map is in use
+func _draw_pencil() -> void:
+	draw_rect(Rect2(Vector2.ZERO, size).grow(-2.0), Color(1, 1, 1, 0.8), false, 2.0)
+	var font := get_theme_default_font()
+	var hint := ControlsMap.fill(PENCIL_HINT)
+	var width := font.get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
+	var plate := Rect2(Vector2((size.x - width) * 0.5 - 12.0, size.y - 48.0), Vector2(width + 24.0, 32.0))
+	draw_rect(plate, Color(0.08, 0.09, 0.12, 0.85))
+	draw_string(font, plate.position + Vector2(12.0, 22.0), hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.95, 0.94, 0.9))
+	for look: Array in [[Color(0, 0, 0, 0.8), 5.0], [Color(1, 1, 1), 2.0]]:
+		draw_line(_pencil - Vector2(14, 0), _pencil + Vector2(14, 0), look[0], look[1])
+		draw_line(_pencil - Vector2(0, 14), _pencil + Vector2(0, 14), look[0], look[1])
+
 
 # =============================================================================
 # INPUT
@@ -449,6 +477,52 @@ func _gui_input(event: InputEvent) -> void:
 		_handle_mouse_button(event)
 	elif event is InputEventMouseMotion:
 		_handle_mouse_motion(event)
+	elif is_drawing and event.is_action_pressed("ui_accept"):
+		_add_waypoint(_screen_to_world(_pencil))
+		accept_event()
+	elif is_drawing and UIFocus.is_direction(event):
+		# The pencil moves (_process), not the focus
+		accept_event()
+
+
+## Take the pencil up where the line goes on from: the last waypoint, or the
+## start. The map has the focus for as long as it is in hand, and only then: it
+## is so large that it would be in the way between the buttons beside it.
+func take_pencil() -> void:
+	is_drawing = true
+	focus_mode = Control.FOCUS_ALL
+	grab_focus()
+	var last: Vector2 = waypoints.back() if not waypoints.is_empty() else get_planned_route()[0]
+	_pencil = _world_to_screen(last).clamp(Vector2.ZERO, size)
+	queue_redraw()
+
+
+func put_pencil_down() -> void:
+	if not is_drawing:
+		return
+	is_drawing = false
+	focus_mode = Control.FOCUS_NONE
+	queue_redraw()
+
+
+func zoom_at_pencil(step: int) -> void:
+	_zoom_at(_pencil, step * PENCIL_ZOOM)
+
+
+func _process(delta: float) -> void:
+	if not is_drawing:
+		return
+	var push := Input.get_vector("ui_left", "ui_right", "ui_up", "ui_down")
+	if push == Vector2.ZERO:
+		return
+	# Not off the map; and at the edge of the view it is the map that moves
+	var map_size := Vector2(map_resolution) * zoom
+	var corner := (size - map_size) / 2 + pan_offset
+	var wanted := (_pencil + push * PENCIL_SPEED * delta).clamp(corner, corner + map_size)
+	_pencil = wanted.clamp(Vector2.ZERO, size)
+	pan_offset -= wanted - _pencil
+	cursor_world_pos = _screen_to_world(_pencil)
+	queue_redraw()
 
 
 func _handle_mouse_button(event: InputEventMouseButton) -> void:

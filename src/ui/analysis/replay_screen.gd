@@ -197,6 +197,7 @@ func _build_ui() -> void:
 	timeline.value_changed.connect(_on_timeline_moved)
 	timeline.drag_started.connect(_on_timeline_held)
 	timeline.drag_ended.connect(_on_timeline_let_go)
+	UIFocus.make_steerable(timeline, _on_timeline_stepped)
 	column.add_child(timeline)
 
 	var row := HBoxContainer.new()
@@ -230,6 +231,7 @@ func _build_ui() -> void:
 	map_button.visible = false
 	map_button.pressed.connect(func() -> void: map_replay_requested.emit())
 	row.add_child(map_button)
+	UIFocus.link_row([play_button, speed_button, camera_button, map_button])
 	time_label = Label.new()
 	time_label.name = "Time"
 	time_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -368,6 +370,13 @@ func _on_timeline_moved(value: float) -> void:
 	player.seek(value)
 	# Where the rules stopped it, if short of where it was dragged
 	_on_timestamp_changed(player.current_timestamp)
+
+
+## Left or right on the timeline without a mouse: a stretch worth moving by (the
+## slider's own step is a twentieth of a second)
+func _on_timeline_stepped(direction: int) -> void:
+	if player != null and player.can_seek():
+		_on_timeline_moved(player.current_timestamp + direction * maxf(player.get_duration() * 0.02, 2.0))
 
 
 ## While the timeline is held the replay stands still (it would pull the

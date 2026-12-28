@@ -155,7 +155,6 @@ func _build_ui() -> void:
 	header_content.add_child(spacer)
 
 	close_button = Button.new()
-	close_button.text = "Close [ESC]"
 	close_button.custom_minimum_size = Vector2(120, 40)
 	close_button.pressed.connect(_on_close_pressed)
 	header_content.add_child(close_button)
@@ -213,6 +212,8 @@ func show_overlay() -> void:
 		note.add_theme_color_override("font_color", Color(0.8, 0.6, 0.3))
 		info_content.add_child(note)
 		info_content.move_child(note, 0)
+	close_button.text = ControlsMap.fill("Close [{back}]")
+	UIFocus.take(close_button)
 	# First open: containers have not been laid out yet
 	_update_position_marker.call_deferred()
 
@@ -227,10 +228,12 @@ func hide_overlay() -> void:
 		return
 
 	is_showing = false
+	UIFocus.leave(self)
 
 	var tween := create_tween()
 	tween.tween_property(self, "modulate:a", 0.0, 0.2)
-	tween.tween_callback(func(): visible = false)
+	# Unless it has been called up again meanwhile
+	tween.tween_callback(func(): if not is_showing: visible = false)
 
 
 # =============================================================================
@@ -534,10 +537,10 @@ func _format_time(seconds: float) -> String:
 # =============================================================================
 
 func _input(event: InputEvent) -> void:
-	if not visible:
+	if not visible or not is_showing:
 		return
 
-	if event.is_action_pressed("ui_cancel") or event.is_action_pressed("open_map"):
+	if UIFocus.is_back(event) or event.is_action_pressed("open_map"):
 		_on_close_pressed()
 		get_viewport().set_input_as_handled()
 
