@@ -887,6 +887,8 @@ func _start_descent() -> void:
 		var avalanche_system := ServiceLocator.get_service("AvalancheSystem") as AvalancheSystem
 		if avalanche_system != null:
 			await _work_in_slices(avalanche_system.lay_first)
+		# (The climber dresses in the first frame, and is to be rehearsed dressed)
+		await _let_a_picture_by()
 		await browser.rehearse(world)
 
 	# From here on frames count. In a browser the note stays up while the picture
