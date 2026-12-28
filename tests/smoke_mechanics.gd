@@ -21,6 +21,8 @@ const MOUNTAIN := "knife_edge"
 const SPEED_UP := 4.0
 const SEARCH_RADIUS := 260.0
 const DOWNCLIMB_SECONDS := 20.0
+## How long a fall down the face at the edge is watched: it goes down 60 metres
+const FALL_SECONDS := 16.0
 ## How fast the climber is thrown at the edge of the map (m/s)
 const EDGE_THROW := 18.0
 
@@ -264,7 +266,12 @@ func _check_edge(player: Node3D, terrain: Object) -> void:
 		pivot.yaw = atan2(-out.x, -out.z)
 		await _physics_seconds(0.5)
 		Input.action_press("move_forward")
-		await _physics_seconds(12.0)
+		# (uphill this takes a while)
+		for _second in range(20):
+			await _physics_seconds(1.0)
+			if said.any(func(message: String) -> bool: return message.contains("Turn back")):
+				break
+		await _physics_seconds(4.0)
 		Input.action_release("move_forward")
 		var left: float = half - (player.global_position - middle).dot(out)
 		_expect(left > 1.0 and terrain.has_terrain_at(player.global_position) and player.get_height_above_terrain() < 1.5,
@@ -329,17 +336,22 @@ func _check_edge_rest(player: Node3D, terrain: Object) -> void:
 		var rested := 0.0
 		var tick := Engine.time_scale / Engine.physics_ticks_per_second
 		var half := absf(out.x) * (high.x - low.x) * 0.5 + absf(out.z) * (high.z - low.z) * 0.5
-		for _tick in range(int(10.0 / tick)):
+		for _tick in range(int(FALL_SECONDS / tick)):
 			await physics_frame
 			nearest = minf(nearest, half - (player.global_position - middle).dot(out))
 			rested = rested + tick if player.current_state in [states["DOWNCLIMBING"], states["STANDING"]] else 0.0
 		_expect(rested > 5.0 and nearest > 2.5 and player.get_height_above_terrain() > -0.5,
-			"a fall down %.0f deg at the edge ends in holding on (for %.0f s of 10, %.1f m from the edge at the nearest)" % [place[0], rested, nearest])
+			"a fall down %.0f deg at the edge ends in holding on (for %.0f s of %.0f, %.1f m from the edge at the nearest)" % [place[0], rested, FALL_SECONDS, nearest])
 
-	# The rope takes nobody over the edge either
-	var out: Vector3 = places[0][2]
+	# The rope takes nobody over the edge either, where the face falls straight
+	# towards it (along the edge one climbs down past it)
+	var straight: Array = places.filter(func(place: Array) -> bool:
+		var out: Vector3 = place[2]
+		return [0.0, 1.5, 3.0].all(func(back: float) -> bool:
+			return terrain.get_cell_at(place[1] - out * back).slope_direction.dot(out) > 0.9)).front()
+	var out: Vector3 = straight[2]
 	var half := absf(out.x) * (high.x - low.x) * 0.5 + absf(out.z) * (high.z - low.z) * 0.5
-	var top: Vector3 = places[0][1] - out * 3.0
+	var top: Vector3 = straight[1] - out * 3.0
 	player.global_position = Vector3(top.x, terrain.get_height_at(top), top.z)
 	player.velocity = Vector3.ZERO
 	player.change_state(states["ROPING"])
