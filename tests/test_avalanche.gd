@@ -442,18 +442,25 @@ func _check_live(terrain: Object) -> void:
 	# enough to bury the climber
 	var flow: Object = null
 	var burial_spot := Vector2.INF
+	# (the day's dice have been thrown a different number of times in every run)
+	system._rng.seed = 21
+	# How far down the snow of one path runs depends on the steps in it: many together
+	# are what an atlas gives
+	var angles: Array[float] = []
 	for _attempt in range(16):
+		if flow != null and angles.size() >= 9:
+			break
 		var start: int = field.pick_start(rng, 0.0)
 		var dice: int = system._rng.state
 		var candidate: Object = system._build_flow(start, true, 120)
 		if candidate == null:
 			continue
 		candidate.run_to_end(terrain, 0.05)
-		if candidate.deposited_volume > 0.5 * (candidate.released_volume + candidate.entrained_volume) and _deepest_debris(terrain, candidate, 90.0).z > 1.2:
+		angles.append(candidate.runout_angle())
+		if flow == null and candidate.deposited_volume > 0.5 * (candidate.released_volume + candidate.entrained_volume) and _deepest_debris(terrain, candidate, 90.0).z > 1.2:
 			# The same slab again, from the start, so heights can be compared
 			system._rng.state = dice
 			flow = system._build_flow(start, true, 120)
-			break
 	_expect(flow != null and flow.positions.size() > 5, "a release builds a flow (%d parcels, %d m3)" % [flow.positions.size() if flow else 0, roundi(flow.released_volume) if flow else 0])
 	if flow != null:
 		var bed_point: Vector2 = flow.slab_points[0]
@@ -465,7 +472,9 @@ func _check_live(terrain: Object) -> void:
 				snowy.append(under.position)
 		flow.run_to_end(terrain, 0.05)
 		_expect(flow.finished and flow.time < flow.MAX_TIME, "the snow comes to rest (%.0f s)" % flow.time)
-		_expect(flow.runout_angle() > 15.0 and flow.runout_angle() < 40.0, "runout angle in the range avalanche atlases give (%.1f deg)" % flow.runout_angle())
+		angles.sort()
+		var usual := angles[angles.size() / 2]
+		_expect(usual > 15.0 and usual < 40.0, "runout angles in the range avalanche atlases give (%.1f deg, of %d paths between %.1f and %.1f)" % [usual, angles.size(), angles[0], angles[-1]])
 		_expect(flow.max_speed > 5.0 and flow.max_speed < 45.0, "speeds a slab reaches (%.1f m/s)" % flow.max_speed)
 		_expect(absf(flow.deposited_volume + flow.lost_volume - flow.released_volume - flow.entrained_volume) < 0.01 * (flow.released_volume + flow.entrained_volume),
 			"mass is kept: released + entrained = deposited + run off the map (%.0f + %.0f = %.0f + %.0f m3)" % [flow.released_volume, flow.entrained_volume, flow.deposited_volume, flow.lost_volume])
