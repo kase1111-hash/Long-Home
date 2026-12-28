@@ -978,12 +978,11 @@ func _terrain_must_load(mountain_id: String) -> bool:
 func _ensure_terrain_loaded(mountain_id: String) -> void:
 	if _have_terrain_at_hand(mountain_id):
 		return
-	terrain_service.start_loading(mountain_id)
 	while not terrain_service.step_loading(INF):
 		pass
 
 
-## Is the mountain there without loading it?
+## Is the mountain there, and as it was at first? If not, its loading has begun.
 func _have_terrain_at_hand(mountain_id: String) -> bool:
 	terrain_service = ServiceLocator.get_service("TerrainService") as TerrainService
 	if terrain_service == null:
@@ -996,13 +995,12 @@ func _have_terrain_at_hand(mountain_id: String) -> bool:
 	if terrain_service.is_loading and terrain_service.current_mountain == mountain_id:
 		terrain_service.cancel_loading()
 	if terrain_service.is_loading or terrain_service.current_mountain != mountain_id:
-		return false
-
-	# A new day on a mountain whose snow or ice was changed last time (an
-	# avalanche's debris, an opened crevasse) starts from the fresh mountain
-	if terrain_service.modified:
-		terrain_service.undo_changes()
-	return true
+		terrain_service.start_loading(mountain_id)
+	else:
+		# A new day on a mountain whose snow or ice was changed last time (an
+		# avalanche's debris, an opened crevasse) starts from the fresh mountain
+		terrain_service.start_undoing()
+	return not terrain_service.is_loading
 
 
 ## The same as _ensure_terrain_loaded a slice at a time, so that the page goes on
@@ -1012,7 +1010,6 @@ func _have_terrain_at_hand(mountain_id: String) -> bool:
 func _load_in_slices(mountain_id: String, text: String, is_wanted: Callable) -> bool:
 	if _have_terrain_at_hand(mountain_id):
 		return true
-	terrain_service.start_loading(mountain_id)
 	while not terrain_service.step_loading(LOADING_SLICE_MS):
 		browser.tell("%s\n%d %%" % [text, int(terrain_service.get_load_progress() * 100.0)])
 		await get_tree().process_frame

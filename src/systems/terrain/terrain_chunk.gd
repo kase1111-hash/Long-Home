@@ -329,8 +329,64 @@ func exit_quality(vertex: int) -> float:
 	var rise := gradients[place].length_squared()
 	if rise >= _squared_rise(GameEnums.SLOPE_THRESHOLDS.slide_min):
 		return -1.0
-	# How flat, and how far from danger
-	return (1.0 - rad_to_deg(atan(sqrt(rise))) / GameEnums.SLOPE_THRESHOLDS.slide_min) * clampf(away / CLIFF_REACH, 0.0, 1.0)
+	return _rest_quality(rise, away)
+
+
+## How flat, and how far from danger (0-1)
+static func _rest_quality(squared_rise: float, cliff_distance: float) -> float:
+	return (1.0 - rad_to_deg(atan(sqrt(squared_rise))) / GameEnums.SLOPE_THRESHOLDS.slide_min) * clampf(cliff_distance / CLIFF_REACH, 0.0, 1.0)
+
+
+## The nearest of the places to come to rest, if one is nearer than the root of
+## this square (metres): its vertex, or -1, and the square of its distance.
+func nearest_exit(to: Vector3, within_squared: float) -> Vector2:
+	var found := Vector2(-1.0, within_squared)
+	if exits.is_empty():
+		return found
+	var heights := grid.heights
+	var best := within_squared
+	var row := clampi(roundi((to.z - world_origin.z) / cell_size), 0, resolution - 1)
+	# From that row to the north, then from the next one to the south, each until
+	# no nearer one can follow
+	for way: int in [-1, 1]:
+		var z := row if way < 0 else row + 1
+		while z >= 0 and z < resolution:
+			var aside := world_origin.z + float(z) * cell_size - to.z
+			if aside * aside >= best:
+				break
+			var west := world_origin.x - float(first_vertex + z * grid.width) * cell_size - to.x
+			for k in range(exit_rows[z], exit_rows[z + 1]):
+				var vertex := exits[k]
+				var across := west + float(vertex) * cell_size
+				var up := heights[vertex] - to.y
+				var squared := across * across + up * up + aside * aside
+				if squared < best:
+					best = squared
+					found = Vector2(float(vertex), squared)
+			z += way
+	return found
+
+
+## Add the places to come to rest within radius of a point to a list: x, y and z,
+## and how good each is (exit_quality)
+func list_exits_near(to: Vector3, radius: float, into: Array[Vector4]) -> void:
+	if exits.is_empty():
+		return
+	var heights := grid.heights
+	var top := maxi(ceili((to.z - radius - world_origin.z) / cell_size), 0)
+	var bottom := mini(floori((to.z + radius - world_origin.z) / cell_size), resolution - 1)
+	for z in range(top, bottom + 1):
+		var row := first_vertex + z * grid.width
+		var south := world_origin.z + float(z) * cell_size
+		var aside := (south - to.z) * (south - to.z)
+		for k in range(exit_rows[z], exit_rows[z + 1]):
+			var vertex := exits[k]
+			var east := world_origin.x + float(vertex - row) * cell_size
+			var height := heights[vertex]
+			if (east - to.x) * (east - to.x) + (height - to.y) * (height - to.y) + aside > radius * radius:
+				continue
+			var place := z * resolution + vertex - row
+			into.append(Vector4(east, height, south, _rest_quality(gradients[place].length_squared(), cliff_distances[place])))
 
 
 ## Heights have changed in part of the chunk (columns and rows of its own): work

@@ -223,13 +223,8 @@ func curvature(index: int) -> float:
 	return (sum - 4.0 * heights[index]) * 0.5 / (cell_size * cell_size)
 
 
-## Take the lowest and the highest place anew (after the heights have changed)
-func measure_range() -> void:
-	for z in range(depth):
-		measure_row(z)
-
-
-## The same a row at a time, from the northern one on
+## Take the lowest and the highest place anew, a row at a time from the northern
+## one on
 func measure_row(z: int) -> void:
 	if z == 0:
 		lowest = INF

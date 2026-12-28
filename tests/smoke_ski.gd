@@ -15,7 +15,7 @@ extends SceneTree
 
 const MOUNTAIN := "knife_edge"
 const SPEED_UP := 4.0
-const SEARCH_RADIUS := 200.0
+const SEARCH_RADIUS := 300.0
 
 var board := false
 var _state_manager: Node = null
@@ -183,7 +183,7 @@ func _run() -> void:
 ## is looked at every 2 m
 func _is_something_in_the_way(terrain: Object, at: Vector3) -> bool:
 	for obj in terrain.scatter.get_objects_near(at, 10.0):
-		if obj.collider_radius > 0.0 and obj.distance_to(Vector2(at.x, at.z)) < obj.collider_radius + 4.0:
+		if obj.collider_radius > 0.0 and obj.distance_to(Vector2(at.x, at.z)) < obj.collider_radius + 3.0:
 			return true
 	return false
 

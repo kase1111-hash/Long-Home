@@ -217,6 +217,12 @@ func _save_phase(saves: Node) -> void:
 	var bed_cells: Array = []
 	for key in (changes["beds"] as Array).slice(0, 6):
 		bed_cells.append(terrain.vertex_position(key))
+	# Edges cut out of snow are snow however steep they are
+	var cut_cells: Array = []
+	for key in changes["cut"]:
+		var at: Vector2 = terrain.vertex_position(key)
+		cut_cells.append([at, terrain.get_surface_at(Vector3(at.x, 0.0, at.y))])
+	mountain_expect["cut_cells"] = cut_cells
 	mountain_expect["changed"] = heights.size()
 	mountain_expect["samples"] = samples
 	mountain_expect["debris_cells"] = debris_cells
@@ -405,6 +411,14 @@ func _continue_phase(saves: Node) -> void:
 		if cell == null or not cell.avalanche_bed:
 			beds_ok = false
 	_expect(beds_ok, "the bed the slab slid off is still a bed")
+	var cuts_astray := 0
+	for entry in left.get("cut_cells", []):
+		var at: Vector2 = entry[0]
+		if terrain.get_surface_at(Vector3(at.x, 0.0, at.y)) != int(entry[1]):
+			cuts_astray += 1
+	_expect(not (left.get("cut_cells", []) as Array).is_empty() and cuts_astray == 0
+		and (terrain.get_changes()["cut"] as Array).size() == (left.get("cut_cells", []) as Array).size(),
+		"and what was cut out of snow is what it was (%d of %d places astray)" % [cuts_astray, (left.get("cut_cells", []) as Array).size()])
 	# (but for one that is on its way down now)
 	_expect(avalanches._settled.size() == int(left.get("settled", -1)) and avalanches._visuals.size() == avalanches._settled.size() + avalanches.flows.size(),
 		"every avalanche that had run is there to be read, and none was added (%d)" % avalanches._settled.size())

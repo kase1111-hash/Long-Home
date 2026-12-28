@@ -18,6 +18,7 @@ extends Node
 # =============================================================================
 
 signal terrain_loaded(mountain_id: String)
+## TEMPORARY: never sent; TerrainGenerator still listens for it
 signal chunk_loaded(chunk_coords: Vector2i)
 signal terrain_updated()
 ## The ground of a chunk now has all its detail (fine meshes, trees, stones), or
@@ -170,20 +171,21 @@ var _load_steps: Array[Callable] = []
 var _load_shares: Array[float] = []
 var _load_done: float = 0.0
 var _load_usec: int = 0
-## The new mountain has taken the place of the one from before
-var _taken_over: bool = false
+## The mountain that can be asked about has not all its meshes and trees yet (its
+## loading, or taking back what has changed on it, has begun and not ended)
+var _half_built: bool = false
+## What is going on is not a loading: the changes are being taken back
+var _is_undoing: bool = false
 ## The first detail reaches this far round the start (metres)
 const START_RADIUS := 96.0
 
 ## Which detail is made when
 var _detail: TerrainDetail = null
 
-## Cells made lately (vertex -> TerrainCell), and the last one asked for with the
-## point it was asked for: the same few are asked for again and again
+## Cells made lately (vertex -> TerrainCell): the same few are asked for again
+## and again
 var _cells: Dictionary = {}
 const CELLS_KEPT := 2048
-var _cached_cell: TerrainCell = null
-var _cached_position: Vector3 = Vector3.INF
 
 # =============================================================================
 # LIFECYCLE
@@ -247,18 +249,22 @@ func start_loading(mountain_id: String) -> void:
 	if is_loading and _loading_id == mountain_id:
 		return
 	print("[TerrainService] Loading terrain: %s" % mountain_id)
-	is_loading = true
-	_loading_id = mountain_id
-	_load_usec = 0
-	_load_done = 0.0
-	_loader = null
-	_taken_over = false
-	_load_steps = [_load_ground, _take_over, _build_ground, _build_scatter, _build_start]
-	_load_shares = [0.55, 0.05, 0.2, 0.15, 0.05]
+	_begin([_load_ground, _take_over, _build_ground, _build_scatter, _build_start], [0.55, 0.05, 0.2, 0.15, 0.05], mountain_id)
 	if not generator.has_method("start_mountain") or not scatter.has_method("start_mountain"):
 		# A builder that makes the whole mountain at once has to know all of it
 		_load_steps.insert(1, _know_everything)
 		_load_shares.insert(1, 0.1)
+
+
+func _begin(steps: Array[Callable], shares: Array[float], mountain_id: String) -> void:
+	is_loading = true
+	_loading_id = mountain_id
+	_load_steps = steps
+	_load_shares = shares
+	_load_done = 0.0
+	_load_usec = 0
+	_loader = null
+	_is_undoing = false
 
 
 ## Go on loading for about budget_ms. True when the mountain stands
@@ -278,16 +284,22 @@ func step_loading(budget_ms: float = 30.0) -> bool:
 	_load_usec += Time.get_ticks_usec() - started
 	if not _load_steps.is_empty():
 		return false
-	_finish_loading()
+	is_loading = false
+	_loading_id = ""
+	_half_built = false
+	if _is_undoing:
+		_finish_undoing()
+	else:
+		_finish_loading()
 	return true
 
 
 ## Give up a loading and keep the mountain from before. False when it is too late
-## for that: the new one has taken its place already.
+## for that: the new one has taken its place already, and has to be finished.
 func cancel_loading() -> bool:
 	if not is_loading:
 		return true
-	if _taken_over:
+	if _half_built:
 		return false
 	is_loading = false
 	_loading_id = ""
@@ -302,7 +314,7 @@ func get_load_progress() -> float:
 	if not is_loading:
 		return 1.0
 	var part := _loader.get_progress() if _loader != null else 0.0
-	return minf(_load_done + (_load_shares[0] if not _load_shares.is_empty() else 0.0) * part, 1.0)
+	return minf(_load_done + _load_shares[0] * part, 1.0)
 
 
 # --- The steps of a loading, in this order -----------------------------------
@@ -328,7 +340,7 @@ func _know_everything(until: int) -> bool:
 
 ## The ground of the new mountain takes the place of the one from before
 func _take_over(_until: int) -> bool:
-	_taken_over = true
+	_half_built = true
 	current_mountain = _loading_id
 	grid = _loader.grid
 	overview = _loader.overview
@@ -402,8 +414,6 @@ func _build_start(until: int) -> bool:
 
 
 func _finish_loading() -> void:
-	is_loading = false
-	_loading_id = ""
 	_detail.set_focus(start_position, Vector3.ZERO)
 	print("[TerrainService] Terrain ready in %d ms" % (_load_usec / 1000))
 	_print_terrain_stats()
@@ -568,7 +578,7 @@ func get_changes() -> Dictionary:
 				crevasses[crevasse.id] = {"collapsed": crevasse.collapsed, "probed": crevasse.probed}
 	# What a deferred edit has still to work out about the snow it cut into
 	for edit in _pending_edits:
-		_mark_cut_snow(_runs_round(edit["vertices"]))
+		_mark_cut_snow(_runs_round(edit["vertices"]), edit["seen"])
 	var debris := {}
 	var beds: Array[Vector2i] = []
 	var cut: Array[Vector2i] = []
@@ -652,13 +662,33 @@ func restore_changes(data: Dictionary) -> int:
 func undo_changes() -> void:
 	if grid == null or is_loading:
 		return
+	start_undoing()
+	while not step_loading(INF):
+		pass
+
+
+## The same a slice at a time, with step_loading() like a loading. Whoever wants
+## the mountain while this goes on (start_loading) gets it when it is done.
+func start_undoing() -> void:
+	if grid == null or is_loading:
+		return
+	if not modified:
+		_close_crevasses()
+		return
+	_begin([_undo_ground, _undo_cliffs, _undo_meshes, _undo_scatter], [0.1, 0.1, 0.2, 0.6], current_mountain)
+	_is_undoing = true
+
+
+func _close_crevasses() -> void:
 	if glacier != null:
 		for crevasse in glacier.crevasses:
 			crevasse.collapsed = PackedVector2Array()
 			crevasse.probed = false
-	if not modified:
-		return
-	var started := Time.get_ticks_msec()
+
+
+func _undo_ground(_until: int) -> bool:
+	_half_built = true
+	_close_crevasses()
 	_pending_edits.clear()
 	_pending_meshes.clear()
 	var vertices: Array[Vector2i] = []
@@ -678,23 +708,40 @@ func undo_changes() -> void:
 		(chunks[coords] as TerrainChunk).go_back_to(TerrainChunk.Stage.NOTHING if touched.has(coords) else TerrainChunk.Stage.SURFACES)
 	for coords: Vector2i in touched:
 		_look_over_again(touched[coords], coords)
-	overview.measure_cliffs(TerrainDetail.NEVER)
 	modified = false
 	_changed(vertices)
-
 	for coords in _chunks_drawn_round(vertices):
-		_rebuild_chunk(coords)
+		_pending_meshes[coords] = true
+
 	# (A scatter that knows where each thing stood at first is quicker than one
 	# that begins anew)
 	if scatter.has_method("undo_changes"):
 		scatter.call("undo_changes")
-	elif scatter.has_method("mountain_step"):
+	elif scatter.has_method("start_mountain"):
 		scatter.call("start_mountain")
-		_build(scatter, TerrainDetail.NEVER)
-	else:
-		scatter.rebuild(self)
+	return true
+
+
+func _undo_cliffs(until: int) -> bool:
+	return overview.measure_cliffs(until)
+
+
+func _undo_meshes(until: int) -> bool:
+	for coords: Vector2i in _pending_meshes.keys():
+		_pending_meshes.erase(coords)
+		_rebuild_chunk(coords)
+		if Time.get_ticks_usec() >= until:
+			break
+	return _pending_meshes.is_empty()
+
+
+func _undo_scatter(until: int) -> bool:
+	return scatter.has_method("undo_changes") or _build_scatter(until)
+
+
+func _finish_undoing() -> void:
 	_detail.lost_detail()
-	print("[TerrainService] The mountain as it was: %d vertices put back in %d ms" % [vertices.size(), Time.get_ticks_msec() - started])
+	print("[TerrainService] The mountain as it was: %d vertices put back in %d ms" % [changed_vertices.size(), _load_usec / 1000])
 	terrain_updated.emit()
 
 
@@ -759,7 +806,9 @@ func _change_ground(deltas: Dictionary, debris: Dictionary, beds: Dictionary, cu
 		if _is_beside(_pending_edits[k]["part"], parts):
 			_work_out_pending(_pending_edits.pop_at(k))
 	if cut == null:
-		# What is cut into is snow or not: what lies there now has to be known
+		# What is cut into is snow or not: what lies there now has to be known (of
+		# whole chunks, so that nobody reads them again before a deferred edit has
+		# come to them)
 		for coords in _chunks_round(changed):
 			TerrainChunk.work_on(chunks, coords, TerrainChunk.Stage.SURFACES, surface_classifier, TerrainDetail.NEVER)
 	else:
@@ -786,15 +835,16 @@ func _change_ground(deltas: Dictionary, debris: Dictionary, beds: Dictionary, cu
 
 	var heights_ms := Time.get_ticks_msec() - started
 	var side := EDIT_PART * grid.cell_size
+	var seen := {}
 	if not defer_meshes:
-		_work_out(changed, false, cut != null)
+		_work_out(changed, false, null if cut != null else seen)
 		parts.clear()
 	for part: Vector2i in parts:
 		var ground := Rect2(vertex_position(part * EDIT_PART), Vector2(side, side))
 		if _is_underfoot(ground):
-			_work_out(parts[part], true)
+			_work_out(parts[part], true, seen)
 		else:
-			_pending_edits.append({"part": part, "middle": ground.get_center(), "vertices": parts[part]})
+			_pending_edits.append({"part": part, "middle": ground.get_center(), "vertices": parts[part], "seen": seen})
 	_detail.look_again()
 	print("[TerrainService] %s: %d vertices in %d ms (heights %d), %d squares of ground and %d chunk meshes queued" % [
 		label, changed.size(), Time.get_ticks_msec() - started, heights_ms, _pending_edits.size(), _pending_meshes.size()
@@ -811,7 +861,7 @@ func _is_beside(part: Vector2i, parts: Dictionary) -> bool:
 
 
 func _work_out_pending(edit: Dictionary) -> void:
-	_work_out(edit["vertices"], true)
+	_work_out(edit["vertices"], true, edit["seen"])
 
 
 ## Does the climber stand on this ground or right beside it?
@@ -837,8 +887,8 @@ func _climber_place() -> Vector2:
 ## Vertices have other heights than before: work out anew what follows from
 ## that, for them and what lies round them. defer_meshes: queue the meshes that
 ## are not underfoot, and leave the cliff distances to those who ask or to the
-## detail. cut_is_known: which snow was cut has been said already
-func _work_out(vertices: Array[Vector2i], defer_meshes: bool, cut_is_known: bool = false) -> void:
+## detail. seen: see _mark_cut_snow (null: which snow was cut is known already)
+func _work_out(vertices: Array[Vector2i], defer_meshes: bool, seen: Variant) -> void:
 	var touched := _chunks_round(vertices)
 
 	# Slopes, where they can have changed: the changed vertices and those next to
@@ -854,8 +904,8 @@ func _work_out(vertices: Array[Vector2i], defer_meshes: bool, cut_is_known: bool
 
 	# Surfaces, in the same places
 	var runs := _runs_round(vertices)
-	if not cut_is_known:
-		_mark_cut_snow(runs)
+	if seen != null:
+		_mark_cut_snow(runs, seen)
 	for coords: Vector2i in touched:
 		_look_over_again(touched[coords], coords)
 	_read_surfaces_of(runs)
@@ -1005,9 +1055,15 @@ func _runs_round(vertices: Array[Vector2i]) -> Array[Vector2i]:
 ## What was snow when the ground was cut there is snow still, however steep the
 ## edge that is left (TerrainGrid.cut_snow). (Debris on rock that was blown clear
 ## is no snow of its own to cut.)
-func _mark_cut_snow(runs: Array[Vector2i]) -> void:
+## seen: the vertices of this edit that were looked at already, square by square.
+## Those next to a square have their new surface by the time it is its turn, and
+## what counts is the one from before.
+func _mark_cut_snow(runs: Array[Vector2i], seen: Dictionary) -> void:
 	for run in runs:
 		for vertex in range(run.x, run.x + run.y):
+			if seen.has(vertex):
+				continue
+			seen[vertex] = true
 			if grid.surfaces[vertex] <= SurfaceClassifier.SNOW_LAST and not surface_classifier.is_blown_clear(vertex, grid.gradient(vertex)):
 				grid.cut_snow[vertex] = true
 
@@ -1168,7 +1224,7 @@ func read_ground(world_pos: Vector3, into: TerrainGrid.Sample) -> bool:
 		return false
 	into.height = grid.height_at(world_pos)
 	into.gradient = grid.gradient(index)
-	into.surface = grid.surfaces[index]
+	into.surface = _surface_of(index)
 	into.on_glacier = glacier != null and surface_classifier.is_glacier(index)
 	return true
 
@@ -1176,15 +1232,8 @@ func read_ground(world_pos: Vector3, into: TerrainGrid.Sample) -> bool:
 ## Everything about the ground at a world position (null off the mountain),
 ## exact anywhere: where nobody has been yet, the chunk is worked out first
 func get_cell_at(world_pos: Vector3) -> TerrainCell:
-	if _cached_cell != null and _cached_position.distance_squared_to(world_pos) < 0.25:
-		return _cached_cell
-
 	var vertex := grid.index_at(world_pos) if grid != null else -1
-	if vertex < 0:
-		return null
-	_cached_cell = _cell_of(vertex)
-	_cached_position = world_pos
-	return _cached_cell
+	return _cell_of(vertex) if vertex >= 0 else null
 
 
 func _cell_of(vertex: int) -> TerrainCell:
@@ -1209,7 +1258,8 @@ func _finished_chunk_of(vertex: int) -> TerrainChunk:
 ## (the chunk is finished)
 func _make_cell(chunk: TerrainChunk, vertex: int) -> TerrainCell:
 	var place := chunk.place_of(vertex)
-	var cell := TerrainCell.new(grid, vertex, chunk.gradients[place], chunk.curvatures[place])
+	var cell := TerrainCell.new()
+	cell.read(grid, vertex, chunk.gradients[place], chunk.curvatures[place])
 	var cliff := chunk.nearest_cliffs[place]
 	cell.is_glacier = glacier != null and surface_classifier.is_glacier(vertex)
 	cell.set_hazards(
@@ -1223,8 +1273,6 @@ func _forget_cells() -> void:
 	_cells.clear()
 	_all_cells = []
 	_all_cells_of = null
-	_cached_cell = null
-	_cached_position = Vector3.INF
 
 
 ## Get height at world position (interpolated on the render/collision
@@ -1268,10 +1316,16 @@ func get_surface_at(world_pos: Vector3) -> GameEnums.SurfaceType:
 	var vertex := grid.index_at(world_pos) if grid != null else -1
 	if vertex < 0:
 		return GameEnums.SurfaceType.ROCK_DRY
+	return _surface_of(vertex) as GameEnums.SurfaceType
+
+
+## The surface of a vertex, exact anywhere: where nobody has been yet the grid
+## holds a first reading only
+func _surface_of(vertex: int) -> int:
 	var chunk: TerrainChunk = chunks[first_chunk + grid.square_of(vertex)]
 	if chunk.stage >= TerrainChunk.Stage.SURFACES:
-		return grid.surfaces[vertex] as GameEnums.SurfaceType
-	return surface_classifier.surface_at(vertex) as GameEnums.SurfaceType
+		return grid.surfaces[vertex]
+	return surface_classifier.surface_at(vertex)
 
 
 ## Get terrain zone at world position
@@ -1398,22 +1452,10 @@ func find_nearest_exit_zone(world_pos: Vector3, max_distance: float = 100.0) -> 
 				if away * away >= nearest_squared:
 					continue
 				ensure_analysed(chunk.chunk_coords)
-				var row := clampi(roundi((world_pos.z - chunk.world_origin.z) / grid.cell_size), 0, chunk.resolution - 1)
-				for step in range(chunk.resolution):
-					var any := false
-					for z: int in [row - step, row + step] if step > 0 else [row]:
-						var aside := chunk.world_origin.z + float(z) * grid.cell_size - world_pos.z
-						if z < 0 or z >= chunk.resolution or aside * aside >= nearest_squared:
-							continue
-						any = true
-						for k in range(chunk.exit_rows[z], chunk.exit_rows[z + 1]):
-							var vertex := chunk.exits[k]
-							var squared := grid.position_of(vertex).distance_squared_to(world_pos)
-							if squared < nearest_squared:
-								nearest_squared = squared
-								nearest = vertex
-					if not any and step > 0:
-						break
+				var found := chunk.nearest_exit(world_pos, nearest_squared)
+				if found.x >= 0.0:
+					nearest = int(found.x)
+					nearest_squared = found.y
 	return _cell_of(nearest) if nearest >= 0 else null
 
 
@@ -1430,13 +1472,7 @@ func exit_zones_in_radius(world_pos: Vector3, radius: float) -> Array[Vector4]:
 			if chunk == null or chunk.distance_from_above(world_pos) > radius:
 				continue
 			ensure_analysed(chunk.chunk_coords)
-			var top := maxi(ceili((world_pos.z - radius - chunk.world_origin.z) / grid.cell_size), 0)
-			var bottom := mini(floori((world_pos.z + radius - chunk.world_origin.z) / grid.cell_size), chunk.resolution - 1)
-			for k in range(chunk.exit_rows[top], chunk.exit_rows[bottom + 1]):
-				var vertex := chunk.exits[k]
-				var at := grid.position_of(vertex)
-				if at.distance_squared_to(world_pos) <= radius * radius:
-					zones.append(Vector4(at.x, at.y, at.z, chunk.exit_quality(vertex)))
+			chunk.list_exits_near(world_pos, radius, zones)
 	return zones
 
 

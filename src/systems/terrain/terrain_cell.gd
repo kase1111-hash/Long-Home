@@ -90,11 +90,11 @@ var exit_zone_quality: float = 0.0
 
 
 # =============================================================================
-# INITIALIZATION
+# FILLING IT IN
 # =============================================================================
 
 ## A vertex of the grid, given its gradient and curvature (TerrainGrid)
-func _init(grid: TerrainGrid, vertex: int, gradient: Vector2, bend: float) -> void:
+func read(grid: TerrainGrid, vertex: int, gradient: Vector2, bend: float) -> void:
 	position = grid.position_of(vertex)
 	elevation = position.y
 	grid_coords = Vector2i(vertex % grid.width, vertex / grid.width) % grid.chunk_resolution

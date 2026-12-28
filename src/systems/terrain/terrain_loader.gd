@@ -65,8 +65,8 @@ func begin(id: String, layout: Vector2i, chunk_size: float, resolution: int, fil
 	_chunk_size = chunk_size
 	_resolution = resolution
 	classifier = before.copy()
-	_steps = [_lay_out, _look_over, _spread]
-	_shares = [0.1, 0.25, 0.05]
+	_steps = [_lay_out, _measure, _look_over, _spread]
+	_shares = [0.1, 0.02, 0.23, 0.05]
 
 	if files.mountain_exists(id):
 		grid = files.load_ground(id, chunk_size, resolution)
@@ -127,11 +127,13 @@ func _generate(until_usec: int) -> bool:
 			_maker.call("begin", mountain_id, _mountain, _layout, _chunk_size, _resolution)
 		else:
 			result = _maker.call("generate", mountain_id, _mountain, _layout, _chunk_size, _resolution)
+			_maker = null
 			return true
 	while not _maker.call("step", maxf(float(until_usec - Time.get_ticks_usec()) / 1000.0, 1.0)):
 		if Time.get_ticks_usec() >= until_usec:
 			return false
 	result = _maker.get("result")
+	_maker = null
 	return true
 
 
@@ -181,14 +183,19 @@ func _lay_row(layer: String, z: int) -> void:
 			i += 1
 
 
-## The mountain seen from afar, and where its snow begins
+## Its lowest and its highest place
+func _measure(until_usec: int) -> bool:
+	while _row < grid.depth:
+		grid.measure_row(_row)
+		_row += 1
+		if _row < grid.depth and Time.get_ticks_usec() >= until_usec:
+			return false
+	return true
+
+
+## Where its snow begins, and the mountain seen from afar
 func _look_over(until_usec: int) -> bool:
 	if overview == null:
-		while _row < grid.depth:
-			grid.measure_row(_row)
-			_row += 1
-			if Time.get_ticks_usec() >= until_usec:
-				return false
 		classifier.configure_for_elevation_range(grid.lowest, grid.highest, ROCK_FRACTION)
 		if result != null and not is_nan(result.snow_line_elevation):
 			classifier.snow_line = result.snow_line_elevation

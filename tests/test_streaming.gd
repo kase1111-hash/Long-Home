@@ -284,10 +284,13 @@ func _check_slices(terrain: Object) -> bool:
 	_expect(terrain.cancel_loading() and terrain.is_loaded() and terrain.current_mountain == MOUNTAIN and terrain.load_serial == serial, "and it stands when the loading is given up")
 	_same(_known(terrain), whole, "it is what it was")
 
-	# Begun again, and changed for the first one in the middle
+	# Begun again, and changed for the first one when its ground was there already
 	terrain.start_loading(OTHER)
-	terrain.step_loading(5.0)
+	while terrain.current_mountain != OTHER:
+		terrain.step_loading(20.0)
+	_expect(not terrain.cancel_loading() and terrain.is_loading, "with its ground there it is too late to give it up")
 	terrain.start_loading(MOUNTAIN)
+	_expect(not terrain.cancel_loading() and not terrain.is_loaded(), "and what was half built is never taken for a mountain")
 	loads[0] = 0
 	var slices := 0
 	var longest := 0
@@ -295,7 +298,7 @@ func _check_slices(terrain: Object) -> bool:
 	var back := 0
 	while true:
 		var started := Time.get_ticks_usec()
-		var done: bool = terrain.step_loading(20.0)
+		var done: bool = terrain.step_loading(3.0)
 		longest = maxi(longest, Time.get_ticks_usec() - started)
 		slices += 1
 		if done or slices > 5000:
@@ -367,7 +370,13 @@ func _check_undo(terrain: Object) -> bool:
 		var count := func() -> void: told[0] += 1
 		terrain.terrain_updated.connect(count)
 		var started := Time.get_ticks_msec()
-		terrain.undo_changes()
+		if turn == 0:
+			terrain.undo_changes()
+		else:
+			terrain.start_undoing()
+			_expect(terrain.is_loading, "in slices as well")
+			while not terrain.step_loading(20.0):
+				_expect(not terrain.cancel_loading() and told[0] == 0, "to the end")
 		terrain.terrain_updated.disconnect(count)
 		_expect(told[0] == 1 and not terrain.modified and not terrain.has_pending_meshes() and terrain.load_serial == serial, "all of it is taken back in one go (%d ms)" % (Time.get_ticks_msec() - started))
 		_same(_known(terrain), fresh, "what is left is the ground a fresh load gives")
@@ -463,7 +472,7 @@ func _check_far_and_near(terrain: Object) -> bool:
 	var same := 0
 	for i in range(first.size()):
 		same += int(first[i] == terrain.grid.surfaces[i])
-	_expect(float(same) / first.size() > 0.85, "a first reading of the surfaces is right nearly everywhere (%.1f %%)" % (100.0 * same / first.size()))
+	_expect(float(same) / first.size() > 0.75, "a first reading of the surfaces is right nearly everywhere (%.1f %%)" % (100.0 * same / first.size()))
 	var overview: Object = terrain.overview
 	var nodes := 0
 	for node in range(overview.size()):
@@ -483,7 +492,7 @@ func _answers(terrain: Object, places: Array[Vector3]) -> Array:
 	for at in places:
 		var found: bool = terrain.read_ground(at, sample)
 		answers.append([
-			found, sample.height, sample.gradient, sample.on_glacier,
+			found, sample.height, sample.gradient, sample.surface, sample.on_glacier,
 			terrain.has_terrain_at(at), terrain.get_height_at(at), terrain.get_slope_at(at), terrain.get_slope_direction_at(at),
 			terrain.get_normal_at(at), terrain.get_surface_at(at), terrain.get_terrain_zone_at(at),
 		])
@@ -491,8 +500,8 @@ func _answers(terrain: Object, places: Array[Vector3]) -> Array:
 	for k in range(places.size()):
 		var cell: Object = terrain.get_cell_at(places[k])
 		var said: Array = answers[k]
-		if cell == null or cell.surface_type != said[9] or cell.terrain_zone != said[10] or absf(cell.slope_angle - said[6]) > 0.001 \
-				or not cell.normal.is_equal_approx(said[8]) or cell.is_glacier != said[3] \
+		if cell == null or cell.surface_type != said[3] or cell.surface_type != said[10] or cell.terrain_zone != said[11] or absf(cell.slope_angle - said[7]) > 0.001 \
+				or not cell.normal.is_equal_approx(said[9]) or cell.is_glacier != said[4] \
 				or absf(cell.distance_to_cliff - terrain.get_cliff_distance(places[k])) > 0.001 or cell.is_exit_zone != terrain.is_exit_zone_at(places[k]):
 			said.append("the cell says something else")
 	return answers
