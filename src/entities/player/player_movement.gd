@@ -34,6 +34,14 @@ var max_walk_slope: float = PlayerController.DOWNCLIMB_ENTER_SLOPE
 ## Surface distance of one downclimbing move (a placement and a step)
 var downclimb_move_length: float = 0.45
 
+## Downclimbing speed along the surface (m/s), at least, for a climber who
+## touches a tree or a rock
+const BESIDE_ROCK_SPEED := 0.35
+
+## Metres a climber on a face keeps above the height the body rests at. Pressed
+## against the ground, the physics takes small moves along it for none at all
+const OFF_THE_FACE := 0.02
+
 ## Degrees at which a climber turns to face the slope, and at which they turn
 ## side-on again
 const FACE_IN_FROM := 45.0
@@ -169,7 +177,7 @@ func _update_walking(delta: float) -> void:
 	# Calculate target speed. A stick pushed part of the way walks slower
 	# (keys are all or nothing); never slower than a careful shuffle.
 	var push := clampf(input.length(), MIN_WALK_PUSH, 1.0)
-	var target_speed := player.get_current_speed() * slope_factor * push
+	var target_speed := player.at_least_a_crawl(player.get_current_speed() * slope_factor * push)
 
 	# Apply acceleration toward target
 	target_velocity = move_direction * target_speed
@@ -329,7 +337,7 @@ func _update_downclimbing(delta: float) -> void:
 	if heading.length_squared() < 0.0001:
 		_hold_on_face(delta)
 		return
-	heading = heading.normalized()
+	heading = player.past_what_is_touched(heading.normalized())
 
 	var along := heading.dot(cell.slope_direction)  # +1 straight down the fall line
 	var speed := TractionModel.downclimb_speed(cell.slope_angle, cell.surface_type, player.get_traction_footwear())
@@ -342,57 +350,72 @@ func _update_downclimbing(delta: float) -> void:
 		speed *= 0.6  # Climbing back up
 	elif absf(along) < 0.5:
 		speed *= 0.8  # Traversing the face
+	speed = player.at_least_a_crawl(speed)
+	# With a rock or a trunk to hold and push off from they get past it, however
+	# steep or icy the ground
+	var held := player.is_against_something()
+	if held:
+		speed = maxf(speed, BESIDE_ROCK_SPEED)
 
 	# One placement at a time: reach, weight, step
 	climb_step = speed * delta / downclimb_move_length * PI
 	climb_phase = fmod(climb_phase + climb_step, TAU)
 	var pulse := sin(climb_phase)
-	var surface_speed := speed * (0.3 + 0.7 * pulse * pulse)
+	var surface_speed := speed if held else speed * (0.3 + 0.7 * pulse * pulse)
 
 	# Along the surface: the path drops tan(slope) * along per horizontal metre
 	var path_grade := tan(deg_to_rad(cell.slope_angle)) * along
 	var horizontal_speed := surface_speed / sqrt(1.0 + path_grade * path_grade)
 
-	# Follow the surface height and only ease toward contact: asking for more
-	# drop than the slope gives would press the body into the face, and the
-	# physics would slide the excess downhill (a free ride down the face)
+	player.velocity = along_surface(heading, horizontal_speed, delta)
+
+	_orient_on_face(heading, delta)
+	_track_climb_fatigue()
+
+
+## Velocity that takes the body along the ground at a horizontal speed, touching it
+## all the way. It follows the surface height and only eases toward contact: asking
+## for more drop than the slope gives would press the body into the face, and the
+## physics would slide the excess downhill (a free ride down the face)
+func along_surface(heading: Vector3, horizontal_speed: float, delta: float) -> Vector3:
 	var here := player.global_position
 	var next := here + heading * horizontal_speed * delta
 	var follow := 0.0
 	if player.terrain_service != null:
 		follow = (player.terrain_service.get_height_at(next) - player.terrain_service.get_height_at(here)) / delta
-	player.velocity.x = heading.x * horizontal_speed
-	player.velocity.z = heading.z * horizontal_speed
-	player.velocity.y = follow + _settle_speed(cell.slope_angle)
-
-	_orient_on_face(heading, delta)
-	_track_climb_fatigue()
+	return Vector3(heading.x * horizontal_speed, follow + _settle_speed(), heading.z * horizontal_speed)
 
 
 ## Stay put on the face: no drift, settle onto the surface
 func _hold_on_face(_delta: float) -> void:
 	player.velocity.x = 0.0
 	player.velocity.z = 0.0
-	var slope := player.current_cell.slope_angle if player.current_cell else 0.0
-	player.velocity.y = _settle_speed(slope)
+	player.velocity.y = _settle_speed()
 
 
-## Gentle vertical correction toward resting contact with the face
-func _settle_speed(slope: float) -> float:
-	var gap := _contact_height(player.global_position, slope) - player.global_position.y
+## Gentle vertical correction toward the face, just short of resting on it
+func _settle_speed() -> float:
+	var gap := get_contact_height(player.global_position) + OFF_THE_FACE - player.global_position.y
 	return clampf(gap * 4.0, -0.6, 0.6)
 
 
-## Where the capsule rests on a slope: its round bottom touches the surface
-## uphill of the centre, so the feet sit a little above the terrain below
-func _contact_height(at: Vector3, slope: float) -> float:
+## Where the capsule rests on the ground: its round bottom touches the surface
+## uphill of the centre, so the feet sit a little above the terrain below. The slope
+## is that of the ground right here, which can be steeper than its cell's: taken for
+## less, the body would be pressed into the face and could not climb
+func get_contact_height(at: Vector3) -> float:
 	if player.terrain_service == null:
 		return at.y
 	var radius := 0.3
 	if player.collision_shape != null and player.collision_shape.shape is CapsuleShape3D:
 		radius = (player.collision_shape.shape as CapsuleShape3D).radius
-	var cos_slope := cos(deg_to_rad(clampf(slope, 0.0, 80.0)))
-	return player.terrain_service.get_height_at(at) + radius * (1.0 / cos_slope - 1.0)
+	var step := 0.5 * radius
+	var terrain := player.terrain_service
+	var rise := Vector2(
+		terrain.get_height_at(at + Vector3(step, 0.0, 0.0)) - terrain.get_height_at(at - Vector3(step, 0.0, 0.0)),
+		terrain.get_height_at(at + Vector3(0.0, 0.0, step)) - terrain.get_height_at(at - Vector3(0.0, 0.0, step))
+	) / (2.0 * step)
+	return terrain.get_height_at(at) + radius * (minf(sqrt(1.0 + rise.length_squared()), 6.0) - 1.0)
 
 
 ## Face out on easy ground, side-on on moderate faces, into the slope when it

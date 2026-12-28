@@ -7,6 +7,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (after play-testing)
+
+- **Uphill on skis and on a snowboard.** `W` side-steps, herringbones or hops up a slope of up to
+  40 degrees, slower the steeper. It gains height about as fast as boots do and is much harder on
+  the legs, but it gets you out from behind a boulder.
+- **Draw Route** on the planning screen places waypoints with a gamepad or the arrow keys. Left and
+  right wind both replays, the right stick scrolls long text in menus, and sliders and timelines
+  show a frame when they have the focus.
+- `tests/test_drone.gd`, `tests/test_unstuck.gd` and `tests/test_controller.gd`.
+
+### Changed (after play-testing)
+
+- **The film crew's drone flies calmly.** Its view no longer trembles, in still air or in a storm:
+  it turns, zooms and moves to a new shot slowly and softly, like a big stabilised camera drone. A
+  storm shows as a slow lean of at most a degree.
+- The drone keeps up with a fast skier (about 45 m behind at 25 m/s, where it used to fall more
+  than 100 m back) and leaves more room the faster they go. A shot lasts at least six seconds,
+  unless a slide or a fatal event begins or ends.
+- A double-pole push goes with the ground covered, so its pace suits the speed, and the poles come
+  out of the snow before the arms are stretched. Going straight up, the V of the skis is wider and
+  the climber leans further into the slope the steeper it is.
+- Getting up after a slide, a fall or a crash, the climber moves clear of the rock or tree that
+  stopped them, and the skis point where there is room.
+- On foot, a climber beside a rock or a trunk holds on to it and steps round it, also on steep ice.
+- However hurt or tired, a climber can still drag themselves along at a crawl.
+
+### Fixed (after play-testing)
+
+- **Boulders, trees and logs no longer hold a climber fast**, on foot, on skis or on a board: not in
+  the gap between two, not squeezed in under an edge, not on the corner of a low one, and not
+  pressed through the ground.
+- **"Abandon Run?" can be answered with a gamepad** or the keyboard. The question takes the focus
+  (Cancel first) and keeps it until it is answered; `B` or `Esc` takes it back.
+- **While poling along on skis the hands and arms no longer jump about.** Elbows keep their side,
+  arms no longer roll over, and tapping `W` no longer starts the movement over and over. Stepping
+  uphill, the poles pass beside the legs.
+- A climber on a steep face, or against a rock on scree, no longer goes back and forth between
+  sliding and falling, or sliding and climbing, without moving. Small moves across a steep face are
+  no longer lost, and hanging on the corner of a rock no longer counts as a fall.
+- Check Map, Check Body, Settings and Streaming in the pause menu can be used and left with a
+  gamepad (`B` or `Start`), and the focus returns to the button they were opened with.
+- A mountain can be chosen again after going back to the main menu: Select Loadout stayed grey on
+  the second visit. The main menu no longer disappears when you press New Descent and go straight
+  back, and `B` on the planning screen goes back one screen, not two.
+- `B` to leave the pause menu or fold the map no longer starts taking the crampons off, and pressing
+  `A` twice on Resume no longer pauses again.
+- Turning a settings or planning page with `LB`/`RB` keeps the focus, and every loadout and replay
+  control can be reached with the D-pad on Godot 4.7 too. The menus stay usable when Pause is put
+  on `A`, the D-pad or a shoulder button.
+- The camera director gave the same shot again in every picture for half a second, which could make
+  the drone's view snap.
+
 ### Added (a smoother picture)
 
 - **The game finds out how much picture a computer can draw smoothly**, in the first seconds of the
