@@ -90,11 +90,16 @@ func _check_downclimb(player: Node3D, terrain: Object) -> void:
 		func(cell: Object) -> bool:
 			return cell.slope_angle >= 38.0 and cell.slope_angle <= 44.0 \
 				and int(cell.surface_type) in snow and cell.distance_to_cliff > 15.0)
-	# Prefer a spot with steep snow continuing below it
+	# Prefer a spot with steep snow continuing below it, and no rock in it
 	var best: Object = null
 	for cell in cells:
-		var below: Vector3 = cell.position + cell.slope_direction * 6.0
-		if terrain.get_slope_at(below) >= 36.0:
+		var goes_on := true
+		var aside: Vector3 = Vector3.UP.cross(cell.slope_direction)
+		for step in range(1, 6):
+			for off: float in [-3.0, 0.0, 3.0]:
+				var below: Object = terrain.get_cell_at(cell.position + cell.slope_direction * 2.0 * float(step) + aside * off)
+				goes_on = goes_on and below != null and below.slope_angle >= 34.0 and below.slope_angle <= 46.0 and int(below.surface_type) in snow
+		if goes_on:
 			best = cell
 			break
 	_expect(best != null, "found a 38-44 deg snow face to downclimb (%d candidates)" % cells.size())

@@ -14,8 +14,10 @@ extends SceneTree
 ## before the autoloads exist, so autoloads and project classes are reached
 ## dynamically (see smoke_goal.gd).
 
-const MOUNTAIN := "knife_edge"
-const SEARCH_RADIUS := 160.0
+const MOUNTAIN := "the_couloir"
+## Looked for round a place so many metres down the line: the couloir
+const SEARCH_AT := 300
+const SEARCH_RADIUS := 120.0
 const GLIDE_SECONDS := 2.0
 const BRAKE_SECONDS := 3.0
 const ARREST_LIMIT_SECONDS := 6.0
@@ -92,10 +94,10 @@ func _run() -> void:
 
 	# Find a firm snow slope with a long clear run below it
 	var firm: int = _enums.SurfaceType["SNOW_FIRM"]
-	var cells: Array = terrain.find_cells(player.global_position, SEARCH_RADIUS,
+	var cells: Array = terrain.find_cells(terrain.corridor[SEARCH_AT], SEARCH_RADIUS,
 		func(cell: Object) -> bool:
 			return cell.slope_angle >= 31.0 and cell.slope_angle <= 33.0 \
-				and int(cell.surface_type) == firm and cell.distance_to_cliff > 80.0)
+				and int(cell.surface_type) == firm and cell.distance_to_cliff > 6.0)
 	var best: Object = null
 	for cell in cells:
 		var clear := true
