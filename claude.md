@@ -180,8 +180,9 @@ decides the surfaces, so the look and the footing agree.
   next run.
 - **`TerrainDetail`** is the one place where fine work is started: 1.5 ms a frame on the move. It asks
   `TerrainGenerator` and `TerrainScatter` for a chunk with `detail_step(coords, budget)`, and
-  `drop_detail` takes it away. `RouteSurveyor` has what that leaves of the frame. For a place far
-  from the climber call `ensure_area(place, radius)`.
+  `drop_detail` takes it away. `RouteSurveyor` has what that leaves of the frame, and a turn in
+  every other frame where it leaves nothing. For a place far from the climber call
+  `ensure_area(place, radius)`.
 
 **How it is drawn.** `TerrainGenerator` makes the colliders of the whole mountain and tiles with a
 vertex every 8, 16 and 32 m at load (`mountain_step`); the 2 m and 4 m meshes of a chunk come and go. A
@@ -470,7 +471,8 @@ to the page through `window.longHome`. Browser facts it rests on:
   `draw_ahead` (join it with anything that has a material of its own and is hidden at first; what
   makes such things later on joins too and hands over one of each with `get_drawn_later`). Until
   then nothing of the world is drawn (`hide_world`). Then each new look is drawn by itself, one in
-  a picture, since every one takes about five programs.
+  a picture, since every one takes about five programs. A plain ground behind the note covers all
+  that until the whole world is there. The run's clock stands still while the note is up.
 
 ## Common Commands
 

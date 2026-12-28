@@ -64,7 +64,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   out in full. A new day on the same mountain starts from fresh snow without loading it again.
 - Setting out in the browser no longer stands still for several seconds at a time: the land all round
   and the last day's avalanches are made a little at a time, and what the graphics card has to get
-  ready is asked of it one thing after the other.
+  ready is asked of it one thing after the other. The wait does not count in your time.
+- Trees and rocks that are too far away to be seen are no longer handed to the graphics card.
 
 ### Fixed (bigger, harder mountains)
 
