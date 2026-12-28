@@ -991,9 +991,9 @@ func _on_landed(pre_velocity: Vector3) -> void:
 	var normal := Vector3.UP
 	if is_on_floor():
 		normal = get_floor_normal()
-	elif current_state == GameEnums.PlayerMovementState.SKIING and terrain_service != null:
-		# Skis and board touch down a hand's breadth before the body does. How hard
-		# is told by the slope they come down on: going down with it is no blow
+	elif is_motor_driven() and terrain_service != null:
+		# Skis, board and a slide touch down a hand's breadth before the body does. How
+		# hard is told by the slope they come down on: going down with it is no blow
 		normal = terrain_service.get_normal_at(global_position)
 	var impact := maxf(0.0, -pre_velocity.dot(normal))
 	var surface := current_cell.surface_type if current_cell else GameEnums.SurfaceType.ROCK_DRY

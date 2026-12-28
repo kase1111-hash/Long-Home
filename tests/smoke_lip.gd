@@ -6,7 +6,7 @@ extends "res://tests/smoke_ski.gd"
 ##   2. slowly over its edge one keeps to the snow
 ##   3. who slides over it, skis still on, keeps to the snow as well
 ##   4. a hop where there is no lip is judged by the ground it comes down on: on a
-##      slope one rides away from it, on the level it is as hard as one falls
+##      slope one rides or slides away from it, on the level it is as hard as one falls
 ##   5. a bank that rises in front of a rider or a slider turns the speed they
 ##      have and adds none: nobody is thrown up higher than that speed carries
 ##   6. nothing else lets go of the skis on the line and beside it: no drift, no
@@ -158,6 +158,8 @@ func _check_hop(player: Node3D, terrain: Object) -> void:
 		var blow := await _hop(player, terrain, line[i], (line[i + 6] - line[i]).normalized(), 1.0)
 		_expect(blow > 1.5 and blow < 4.5 and _crashes == crashes,
 			"a hop on a slope where there is no lip is no blow (%.1f m/s across %.0f degrees)" % [blow, terrain.get_slope_at(_on_map(line[i]))])
+		blow = await _hop(player, terrain, line[i], (line[i + 6] - line[i]).normalized(), 1.0, true)
+		_expect(blow > 1.5 and blow < 4.5, "nor is it for who slides (%.1f m/s)" % blow)
 		break
 	var hard := await _hop(player, terrain, line[level], (line[level + 6] - line[level]).normalized(), 2.5)
 	_expect(hard > 5.0, "on the level it comes down as hard as one falls (%.1f m/s on %.0f degrees)" % [hard, terrain.get_slope_at(_on_map(line[level]))])
@@ -220,7 +222,7 @@ func _on_map(at: Vector2) -> Vector3:
 
 
 ## From height metres above the snow, going with the slope: how hard one comes down
-func _hop(player: Node3D, terrain: Object, at: Vector2, way: Vector2, height: float) -> float:
+func _hop(player: Node3D, terrain: Object, at: Vector2, way: Vector2, height: float, slides := false) -> float:
 	# (first out of the slide before, and off the ground)
 	player.change_state(_enums.PlayerMovementState["SKIING"])
 	for _i in range(3):
@@ -236,6 +238,9 @@ func _hop(player: Node3D, terrain: Object, at: Vector2, way: Vector2, height: fl
 	player.look_at(player.global_position + _on_map(way), Vector3.UP)
 	player.ski.heading = _on_map(way)
 	player.set_stability(1.0)
+	if slides:
+		player.current_cell = terrain.get_cell_at(player.global_position)
+		player.start_slide(true, "test")
 	var blow := [0.0]
 	var landed := func(impact: float) -> void: blow[0] = maxf(blow[0], impact)
 	player.landed.connect(landed)
