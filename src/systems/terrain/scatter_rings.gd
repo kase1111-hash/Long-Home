@@ -908,6 +908,25 @@ func _is_in_reach(square: Vector2i, ring: Ring) -> bool:
 	return _span_of(middle, area.position, area.end, _range_of(square)).x <= ring.outer + _slack_of(ring)
 
 
+## Along one axis: how near and how far each of so many strips of ground comes to
+## the camera, in squares of metres, the first of them beginning so far from it.
+## to_middle: to the middle of the strip, both
+static func _spans_along(begin: float, width: float, count: int, to_middle: bool = false) -> PackedFloat32Array:
+	var spans := PackedFloat32Array()
+	spans.resize(count * 2)
+	for n in range(count):
+		var low := begin + width * float(n)
+		var high := low + width
+		if to_middle:
+			low = (low + high) * 0.5
+			high = low
+		var near := maxf(maxf(low, -high), 0.0)
+		var far := maxf(absf(low), absf(high))
+		spans[n * 2] = near * near
+		spans[n * 2 + 1] = far * far
+	return spans
+
+
 ## The tiles a ring takes in, as runs: chunk x, chunk z, first tile, past-the-last
 ## tile. With our own shader those that can hold anything between its edges; for an
 ## authored mesh those whose middle lies there
@@ -925,36 +944,50 @@ func _tiles_in(ring: Ring) -> PackedInt32Array:
 	var inner := maxf(ring.inner - slack, 0.0)
 	var outer := ring.outer + slack
 	var side := _ground.cell * float(_ground.grid.chunk_resolution)
-	var tile := side / float(TILES)
 	var at := (Vector2(middle.x, middle.z) - _ground.origin) / side
 	var reach := outer / side
-	var squares := _ground.grid.squares
-	for z in range(maxi(floori(at.y - reach), 0), mini(floori(at.y + reach), squares.y - 1) + 1):
-		for x in range(maxi(floori(at.x - reach), 0), mini(floori(at.x + reach), squares.x - 1) + 1):
-			var corner := _ground.origin + Vector2(x, z) * side
-			var heights := _range_of(Vector2i(x, z))
-			var span := _span_of(middle, corner, corner + Vector2(side, side), heights)
-			if span.x > outer or span.y < inner:
+	var first := Vector2i(maxi(floori(at.x - reach), 0), maxi(floori(at.y - reach), 0))
+	var count := Vector2i(mini(floori(at.x + reach), _ground.grid.squares.x - 1), mini(floori(at.y + reach), _ground.grid.squares.y - 1)) - first + Vector2i.ONE
+	if count.x <= 0 or count.y <= 0:
+		return runs
+	# How near and how far it is along x and along z, for the chunks and for the
+	# tiles in them: every one is then a sum or two
+	var corner := _ground.origin + Vector2(first) * side - Vector2(middle.x, middle.z)
+	var chunks_x := _spans_along(corner.x, side, count.x)
+	var chunks_z := _spans_along(corner.y, side, count.y)
+	var tiles_x := _spans_along(corner.x, side / float(TILES), count.x * TILES, is_exact)
+	var tiles_z := _spans_along(corner.y, side / float(TILES), count.y * TILES, is_exact)
+	inner *= inner
+	outer *= outer
+	for z in range(count.y):
+		for x in range(count.x):
+			var square := first + Vector2i(x, z)
+			var heights := _range_of(square)
+			var below := middle.y - heights.x
+			var above := heights.y - middle.y
+			var near_y := 0.0 if is_exact else maxf(maxf(-below, -above), 0.0)
+			var far_y := 0.0 if is_exact else maxf(absf(below), absf(above))
+			near_y *= near_y
+			far_y *= far_y
+			var near := chunks_x[x * 2] + chunks_z[z * 2] + near_y
+			var far := chunks_x[x * 2 + 1] + chunks_z[z * 2 + 1] + far_y
+			if near >= outer or far < inner:
 				continue
-			if span.y <= outer and span.x >= inner:
-				runs.append_array(PackedInt32Array([x, z, 0, TILE_COUNT]))
+			if far < outer and near >= inner:
+				runs.append_array(PackedInt32Array([square.x, square.y, 0, TILE_COUNT]))
 				continue
-			var first := -1
-			for n in range(TILE_COUNT + 1):
-				var is_in := false
-				if n < TILE_COUNT:
-					var low := corner + Vector2(n % TILES, n / TILES) * tile
-					if is_exact:
-						var away := Vector2(middle.x, middle.z).distance_to(low + Vector2(tile, tile) * 0.5)
-						is_in = away >= inner and away < outer
-					else:
-						var there := _span_of(middle, low, low + Vector2(tile, tile), heights)
-						is_in = there.x <= outer and there.y >= inner
-				if is_in and first < 0:
-					first = n
-				elif not is_in and first >= 0:
-					runs.append_array(PackedInt32Array([x, z, first, n]))
-					first = -1
+			var from := -1
+			for n in range(TILE_COUNT):
+				var on_x := (x * TILES + n % TILES) * 2
+				var on_z := (z * TILES + n / TILES) * 2
+				if tiles_x[on_x] + tiles_z[on_z] + near_y < outer and tiles_x[on_x + 1] + tiles_z[on_z + 1] + far_y >= inner:
+					if from < 0:
+						from = n
+				elif from >= 0:
+					runs.append_array(PackedInt32Array([square.x, square.y, from, n]))
+					from = -1
+			if from >= 0:
+				runs.append_array(PackedInt32Array([square.x, square.y, from, TILE_COUNT]))
 	_tile_lists[key] = runs
 	return runs
 
