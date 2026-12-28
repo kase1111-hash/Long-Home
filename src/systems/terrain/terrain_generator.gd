@@ -109,6 +109,14 @@ const CAUGHT_BARE := 0.25
 const CAUGHT_MIXED := 0.9
 const CAUGHT_BY_SNOW := 0.6
 
+## Snow at the foot of a wall and on its rim looks like rock with snow on it, or it
+## would climb the wall in white triangles as high as a house. It lies by a wall
+## where the ground goes up or down to one side by so much (metres per metre), and is
+## asked only where the ground is as steep as this over both sides (the same, squared)
+const BY_A_WALL := 1.4
+const MAY_BE_BY_A_WALL := 0.3
+const SNOW_BY_A_WALL := Color(0.9, 0.0, 0.0, 0.0)
+
 # =============================================================================
 # STATE
 # =============================================================================
@@ -1064,6 +1072,10 @@ func _add_rows(sheet: Sheet, until: int) -> bool:
 				normals[at] = Vector3(-dx, 1.0, -dz).normalized()
 				var kind := kinds[x]
 				shares[at] = share_of[kind]
+				if kind <= SurfaceClassifier.SNOW_LAST and dx * dx + dz * dz > MAY_BE_BY_A_WALL:
+					var beside := maxf(maxf(absf(here[x - 1] - height), absf(here[x + 1] - height)), maxf(absf(north[x] - height), absf(south[x] - height)))
+					if beside > BY_A_WALL * spacing and not _is_wall_of_snow(from + x, z):
+						shares[at] = SNOW_BY_A_WALL
 				traits[at] = traits_below[kind] if height < snow_line else traits_of[kind]
 				at += 1
 		elif sheet.level < CHUNK_LEVEL:
@@ -1113,6 +1125,13 @@ func _add_rows(sheet: Sheet, until: int) -> bool:
 		if Time.get_ticks_usec() >= until:
 			break
 	return sheet.next_row > sheet.rows
+
+
+## Whether a wall at vertex (x, z) of the grid would be of snow and ice: beside a
+## crevasse, or where an avalanche broke away
+func _is_wall_of_snow(x: int, z: int) -> bool:
+	var vertex := mini(z, _grid.depth - 1) * _grid.width + mini(x, _grid.width - 1)
+	return terrain_service.surface_classifier.is_glacier(vertex) or _grid.cut_snow.has(vertex)
 
 
 ## So many samples of the grid in a row, from vertex (from, z) to the east. Off the

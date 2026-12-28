@@ -310,8 +310,8 @@ void fragment() {
 				crack *= 1.0 - turf;
 			}
 			crack *= 1.0 - grit;
-			// On flat rock the snow fills the hollows
-			covered = clamp((snow_line + 0.25 * crack - 1.12) / max(0.025, px * 0.5), 0.0, 1.0);
+			// On flat rock the snow fills the hollows, and slides off where it is steeper
+			covered = clamp((snow_line + 0.25 * crack - 1.12 - 0.45 * fade(0.76, 0.92, level_ground)) / max(0.025, px * 0.5), 0.0, 1.0);
 		}
 
 		float shown = rock * (1.0 - covered);

@@ -547,6 +547,7 @@ func _check_fine_meshes() -> bool:
 	var off := 0.0
 	var seen := {}
 	var looked_at := 0
+	var by_a_wall := 0
 	var types: PackedColorArray = _generator._type_shares
 	var snow_line: float = _terrain.surface_classifier.snow_line
 	for coords: Vector2i in _some_chunks():
@@ -566,9 +567,13 @@ func _check_fine_meshes() -> bool:
 				for x in range(shape.x + 1):
 					var i := z * (shape.x + 1) + x
 					# (At the last row and column that is the neighbour's ground)
-					var surface: int = grid.surfaces[_vertex(tile.area.position * grid.chunk_resolution + Vector2i(x, z))]
+					var at: Vector2i = tile.area.position * grid.chunk_resolution + Vector2i(x, z)
+					var surface: int = grid.surfaces[_vertex(at)]
 					seen[surface] = true
-					if not _near(colors[i], types[surface]):
+					if surface <= _terrain.surface_classifier.SNOW_LAST and _is_by_a_wall(at):
+						by_a_wall += 1
+						wrong_shares += int(not _near(colors[i], _generator.SNOW_BY_A_WALL))
+					elif not _near(colors[i], types[surface]):
 						wrong_shares += 1
 					if traits[i].distance_to(_generator.traits_of(surface, vertices[i].y < snow_line)) > NEARLY:
 						bad_traits += 1
@@ -582,9 +587,27 @@ func _check_fine_meshes() -> bool:
 	_expect(wrong == 0, "each vertex is where the grid has it (%d wrong)" % wrong)
 	_expect(off < 0.01, "and so is the ground between them (%.3f m off at worst)" % off)
 	_expect(wrong_shares == 0, "each vertex shows the ground of its place (%d wrong)" % wrong_shares)
+	_expect(by_a_wall > 0, "snow by a wall of rock looks like rock with snow on it, and does not climb the wall (%d places)" % by_a_wall)
 	_expect(bad_traits == 0, "and carries the state it is in (%d wrong)" % bad_traits)
 	_expect(bad_aprons == 0, "the aprons look like the edge they hang from (%d wrong)" % bad_aprons)
 	return true
+
+
+## Whether the ground goes up or down steeply to one side of this vertex, off the ice
+func _is_by_a_wall(at: Vector2i) -> bool:
+	var heights: PackedFloat32Array = _terrain.grid.heights
+	var cell: float = _terrain.grid.cell_size
+	var here := heights[_vertex(at)]
+	var west := heights[_vertex(at + Vector2i.LEFT)]
+	var east := heights[_vertex(at + Vector2i.RIGHT)]
+	var north := heights[_vertex(at + Vector2i.UP)]
+	var south := heights[_vertex(at + Vector2i.DOWN)]
+	var most := maxf(maxf(absf(west - here), absf(east - here)), maxf(absf(north - here), absf(south - here)))
+	return (
+		most > _generator.BY_A_WALL * cell
+		and Vector2(east - west, south - north).length_squared() > _generator.MAY_BE_BY_A_WALL * 4.0 * cell * cell
+		and not _terrain.surface_classifier.is_glacier(_vertex(at))
+	)
 
 
 ## Neighbours of one level share their edge: heights, normals and ground

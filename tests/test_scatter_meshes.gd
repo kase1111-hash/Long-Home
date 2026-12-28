@@ -436,6 +436,8 @@ func _check_snow() -> void:
 	_expect(grows == "", "with more snow more of it lies %s" % grows)
 
 	var wrong := ""
+	var corners := 0
+	var blown_bare := 0
 	for style in range(8):
 		for seed_value in SEEDS:
 			var arrays := _build("boulder", seed_value, style, 1.0).surface_get_arrays(0)
@@ -444,19 +446,25 @@ func _check_snow() -> void:
 			var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
 			var ledges := {}
 			var top_faces := 0
+			var on_top := 0.0
 			for i in range(vertices.size()):
 				if normals[i].y > 0.3:
 					ledges[vertices[i]] = true
 				if normals[i].y > 0.7:
 					top_faces += 1
-					if colors[i].a < 0.5:
-						wrong = "a level face is bare (style %d seed %d)" % [style, seed_value]
+					on_top += colors[i].a
+					blown_bare += int(colors[i].a < 0.4)
+			corners += top_faces
+			if on_top < 0.5 * top_faces:
+				wrong = "what is level is bare (style %d seed %d)" % [style, seed_value]
 			if top_faces == 0 and style != 5 and style != 1:
 				wrong = "nothing on top (style %d seed %d)" % [style, seed_value]
 			for i in range(vertices.size()):
 				if colors[i].a > 0.02 and not ledges.has(vertices[i]):
 					wrong = "snow on a wall (style %d seed %d)" % [style, seed_value]
 	_expect(wrong == "", "on boulders it rests on what faces up, and its rim %s" % wrong)
+	var bare := float(blown_bare) / float(corners)
+	_expect(bare > 0.08 and bare < 0.35, "the wind keeps the rim clear here and there, or a block could not be told from the snow behind it (%.0f %% of the corners)" % (bare * 100.0))
 
 	var laden := _mean_color(_build("conifer", 77, 3, 0.35)).a
 	var spruce := _mean_color(_build("conifer", 77, 0, 0.35)).a
