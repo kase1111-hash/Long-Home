@@ -150,10 +150,11 @@ func extent() -> Vector2:
 	return Vector2(width, depth) * cell_size
 
 
+## (What is no number lies off the mountain, here and in all that follows)
 func contains(p: Vector3) -> bool:
 	var fx := (p.x - origin.x) / cell_size
 	var fz := (p.z - origin.y) / cell_size
-	if fx < 0.0 or fz < 0.0 or fx >= float(width) or fz >= float(depth):
+	if not (fx >= 0.0 and fz >= 0.0 and fx < float(width) and fz < float(depth)):
 		return false
 	return _missing.is_empty() or _missing[int(fz) / chunk_resolution * squares.x + int(fx) / chunk_resolution] == 0
 
@@ -164,7 +165,7 @@ func contains(p: Vector3) -> bool:
 func height_at(p: Vector3) -> float:
 	var fx := (p.x - origin.x) / cell_size
 	var fz := (p.z - origin.y) / cell_size
-	if fx < 0.0 or fz < 0.0 or fx >= float(width) or fz >= float(depth):
+	if not (fx >= 0.0 and fz >= 0.0 and fx < float(width) and fz < float(depth)):
 		return 0.0
 	var x := int(fx)
 	var z := int(fz)
@@ -190,7 +191,7 @@ func height_at(p: Vector3) -> float:
 func index_at(p: Vector3) -> int:
 	var fx := (p.x - origin.x) / cell_size
 	var fz := (p.z - origin.y) / cell_size
-	if fx < 0.0 or fz < 0.0 or fx >= float(width) or fz >= float(depth):
+	if not (fx >= 0.0 and fz >= 0.0 and fx < float(width) and fz < float(depth)):
 		return -1
 	if not _missing.is_empty() and _missing[int(fz) / chunk_resolution * squares.x + int(fx) / chunk_resolution] != 0:
 		return -1

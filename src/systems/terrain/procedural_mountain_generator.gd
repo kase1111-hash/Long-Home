@@ -35,13 +35,6 @@ class Result:
 	## Samples along x and along z (chunks * chunk_resolution + 1 each)
 	var grid_width: int = 0
 	var grid_depth: int = 0
-	## Samples per side, of a square mountain
-	var grid_size: int:
-		get:
-			return grid_width
-		set(side):
-			grid_width = side
-			grid_depth = side
 	## Height samples, row-major (z * grid_width + x)
 	var heights: PackedFloat32Array = PackedFloat32Array()
 	## World xz of sample (0, 0)

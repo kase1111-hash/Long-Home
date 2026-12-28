@@ -192,7 +192,7 @@ static func match_climb(path: PackedVector3Array, routes: Array[GuideRoute]) -> 
 	for route in routes:
 		var climb := GuideRoute.new()
 		climb.line = route.get_ascent_line()
-		if _length_xz(path) >= 0.5 * _length_xz(climb.line):
+		if _length_xz(path) >= SHARE_WALKED * _length_xz(climb.line):
 			climbs.append(climb)
 			whole.append(route)
 	var matched := match_route(path, climbs)
@@ -220,16 +220,6 @@ static func match_route(path: PackedVector3Array, routes: Array[GuideRoute], tol
 ## Is this the line that another one takes, but for a detour here and there?
 static func is_same_line(line: PackedVector3Array, other: PackedVector3Array) -> bool:
 	return share_near(line, other, SAME_WITHIN) >= SAME_SHARE
-
-
-## Can this path follow a line of the mountain's guidebook at all? (It may not be
-## drawn yet: a path that is too short for any line need not wait for it.)
-static func may_follow_a_line(path: PackedVector3Array, terrain: TerrainService) -> bool:
-	if terrain == null or path.size() < 2:
-		return false
-	# (No line is shorter than the straight way from the summit to base camp)
-	var straight := Vector2(terrain.goal_position.x - terrain.start_position.x, terrain.goal_position.z - terrain.start_position.z)
-	return _length_xz(path) >= SHARE_WALKED * straight.length()
 
 
 ## Fraction of the path (by length, sampled every few metres) within

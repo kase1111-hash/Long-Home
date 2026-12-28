@@ -6,7 +6,7 @@ Long-Home is an atmospheric, narrative-driven mountaineering descent simulation 
 
 **Philosophy:** "The game is about consequence, not conquest. You don't win by reaching the summit. You win by returning intact, having made good decisions."
 
-**Status:** v0.1.0-alpha | 196 GDScript files | boots to the menu and plays end to end
+**Status:** v0.1.0-alpha | 195 GDScript files | boots to the menu and plays end to end
 (summit → base camp → resolution → post-game) with procedural terrain, sky, clouds, weather
 particles, a climber and a full set of synthesized sound effects
 
@@ -106,7 +106,7 @@ tests/                  # Godot-native checks (check_scripts, smoke_goal, ui_tou
 
 ### 19 Major Systems
 
-1. **Terrain** - Five mountains built from lists of stretches, loaded in slices, detail near the climber; 11 surface types, 6 terrain zones by slope angle
+1. **Terrain** - Five mountains built from lists of stretches, loaded in slices, detail near the climber; 12 surface types, 6 terrain zones by slope angle
 2. **Sliding** - Slope-plane glissade physics, braking, physical self-arrest; control spectrum (CONTROLLED → MARGINAL → UNSTABLE → LOST)
 3. **Rope** - Anchor building/testing, doubled-rope rappels under brake-hand control, re-anchoring, rope pulls
 4. **Environment** - Day/night, 9 weather states, temperature with wind chill
@@ -268,18 +268,19 @@ key moments and `RouteScorer` style and abseil counts read.
 
 `MountainIce` builds the glacier stretch of a mountain (none on The Knife Edge): the smooth ice
 surface, lateral moraines, rows of crevasses with ways through between them, and the bridges. Open
-crevasses are cut into the heights (bridged ones only sag 0.45 m). The result's `GlacierField` (weights and moraine on the height grid, crevasses with a
-bucket index) becomes `TerrainService.glacier`. `SurfaceClassifier` makes glacier
-cells ICE below the ELA or steeper than 40°, snow above, scree on moraine, ICE in open slots.
-`TerrainScatter` skips glacier cells. `CrevasseSystem` (service, physics priority 10) checks
-the bridge under the climber each frame (`collapse_hazard`: strength, temperature, load); a
-collapse calls `TerrainService.carve_crevasse_section`, which lowers that stretch to a debris
-floor, re-analyses the 3x3 chunks, reclassifies and updates cliff distances locally, and
-rebuilds the chunk meshes (~65 ms). Climbing out holds the player (`PlayerController.held_by`
-skips its own physics) and moves them up the wall. Incidents `crevasse_fall` / `crevasse_slip`
-cost style; decisions `probe` and `crevasse_climbed_out` reach the post-game moments.
+crevasses are cut into the heights (bridged ones only sag 0.45 m). The result's `GlacierField`
+(weights and moraine on the height grid, crevasses with a bucket index) becomes
+`TerrainService.glacier`. `SurfaceClassifier` makes glacier cells ICE below the ELA or steeper than
+40°, snow above, scree on moraine, ICE in open slots. `TerrainScatter` puts nothing but séracs on
+the ice. `CrevasseSystem` (service, physics priority 10) checks the bridge under the climber each
+frame (`collapse_hazard`: strength, temperature, load); a collapse calls
+`TerrainService.carve_crevasse_section`, which lowers that stretch to a debris floor and works out
+the slopes, surfaces, cliff distances and meshes round it at once. Climbing out holds the player
+(`PlayerController.held_by` skips its own physics) and moves them up the wall. Incidents
+`crevasse_fall` / `crevasse_slip` cost style; decisions `probe` and `crevasse_climbed_out` reach the
+post-game moments.
 `RouteMetrics` and `RouteSurvey` count glacier metres (slower book pace, grade bump, cost;
-`ICEFALL_COST` keeps every line off glacier steeper than 30°).
+`ICEFALL_COST` turns every line away from glacier steeper than 30° where there is a way round).
 
 ### Avalanches (who owns what)
 

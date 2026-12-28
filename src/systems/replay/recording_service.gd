@@ -146,6 +146,8 @@ class RecordingData:
 	## Seconds before the end of a fatal run with no fatal event recorded
 	## that count as its fatal moments
 	const UNSEEN_LOSS := 10.0
+	## Everything in a frame added up is less than this (metres, seconds, radians)
+	const MOST_OF_ALL := 200000.0
 
 	var run_id: String
 	var mountain_id: String
@@ -389,9 +391,12 @@ class RecordingData:
 		if d.get("camera_fovs") is PackedFloat32Array:
 			recording._camera_fovs = (d["camera_fovs"] as PackedFloat32Array).duplicate()
 		recording._set_frame_count(mini(recording._times.size(), recording._positions.size()))
+		if not recording._is_sound():
+			return null
 		if d.get("events") is Array:
 			for entry in d["events"]:
-				if entry is Dictionary:
+				if entry is Dictionary and entry.get("type") is String and entry.get("data") is Dictionary \
+						and entry.get("t") is float and is_finite(entry["t"]):
 					recording.events.append(RecordedEvent.from_dict(entry))
 		if d.get("weather") is Array:
 			for snapshot in d["weather"]:
@@ -400,6 +405,18 @@ class RecordingData:
 		if d.get("metadata") is Dictionary:
 			recording.metadata = d["metadata"]
 		return recording
+
+	## Can it be shown? Frame after frame, none of them nowhere: the engine never
+	## comes back from drawing somebody at a place that is no number.
+	func _is_sound() -> bool:
+		var before := -INF
+		for i in range(frame_count()):
+			var sizes := absf(_times[i]) + _positions[i].length() + _velocities[i].length() + absf(_yaws[i]) \
+				+ _camera_positions[i].length() + _camera_rotations[i].length() + absf(_camera_fovs[i])
+			if not (sizes < MOST_OF_ALL) or not (_times[i] >= before):
+				return false
+			before = _times[i]
+		return is_finite(start_time)
 
 	## All the arrays as long as each other (what is added is zero)
 	func _set_frame_count(count: int) -> void:
@@ -751,8 +768,7 @@ func _on_run_ended(run_context: RunContext, outcome: GameEnums.ResolutionType) -
 	if is_recording and _climber_is_out():
 		_record_frame()
 	stop_recording()
-	# Kept in memory for the replay. (It used to be written out as JSON at the
-	# end of every run, several megabytes that nothing ever read back.)
+	# (Kept in memory for the replay, and not written to disk)
 
 
 func _on_slide_started(entry_speed: float, slope_angle: float) -> void:

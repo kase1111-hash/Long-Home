@@ -244,7 +244,6 @@ class ScatterObject:
 		return point.distance_to(Geometry2D.get_closest_point_to_segment(point, centre - half, centre + half))
 
 
-
 # =============================================================================
 # STATE
 # =============================================================================
@@ -815,14 +814,6 @@ func count_by_kind() -> Dictionary:
 			for n in range(chunk.known, chunk.objects.size()):
 				counts[chunk.objects[n].kind] += 1
 	return counts
-
-
-## Number of colliders built
-func get_collider_count() -> int:
-	var count := 0
-	for chunk: ScatterChunk in _chunks.values():
-		count += chunk.collider_count
-	return count
 
 
 ## Where the trees at least min_size tall stand, on the whole mountain (map

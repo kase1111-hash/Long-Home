@@ -140,6 +140,11 @@ const CAUSE_ABANDONED := "Run abandoned"
 ## a bogus distance
 const MAX_SAMPLE_STEP := 50.0
 
+## No line a save brings back is as long as this (metres): days of walking. Nor
+## has it as many points
+const LONGEST_WAY := 200000.0
+const MOST_POINTS := 250000
+
 ## True once update_position() has received its first real sample
 var _has_position_sample: bool = false
 
@@ -544,6 +549,8 @@ static func from_save(data: Dictionary) -> RunContext:
 	# The three run in parallel: a file where they do not match keeps the
 	# part they share
 	var samples := mini(run.path_history.size(), run.path_timestamps.size())
+	if not _is_a_way(run.path_history):
+		samples = 0
 	run.path_history = run.path_history.slice(0, samples)
 	run.path_timestamps = run.path_timestamps.slice(0, samples)
 	if run.path_modes.size() != samples:
@@ -565,8 +572,22 @@ static func from_save(data: Dictionary) -> RunContext:
 	var metas: Variant = data.get("metas")
 	if metas is Dictionary:
 		for key in metas:
-			run.set_meta(str(key), metas[key])
+			var is_line: bool = metas[key] is PackedVector3Array
+			var is_sound: bool = _is_a_way(metas[key]) if is_line else not str(key) in ["planned_route", "planned_ascent"]
+			if is_sound:
+				run.set_meta(str(key), metas[key])
 	return run
+
+
+## Can somebody have gone this line, or planned it? (Not one to infinity, which
+## whoever measures it would never come to the end of)
+static func _is_a_way(line: PackedVector3Array) -> bool:
+	if line.size() > MOST_POINTS:
+		return false
+	var metres := 0.0
+	for i in range(1, line.size()):
+		metres += line[i].distance_to(line[i - 1])
+	return metres < LONGEST_WAY and (line.is_empty() or line[0].is_finite())
 
 
 ## A copy of a value with nothing but plain data in it: objects become their

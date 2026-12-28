@@ -35,6 +35,10 @@ const RESUME_META := "resume_world"
 ## A run on skis can be saved when it is going no faster than this (m/s)
 const SUSPEND_MAX_GLIDE_SPEED := 1.0
 
+## Whoever was saved stood on the ground, or on a boulder no higher than this above
+## it (metres)
+const HIGHEST_STAND := 20.0
+
 ## Active main menu instance
 var main_menu: MainMenu = null
 
@@ -637,10 +641,13 @@ func _place_resumed_player(saved: Dictionary, fallback: Vector3) -> Vector3:
 		if not terrain_service.has_terrain_at(spot):
 			spot = fallback
 		terrain_service.ensure_area(spot)
-		# Never under the snow (a mountain whose shape changed between versions)
-		spot.y = maxf(spot.y, terrain_service.get_height_at(spot) + 0.3)
+		# Never under the snow (a mountain whose shape changed between versions),
+		# nor in the sky
+		var ground := terrain_service.get_height_at(spot)
+		spot.y = maxf(spot.y, ground + 0.3) if spot.y < ground + HIGHEST_STAND else ground + 0.3
 	player.global_position = spot
-	player.rotation = Vector3(0.0, float(saved.get("yaw", player.rotation.y)), 0.0)
+	var yaw := float(saved.get("yaw", player.rotation.y))
+	player.rotation = Vector3(0.0, yaw if is_finite(yaw) else 0.0, 0.0)
 	player.velocity = Vector3.ZERO
 	player.last_position = spot
 	var footwear := int(saved.get("footwear", player.footwear))
@@ -1084,7 +1091,7 @@ func _spawn_player(run: RunContext) -> void:
 	var facing := goal_pos - start_pos
 	if run.is_full_route():
 		var summit := start_pos
-		if run.high_camp == Vector3.ZERO:
+		if run.high_camp == Vector3.ZERO or terrain_service != null and not terrain_service.has_terrain_at(run.high_camp):
 			run.high_camp = HighCamp.place_on(terrain_service) if terrain_service != null else goal_pos
 		start_pos = _get_full_route_start(summit, run.high_camp)
 		facing = summit - start_pos

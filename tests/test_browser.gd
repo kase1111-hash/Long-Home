@@ -5,7 +5,8 @@ extends SceneTree
 ## game, with a stand-in for the page around it, and plays through what a
 ## browser does to a game: the mouse taken away, a click beside the game, a
 ## tab hidden, closed and opened again, a screen that must be drawn before a
-## long wait. That the browser really behaves like this is not tested here.
+## long wait, a run picked up again behind it. That the browser really behaves
+## like this is not tested here.
 ##
 ## Run from the project root:
 ##   godot --headless --audio-driver Dummy --path . -s res://tests/test_browser.gd
@@ -206,6 +207,7 @@ func _run() -> void:
 	second.queue_free()
 
 	# Back in the first tab
+	_main.browser = host
 	await _seconds(0.4)
 	_press(KEY_ESCAPE)
 	await _wait(2)
@@ -306,6 +308,34 @@ func _run() -> void:
 	await _seconds(0.5)
 	_expect(_state() == "DESCENT" and fatal.is_empty(),
 		"a climber who froze does not take the next one along")
+
+	# Set aside, and picked up again when there is another mountain: its own is made
+	# ready behind the note, and nothing of the day goes on meanwhile
+	_main.player.posture.micro_slip_probability_scale = 0.0
+	await _until(func() -> bool: return _main.get_suspend_block_reason().is_empty(), 10.0)
+	_state_manager.toggle_pause()
+	await _wait(2)
+	_main._on_save_and_quit()
+	await _wait(5)
+	var left: Dictionary = saves.load_suspended_run()
+	_main._ensure_terrain_loaded("the_couloir")
+	var snow: Node = _locator.get_service("AvalancheSystem")
+	var played: Array[float] = []
+	root.get_node("/root/EventBus").descent_ready.connect(func() -> void:
+		played.append(_state_manager.current_run.real_time_elapsed), CONNECT_ONE_SHOT)
+	_main._on_continue_pressed()
+	var ticks := 0
+	var slid := 0
+	var end := Time.get_ticks_msec() + 60000
+	while played.is_empty() and Time.get_ticks_msec() < end:
+		await physics_frame
+		ticks += 1
+		if snow.active and played.is_empty():
+			slid += 1
+	_expect(ticks > 20 and not played.is_empty(), "a run on another mountain is picked up behind the note (%d ticks)" % ticks)
+	_expect(not played.is_empty() and absf(played[0] - float(left["run"]["real_time_elapsed"])) < 0.05,
+		"and its clock stands until the climber is there (%s, was %.2f s)" % [played, float(left["run"]["real_time_elapsed"])])
+	_expect(slid == 0, "nor does the snow of the day before go on sliding (%d ticks)" % slid)
 	saves.clear_suspended_run()
 	_finish("")
 

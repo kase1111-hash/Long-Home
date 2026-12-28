@@ -315,6 +315,17 @@ func _check_map() -> void:
 			wrong += 1
 	_expect(steep > 100 and wrong <= 4, "slope classes are those of the ground: nothing under 30, yellow from 30, violet from 45 (%d of 400 wrong, %d steep)" % [wrong, steep])
 
+	# Snow that comes down while it is printed is not on it: half of it would be
+	var printing: Object = printer.get_script().Printing.new()
+	printing.begin(printer, terrain)
+	printing.step(Time.get_ticks_usec() + 1000)
+	var far_down: Vector3 = terrain.corridor[terrain.corridor.size() * 9 / 10]
+	terrain.edit_heights(Vector2(far_down.x, far_down.z), 40.0, func(_p: Vector2) -> float: return -15.0, "Test")
+	printing.step(printer.NEVER)
+	_expect(printing.is_done() and printing.map.minor_lines == map.minor_lines and printing.map.major_lines == map.major_lines,
+		"it shows the ground as it was when its printing began")
+	terrain.undo_changes()
+
 
 func _pixel_of(map: Object, at: Vector3) -> Vector2i:
 	return Vector2i((Vector2(at.x, at.z) - map.bounds_min) / 4.0)

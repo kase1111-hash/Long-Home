@@ -87,6 +87,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The map check in the pause menu tells the time to the minute, and the daylight left until sunset.
 - The turnaround time of a full route leaves you time to get to the summit on the long mountains too, and
   the plan says so when a line is too long for one day. The summit has one time there, the plan's own.
+- A damaged save no longer stops the game. Ways and places in it that lie nowhere on the mountain are
+  left out, and a climber who was saved in such a place stands where the run began.
 
 ### Added (after play-testing)
 

@@ -383,6 +383,15 @@ func _test_a_run_that_came_home() -> void:
 	_expect(again != null and again.frame_count() == recording.frame_count() and again.events.size() == recording.events.size()
 		and again.get_frame(20).player_position.distance_to(frames[20].player_position) < 0.001 and is_equal_approx(again.get_frame(20).timestamp, frames[20].timestamp),
 		"a recording survives being packed for a save file and unpacked")
+	# A damaged one is left out: the replay would look for ever for a moment that is
+	# no number, or for ground where there is none
+	for list: String in ["times", "positions", "camera_positions"]:
+		var damaged := compact.duplicate(true)
+		damaged[list][10] = NAN if list == "times" else Vector3(NAN, INF, 1.0e30)
+		_expect(recording.get_script().from_save(damaged) == null, "but not with something in its %s that is no number" % list)
+	var eventful := compact.duplicate(true)
+	eventful["events"] = [{"t": 1.0, "type": 7, "data": {}}, {}, {"t": NAN, "type": "slide_started", "data": {}}, {"t": 1.0, "type": "slide_started", "data": {}}]
+	_expect(recording.get_script().from_save(eventful).events.size() == 1, "and of its events only those that are some")
 
 	# --- home, and to the day's summary ------------------------------------------
 	var terrain: Object = _locator.get_service("TerrainService")

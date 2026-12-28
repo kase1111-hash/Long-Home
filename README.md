@@ -59,7 +59,7 @@ As a first-person mountain survival experience, Long-Home combines realistic ter
 
 | System | Status | Description |
 |--------|--------|-------------|
-| **Terrain & World** | Complete | Five procedural mountains with descents of 600 to 1350 m over 1.7 to 3.9 km of line, each a chain of stretches: couloirs, bowls, cliff bands, glaciers, gates, icy pitches, forks (DEM loading optional); rendered meshes + collision, slope analysis, 11 surface types, 6 terrain zones; ribs, crags, gullies and outcrops, with drawn rock, snow, ice and scree; low-poly forests, krummholz, snags, logs, boulders and talus placed from the terrain, with colliders; the range, its valley and its forests beyond the edge of the map; glaciers with icefalls, moraines and open or snow-bridged crevasses |
+| **Terrain & World** | Complete | Five procedural mountains with descents of 600 to 1350 m over 1.7 to 3.9 km of line, each a chain of stretches: couloirs, bowls, cliff bands, glaciers, gates, icy pitches, forks (DEM loading optional); rendered meshes + collision, slope analysis, 12 surface types, 6 terrain zones; ribs, crags, gullies and outcrops, with drawn rock, snow, ice and scree; low-poly forests, krummholz, snags, logs, boulders and talus placed from the terrain, with colliders; the range, its valley and its forests beyond the edge of the map; glaciers with icefalls, moraines and open or snow-bridged crevasses |
 | **Footing & Movement** | Complete | One traction model for boots, crampons, axe and hands: Tobler walking pace, grip-margin slips, slow face-in downclimbing, timed crampon changes, landing impacts; a jointed climber in the clothes and with the gear that was packed, animated for each of these movements and for how tired, cold or hurt they are |
 | **Glaciers & Crevasses** | Complete | Probing ahead with the axe, snow bridges that give way under load and warmth, falls into the slot carved into the terrain, front-pointing out or waiting for a rescue |
 | **Avalanches** | Complete | A daily snowpack and bulletin (five-level danger, avalanche problems by aspect and elevation), human-triggered and natural slabs, sluffs, wet slides and serac falls run as Voellmy flows over the terrain, crowns and debris carved in, being caught, the airbag, burial and digging out, snow pits |
@@ -593,8 +593,8 @@ where the rock steps are. Below the equilibrium line it is bare ice; above it, s
   is no way up the ice, and after a long wait the run ends in a rescue.
 - **On paper.** The topo map shades the glacier and draws the open crevasses (not the hidden
   ones). The guidebook adds half a grade or more for a crevassed glacier, slows its book time
-  and notes "crosses the glacier (probe ahead)". The normal route keeps off the ice, and every
-  guidebook line goes round the icefalls.
+  and notes "crosses the glacier (probe ahead)". The normal route goes over the ice from its head to
+  its snout, through the openings between the crevasses and at least 5 m from any open one.
 
 ### Avalanches
 
@@ -614,19 +614,19 @@ layer is buried, and how warm the afternoon will be. The run's temperatures foll
 - **Where it can go.** Slabs release on open snow of about 30° and steeper, most readily at
   35-45°, on the aspects and elevations the problems name. Convex rolls are more sensitive, and
   dense forest anchors the snow. The snowpack also varies from slope to slope, so two slopes that
-  look the same rarely are. The normal route keeps off the start zones.
+  look the same rarely are. The normal route keeps off most of the start zones, but not all of them.
 - **Triggering.** Every metre of an unstable slope that you cross loads it, on foot or gliding;
   standing still loads it little. A crash or a hard landing loads it most of all. Slabs give
   warning first: a *whumpf* as the snowpack collapses underfoot, or cracks shooting out from your
-  feet. A collapse can release a steep slope nearby. Natural avalanches follow the danger: none at Low, several an
-  hour at High, and wet snow in the afternoon warmth. They start within 400 m of you. Icefalls shed
-  seracs. The last day's avalanches have already run, and their crowns and debris lie along the
-  whole route to be read.
+  feet. A collapse can release a steep slope nearby. Natural avalanches follow the danger: none at
+  Low, several an hour at High, and wet snow in the afternoon warmth. They start within 400 m of
+  you. Icefalls shed seracs. The last day's avalanches have already run, and their crowns and debris
+  lie along the whole route to be read.
 - **The flow.** Each avalanche runs over the real terrain under the Voellmy friction law that
   avalanche engineers use. Small ones stop sooner, wet snow is slow, and ice blocks bounce. The
   snow follows gullies, spills over cliffs and picks up snow along its track. Where it stops,
   the debris is carved into the terrain as hard, lumpy snow, and the slab's bed is left firm
-  under a white crown wall. Runout angles come out at about 28° in the middle, as avalanche atlases
+  under a white crown wall. Most runout angles come out between 20° and 32°, as avalanche atlases
   give them, and steeper where the snow falls over a cliff band.
 - **Caught.** You are carried with the snow:
   - Space in the first seconds pulls the airbag (if you carry one), and after that you swim.

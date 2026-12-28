@@ -1370,6 +1370,26 @@ func _test_save_and_continue() -> bool:
 	_expect(bare != null and bare.body_state != null and bare.gear_state != null and not bare.is_complete,
 		"a run saved with almost nothing still has a body and a pack")
 
+	# Places that are none, or lie outside the world: a line through one would never
+	# be measured to its end, and nobody can stand there
+	var data: Dictionary = back.to_save()
+	for nowhere: Vector3 in [Vector3(NAN, 0.0, 0.0), Vector3(INF, 0.0, 0.0), Vector3(1.0e12, 0.0, 0.0)]:
+		var line: PackedVector3Array = back.path_history.duplicate()
+		line[line.size() / 2] = nowhere
+		data["path_history"] = line
+		data["metas"]["planned_route"] = line
+		var without: Object = context_script.from_save(data)
+		_expect(without != null and without.path_history.is_empty() and without.path_timestamps.is_empty() and without.path_modes.is_empty()
+			and without.summit_path_index == -1 and not without.has_meta("planned_route"), "a saved way through %s is left out" % nowhere)
+	data["metas"]["planned_route"] = "gone"
+	data["metas"]["guide_route"] = "normal"
+	var planless: Object = context_script.from_save(data)
+	_expect(not planless.has_meta("planned_route") and str(planless.get_meta("guide_route", "")) == "normal", "so is a plan that is no line, and nothing else")
+	var stood: Vector3 = player.global_position
+	for nowhere: Vector3 in [Vector3(NAN, NAN, NAN), Vector3(stood.x, INF, stood.z), stood + Vector3.UP * 5000.0]:
+		_main._place_resumed_player({"position": nowhere, "yaw": NAN}, stood)
+		_expect(player.global_position.distance_to(stood) < 1.5 and player.rotation.is_finite(), "whoever was saved at %s stands on the mountain (%s)" % [nowhere, player.global_position])
+
 	# The dice go away again for what follows
 	_steady_the_mountain()
 	return true
@@ -1538,7 +1558,6 @@ func _tap(action: String) -> void:
 func _wait(frames: int) -> void:
 	for i in range(frames):
 		await process_frame
-
 
 
 func _expect(condition: bool, what: String) -> void:
