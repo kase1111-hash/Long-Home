@@ -515,9 +515,10 @@ what is on your feet against `tan(slope)` plus a little for every step's braking
   asks more than the snow and your legs can hold. Past that the skis skid, and the skid scrubs
   speed. A hockey stop works on snow but not on ice. Straight-lining a 35° slope tops out at
   about 40 m/s, so you control speed by turning. Crashes come from speed, hard skids, ice and
-  tired legs: below 8 m/s nobody falls without one of them. A crash on a steep slope becomes a
-  slide, and skis grind to a halt on rock. `W` also works its way up a slope of up to 40°, slowly
-  and at a cost to your legs: enough to get out from behind a boulder, not to climb a mountain.
+  tired legs: below 8 m/s it takes ice, a hard skid or worn out legs. A crash on a steep slope
+  becomes a slide, and skis grind to a halt on rock. `W` also works its way up a slope of up to
+  40°, slowly and at a cost to your legs: enough to get out from behind a boulder, not to climb a
+  mountain.
 - **Falls** are judged on landing from the impact speed, cushioned by the surface. A hop is
   nothing, about 3 m is a hard landing, about 6 m breaks something, and a disabling injury ends
   the run with a rescue. On skis and board and in a slide the slope counts: coming down along it is
