@@ -424,7 +424,8 @@ func _create_builtin_mountains() -> void:
 ## long it is down the mountain (length, metres; all of them together are fitted
 ## to the length of the ground), how steep the line is on it (grade, degrees),
 ## and how far the line moves across the mountain (shift, metres). What else it
-## may say depends on the kind:
+## may say depends on the kind; an icy pitch wants gentle snow below it, where
+## whoever slid down it can stop:
 ##   open    half width of the open snow (metres)
 ##   BOWL    foot: how steep it still is at its foot (degrees); lips: how many
 ##   COULOIR half: half width where it is narrowest; wall: height of its walls;
@@ -482,6 +483,7 @@ func _create_stretches() -> void:
 	mountains["storm_peak"].stretches.assign([
 		{"kind": kinds.SUMMIT, "length": 60.0, "grade": 20.0},
 		{"kind": kinds.ICY_PITCH, "length": 110.0, "grade": 25.0},
+		{"kind": kinds.BENCH, "length": 64.0, "grade": 13.0},
 		{"kind": kinds.SHELF, "length": 140.0, "shift": 160.0, "height": 20.0, "ramp": 31.0, "gap": 10.0},
 		{"kind": kinds.BOWL, "length": 280.0, "grade": 29.0, "foot": 19.0, "shift": -40.0, "lips": 3},
 		{"kind": kinds.RUN, "length": 120.0, "grade": 14.0},
@@ -509,9 +511,10 @@ func _create_stretches() -> void:
 		{"kind": kinds.RUN, "length": 60.0, "grade": 18.0},
 		{"kind": kinds.FORK, "length": 360.0, "grade": 24.0, "out": 118.0, "height": 20.0},
 		{"kind": kinds.ICY_PITCH, "length": 90.0, "grade": 26.0},
+		{"kind": kinds.BENCH, "length": 64.0, "grade": 13.0},
 		{"kind": kinds.SHELF, "length": 140.0, "shift": 145.0, "height": 19.0, "ramp": 31.0, "gap": 9.0},
-		{"kind": kinds.RUN, "length": 180.0, "grade": 20.0, "shift": -40.0},
-		{"kind": kinds.GATES, "length": 340.0, "grade": 21.0, "shift": -60.0, "rows": 28.0, "weave": 6.0, "trees": false},
+		{"kind": kinds.RUN, "length": 150.0, "grade": 20.0, "shift": -40.0},
+		{"kind": kinds.GATES, "length": 306.0, "grade": 21.0, "shift": -60.0, "rows": 28.0, "weave": 6.0, "trees": false},
 		{"kind": kinds.BAND, "length": 170.0, "grade": 14.0, "shift": 90.0, "height": 16.0, "ramp": 30.0, "gap": 9.0},
 		{"kind": kinds.RUN_OUT, "length": 290.0, "grade": 18.0},
 	])

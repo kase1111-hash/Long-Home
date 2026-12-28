@@ -56,6 +56,11 @@ const CORE := 3.0
 ## Tightest bend of the line (radius, metres): at 11 metres a second it takes two
 ## thirds of one's weight to hold it
 const LEAST_BEND := 19.0
+## Below an icy pitch the ground goes down no more than so many metres over so many
+## metres straight on (22 degrees), over so many to either side of the line
+const RUN_OUT_DROP := 18.0
+const RUN_OUT_LENGTH := 45.0
+const RUN_OUT_HALF := 16.0
 ## No open crevasse nearer to the line than this (metres)
 const CREVASSE_CLEAR := 5.0
 
@@ -317,6 +322,21 @@ func _check_layout(id: String, name: String, result: Object) -> void:
 			_expect(stretch.lips.size() >= 2, "%s has lips (%d)" % [what, stretch.lips.size()])
 		elif stretch.kind == FORK:
 			_check_fork(what, result, stretch)
+		elif stretch.kind == ICY_PITCH:
+			_check_run_out(what, result, line[stretch.to_index])
+
+
+## Nobody stops on ice: who slides off the end of it comes to snow to stop on, not
+## to the edge of a cliff
+func _check_run_out(what: String, result: Object, end: Vector2) -> void:
+	var down := Vector2(0.0, signf(result.goal_xz.y - result.start_xz.y))
+	var most := 0.0
+	var off := -RUN_OUT_HALF
+	while off <= RUN_OUT_HALF:
+		var from := end + Vector2(off, 0.0)
+		most = maxf(most, _height(result, from) - _height(result, from + down * RUN_OUT_LENGTH))
+		off += 4.0
+	_expect(most <= RUN_OUT_DROP, "%s runs out on gentle snow (%.0f m down in the next %.0f)" % [what, most, RUN_OUT_LENGTH])
 
 
 func _check_fork(what: String, result: Object, stretch: Object) -> void:
