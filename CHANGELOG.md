@@ -10,8 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added (after play-testing)
 
 - **Uphill on skis and on a snowboard.** `W` side-steps, herringbones or hops up a slope of up to
-  40 degrees, slower the steeper. It is slower than walking and hard on the legs, but it gets
-  you out from behind a boulder.
+  40 degrees, slower the steeper. It gains height about as fast as boots do and is much harder on
+  the legs, but it gets you out from behind a boulder.
 - **Draw Route** on the planning screen places waypoints with a gamepad or the arrow keys. Left and
   right wind both replays, the right stick scrolls long text in menus, and sliders and timelines
   show a frame when they have the focus.
@@ -44,7 +44,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   arms no longer roll over, and tapping `W` no longer starts the movement over and over. Stepping
   uphill, the poles pass beside the legs.
 - A climber on a steep face, or against a rock on scree, no longer goes back and forth between
-  sliding and falling, or sliding and climbing, without moving.
+  sliding and falling, or sliding and climbing, without moving. Small moves across a steep face are
+  no longer lost, and hanging on the corner of a rock no longer counts as a fall.
 - Check Map, Check Body, Settings and Streaming in the pause menu can be used and left with a
   gamepad (`B` or `Start`), and the focus returns to the button they were opened with.
 - A mountain can be chosen again after going back to the main menu: Select Loadout stayed grey on
