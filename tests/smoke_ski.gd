@@ -20,6 +20,7 @@ const SEARCH_AT := 240
 const SEARCH_RADIUS := 60.0
 
 var board := false
+var mountain := MOUNTAIN
 var _state_manager: Node = null
 var _enums: Node = null
 var _locator: Node = null
@@ -220,7 +221,7 @@ func _boot_descent() -> bool:
 	var states: Dictionary = _enums.GameState
 	var mountain_db: Object = _locator.get_service("MountainDatabase")
 	if is_instance_valid(mountain_db):
-		mountain_db.select_mountain(MOUNTAIN)
+		mountain_db.select_mountain(mountain)
 	_state_manager.transition_to(int(states["MOUNTAIN_SELECT"]))
 	await _wait(1)
 	_state_manager.transition_to(int(states["LOADOUT_CONFIG"]))
@@ -230,17 +231,17 @@ func _boot_descent() -> bool:
 	var conditions_script: GDScript = load("res://src/core/data/start_conditions.gd") as GDScript
 	var gear_script: GDScript = load("res://src/core/data/gear_state.gd") as GDScript
 	var conditions: Resource = conditions_script.create_moderate()
-	conditions.mountain_id = MOUNTAIN
+	conditions.mountain_id = mountain
 	var gear: Resource = gear_script.create_ski_loadout()
 	if board:
 		gear.remove_item(int(_enums.GearType["SKIS"]))
 		gear.add_item(gear_script.GearItem.new(int(_enums.GearType["SNOWBOARD"]), 1.0, 3.5))
 	conditions.gear_state = gear
-	_state_manager.start_run(MOUNTAIN, conditions)
+	_state_manager.start_run(mountain, conditions)
 	_state_manager.transition_to(int(states["DESCENT"]))
 	await _wait(30)
 	if _state_manager.current_state != int(states["DESCENT"]):
-		_finish("could not start a descent on '%s'" % MOUNTAIN)
+		_finish("could not start a descent on '%s'" % mountain)
 		return false
 	return true
 

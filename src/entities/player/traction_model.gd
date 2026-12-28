@@ -514,13 +514,16 @@ static func ski_sink_drag(surface: GameEnums.SurfaceType, is_board: bool) -> flo
 ## move_and_slide drops the vertical part of the velocity, so a slide down a
 ## slope comes back horizontal and a plain projection would shrink it every
 ## tick. Lifting the horizontal part onto the plane keeps what the slide set
-## (and whatever a collision took off it).
-static func onto_slope_plane(velocity: Vector3, normal: Vector3) -> Vector3:
+## (and whatever a collision took off it). A bank that rises in front of one
+## turns the way one goes and adds no speed: going up, it is no faster than had,
+## the speed before it (m/s)
+static func onto_slope_plane(velocity: Vector3, normal: Vector3, had: float = INF) -> Vector3:
 	if normal.y < 0.05:
 		return velocity - normal * velocity.dot(normal)
 	var horizontal := Vector3(velocity.x, 0.0, velocity.z)
 	var lift := -horizontal.dot(normal) / normal.y
-	return horizontal + Vector3(0.0, lift, 0.0)
+	var along := horizontal + Vector3(0.0, lift, 0.0)
+	return along.limit_length(maxf(had, horizontal.length())) if lift > 0.0 else along
 
 # =============================================================================
 # FALLS

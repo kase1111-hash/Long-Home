@@ -385,7 +385,7 @@ func physics_step(delta: float) -> void:
 	var velocity := player.velocity
 	if player.is_on_floor():
 		var normal := player.get_floor_normal()
-		velocity = TractionModel.onto_slope_plane(velocity, normal)
+		velocity = TractionModel.onto_slope_plane(velocity, normal, current_state.speed)
 		velocity = _integrate_on_slope(velocity, normal, delta)
 	else:
 		# Airborne over a lip: PlayerController adds gravity, the air drags

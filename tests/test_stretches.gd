@@ -4,7 +4,8 @@ extends SceneTree
 ## every couloir, no crevasse beside it), that the easiest way round a hard
 ## stretch is steeper than the way through it, that lips throw a rider and forks
 ## have a shorter, steeper way, and that a mountain is the same whichever way it
-## looks and in however small steps it is built.
+## looks and in however small steps it is built. And that a rider sees every gate
+## of the mountains as they are in the game soon enough.
 ##
 ## Each mountain is built from several seeds, by the generator alone.
 ##
@@ -63,6 +64,11 @@ const RUN_OUT_LENGTH := 45.0
 const RUN_OUT_HALF := 16.0
 ## No open crevasse nearer to the line than this (metres)
 const CREVASSE_CLEAR := 5.0
+## A gate shows from this far up the line (metres): time to turn at 12 m/s
+const GATE_SEEN := 40
+## The camera behind a rider: metres behind them, and over their feet
+const EYE_BEHIND := 5
+const EYE_HEIGHT := 3.2
 
 ## How far off the line a way counts as another one (metres), and how steep it
 ## must be at least in one place (degrees), for each kind of stretch that asks
@@ -321,12 +327,47 @@ func _check_layout(id: String, name: String, result: Object) -> void:
 			for gate in stretch.gates:
 				off = maxf(off, _distance_to_path(gate, line))
 			_expect(off < 1.0, "%s: the line goes through every gate (%.1f m)" % [what, off])
+			# (other seeds only show that the recipe holds; nobody rides them)
+			if name == id:
+				_check_gates_seen(what, result, stretch)
 		elif stretch.kind == BOWL:
 			_expect(stretch.lips.size() >= 2, "%s has lips (%d)" % [what, stretch.lips.size()])
 		elif stretch.kind == FORK:
 			_check_fork(what, result, stretch)
 		elif stretch.kind == ICY_PITCH:
 			_check_run_out(what, result, line[stretch.to_index])
+
+
+## Over the ground alone, without what stands on it: no roll and no edge of a
+## bench hides all of the snow between the two sides of a gate until it is too late
+func _check_gates_seen(what: String, result: Object, stretch: Object) -> void:
+	var line: PackedVector2Array = result.corridor
+	var least := GATE_SEEN
+	for gate in stretch.gates:
+		var there := 0
+		for i in range(stretch.from_index, stretch.to_index + 1):
+			if line[i].distance_squared_to(gate) < line[there].distance_squared_to(gate):
+				there = i
+		var across := (line[there + 6] - line[there - 6]).normalized().orthogonal()
+		for back in range(6, GATE_SEEN + 1, 2):
+			var feet := line[there - back]
+			var eye := line[there - back - EYE_BEHIND]
+			var height := maxf(_height(result, feet) + EYE_HEIGHT, _height(result, eye) + 0.35)
+			if not [-2.5, 0.0, 2.5].any(func(aside: float) -> bool: return _sees(result, eye, height, gate + across * aside)):
+				least = mini(least, back - 2)
+				break
+	_expect(least >= GATE_SEEN, "%s: every gate shows from %d m up the line (%d m)" % [what, GATE_SEEN, least])
+
+
+## Whether the snow at a place shows from an eye at a height, over the ground between
+func _sees(result: Object, eye: Vector2, height: float, place: Vector2) -> bool:
+	var aim := _height(result, place) + 0.3
+	var steps := int(eye.distance_to(place))
+	for k in range(1, steps):
+		var f := float(k) / float(steps)
+		if _height(result, eye.lerp(place, f)) > lerpf(height, aim, f):
+			return false
+	return true
 
 
 ## Nobody stops on ice: who slides off the end of it comes to snow to stop on, not

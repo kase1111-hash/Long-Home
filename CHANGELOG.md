@@ -28,7 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one, with the same body, pack, clock and weather. Your path, plan and replay start from there, and
   it sets no records.
 - `tests/test_stretches.gd`, `test_ground_mesh.gd`, `test_streaming.gd`, `test_long_walk.gd`,
-  `test_old_runs.gd`, `smoke_lip.gd` and `map_studio.gd`.
+  `test_old_runs.gd`, `smoke_lip.gd`, `smoke_line.gd` and `map_studio.gd`.
 
 ### Changed (bigger, harder mountains)
 
@@ -65,6 +65,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed (bigger, harder mountains)
 
+- A small hop on skis or a snowboard no longer ends in a fall because you were going fast, nor does one
+  in a slide hurt for that: how hard you land is told by the slope you come down on. On level ground
+  it is as hard as before.
+- Below 8 m/s nobody falls on skis or a snowboard without a cause: it takes ice, rock, worn out legs
+  or a hard skid. "Too fast" used to throw careful riders as well, now and then.
+- A bank that rises in front of you turns the speed you have and adds none. Skis, board or a slide at
+  9 m/s could be thrown up to 10 m into the air by one.
+- On Storm Peak the first gate below the last bench is seen in time: it stood hidden by the edge
+  of the bench until you were about 30 m from it.
 - The replay's camera no longer gets stuck behind a snow bank that rises behind the climber.
 - In a run that was set aside, edges cut out of the snow are still snow when you come back.
 - Trees and boulders far from the climber go down with the ground too when an avalanche takes it.

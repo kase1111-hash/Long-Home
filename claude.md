@@ -485,7 +485,8 @@ godot --headless --audio-driver Dummy --path . -s res://tests/smoke_slide.gd    
 godot --headless --audio-driver Dummy --path . -s res://tests/smoke_mechanics.gd  # downclimb, crampons, landings
 godot --headless --audio-driver Dummy --path . -s res://tests/smoke_rappel.gd -- --mountain=north_face  # rope
 godot --headless --audio-driver Dummy --path . -s res://tests/smoke_ski.gd        # skis (add -- --board)
-godot --headless --audio-driver Dummy --path . -s res://tests/smoke_lip.gd           # rides the lips (add -- --board)
+godot --headless --audio-driver Dummy --path . -s res://tests/smoke_lip.gd           # lips, hops and banks on skis (add -- --board)
+godot --headless --audio-driver Dummy --path . -s res://tests/smoke_line.gd          # couloirs and icy pitches ridden cleanly (-- --whole, --mountain=<id>, --board)
 godot --headless --audio-driver Dummy --path . -s res://tests/test_long_walk.gd      # tiredness and cold on a whole walk, arrival, weather windows
 godot --headless --audio-driver Dummy --path . -s res://tests/test_unstuck.gd        # away from boulders, trees, logs; uphill on skis
 godot --headless --audio-driver Dummy --path . -s res://tests/test_scatter.gd        # trees, boulders, impacts, anchors
@@ -563,7 +564,9 @@ Godot 4.2 gotchas that bit this project:
   `tests/smoke_goal.gd`)
 - On the floor, `move_and_slide()` drops the vertical part of the velocity. A slide or skis that
   keep their speed in `player.velocity` must lift it back onto the slope plane each tick
-  (`TractionModel.onto_slope_plane`), or a plain projection bleeds ~20% of the speed per frame
+  (`TractionModel.onto_slope_plane`), or a plain projection bleeds ~20% of the speed per frame.
+  Hand it the speed of the tick before: against a rising bank the lifted speed may not exceed it,
+  or a body running into a steep one is thrown up with energy it never had
 - Collision shapes must be scaled uniformly: the terrain `HeightMapShape3D` scaled (2, 1, 2)
   flipped contact normals and stopped fast bodies dead (heights are now pre-divided instead)
 - A child's `_ready()` cannot `add_child` to its parent (the parent is still adding children);

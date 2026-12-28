@@ -207,6 +207,10 @@ godot --headless --audio-driver Dummy --path . -s res://tests/test_unstuck.gd
 # Rides the lips on skis (add -- --board for the splitboard): airborne where the ground says so
 godot --headless --audio-driver Dummy --path . -s res://tests/smoke_lip.gd
 
+# A plain skier at 8 m/s comes down every couloir and icy pitch of The Couloir without a fall
+# (add -- --board, --mountain=<id>, or --whole for the line from the summit to base camp)
+godot --headless --audio-driver Dummy --path . -s res://tests/smoke_line.gd
+
 # Fatigue and cold on a walk down the shortest and the longest mountain, arrival hours, weather
 # windows, achievements: all computed, no mountain is loaded (seconds)
 godot --headless --audio-driver Dummy --path . -s res://tests/test_long_walk.gd
@@ -511,12 +515,14 @@ what is on your feet against `tan(slope)` plus a little for every step's braking
   asks more than the snow and your legs can hold. Past that the skis skid, and the skid scrubs
   speed. A hockey stop works on snow but not on ice. Straight-lining a 35° slope tops out at
   about 40 m/s, so you control speed by turning. Crashes come from speed, hard skids, ice and
-  tired legs. A crash on a steep slope becomes a slide, and skis grind to a halt on rock. `W` also
-  works its way up a slope of up to 40°, slowly and at a cost to your legs: enough to get out from
-  behind a boulder, not to climb a mountain.
+  tired legs: below 8 m/s it takes ice, a hard skid or worn out legs. A crash on a steep slope
+  becomes a slide, and skis grind to a halt on rock. `W` also works its way up a slope of up to
+  40°, slowly and at a cost to your legs: enough to get out from behind a boulder, not to climb a
+  mountain.
 - **Falls** are judged on landing from the impact speed, cushioned by the surface. A hop is
   nothing, about 3 m is a hard landing, about 6 m breaks something, and a disabling injury ends
-  the run with a rescue.
+  the run with a rescue. On skis and board and in a slide the slope counts: coming down along it is
+  soft, coming down on the flat or against a bank is not.
 
 ### Ground, trees and boulders
 

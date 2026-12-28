@@ -760,18 +760,25 @@ func _crack_pieces(system: Object) -> PackedVector3Array:
 func _check_trauma(terrain: Object, system: Object, run: Object, climber: Vector3) -> void:
 	var tree: Object = null
 	var stone: Object = null
-	# (small boulders are known where the ground has its detail)
-	terrain.ensure_area(climber, 120.0)
-	for obj in terrain.scatter.get_objects_near(climber, 250.0):
-		var alone := true
-		for other in terrain.scatter.get_objects_near(obj.position, 6.0):
-			alone = alone and (other == obj or other.collider_radius <= 0.0)
-		if not alone:
-			continue
-		if tree == null and obj.get_kind_name() == "conifer" and obj.size > 5.0:
-			tree = obj
-		elif stone == null and obj.get_kind_name() == "boulder" and obj.collider_radius > 0.0 and obj.size < 1.2:
-			stone = obj
+	# There may be none near the climber: then further down the line
+	var places := PackedVector3Array([climber])
+	for k in range(4, 10):
+		places.append(terrain.corridor[terrain.corridor.size() * k / 11])
+	for place in places:
+		if tree != null and stone != null:
+			break
+		# (small boulders are known where the ground has its detail)
+		terrain.ensure_area(place, 120.0)
+		for obj in terrain.scatter.get_objects_near(place, 250.0):
+			var alone := true
+			for other in terrain.scatter.get_objects_near(obj.position, 6.0):
+				alone = alone and (other == obj or other.collider_radius <= 0.0)
+			if not alone:
+				continue
+			if tree == null and obj.get_kind_name() == "conifer" and obj.size > 5.0:
+				tree = obj
+			elif stone == null and obj.get_kind_name() == "boulder" and obj.collider_radius > 0.0 and obj.size < 1.2:
+				stone = obj
 	_expect(tree != null and stone != null, "a lone tree and a small boulder to be carried into")
 	if tree == null or stone == null:
 		return
@@ -804,8 +811,11 @@ func _deepest_debris(terrain: Object, flow: Object, steepest: float) -> Vector3:
 	return best
 
 
-## Can the climber stand here, with no tree or boulder in the place?
+## Can the climber stand here, with no tree or boulder in the place, and not at the
+## camp, where the run would end?
 func _has_room(terrain: Object, at: Vector2) -> bool:
+	if at.distance_to(Vector2(terrain.goal_position.x, terrain.goal_position.z)) < terrain.goal_radius + 5.0:
+		return false
 	for obj in terrain.scatter.get_objects_near(Vector3(at.x, 0.0, at.y), 4.0):
 		if obj.collider_radius > 0.0 and obj.distance_to(at) < obj.collider_radius + 0.6:
 			return false

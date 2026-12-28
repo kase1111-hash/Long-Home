@@ -65,6 +65,12 @@ const STATIC_GLIDE := 0.15
 ## Crash hazard: base rate at 10 m/s, and the speed scale it grows over
 const CRASH_RATE_AT_10 := 0.002
 const CRASH_SPEED_SCALE := 4.0
+## Nobody falls for nothing: below the speed (m/s) at which the body begins to sway
+## (get_stability) it takes ice, worn out legs or a skid of some violence. A careful
+## rider gets down the longest mountain with legs better than that (test_long_walk)
+const STEADY_SPEED := 8.0
+const STEADY_FATIGUE := 0.85
+const STEADY_VIOLENCE := 0.25
 ## Seconds without control after a tumble on the spot
 const CRASH_RECOVERY := 1.5
 ## Hanging between a rock and the slope with no floor underneath, and still for
@@ -201,7 +207,7 @@ func physics_step(delta: float) -> void:
 		return
 
 	var normal := cell.normal if wedged else player.get_floor_normal()
-	velocity = TractionModel.onto_slope_plane(velocity, normal)
+	velocity = TractionModel.onto_slope_plane(velocity, normal, speed)
 	speed = velocity.length()
 
 	# Stamping out a platform to step in or out of the bindings: stand still
@@ -407,8 +413,22 @@ func _check_surface(surface: GameEnums.SurfaceType, delta: float) -> void:
 
 
 func _check_crash(surface: GameEnums.SurfaceType, delta: float) -> void:
-	if _crash_cooldown > 0.0 or speed < 3.0:
+	if _crash_cooldown > 0.0:
 		return
+	var violence := skid_violence(speed, skid, braking)
+	if randf() < crash_rate(speed, violence, surface, player.get_fatigue()) * delta:
+		_crash("edge" if violence > (STEADY_VIOLENCE if speed < STEADY_SPEED else 0.5) else "speed")
+
+
+## Skidding hard at speed is where an edge catches; a deliberate stop less so
+static func skid_violence(at_speed: float, skidding: float, brakes: bool) -> float:
+	return skidding * at_speed / 10.0 * (0.5 if brakes else 1.0)
+
+
+## How often one falls, going like this (a second)
+static func crash_rate(at_speed: float, violence: float, surface: GameEnums.SurfaceType, fatigue: float) -> float:
+	if at_speed < 3.0:
+		return 0.0
 	var surface_factor := 1.0
 	match surface:
 		GameEnums.SurfaceType.ICE:
@@ -421,15 +441,10 @@ func _check_crash(surface: GameEnums.SurfaceType, delta: float) -> void:
 			surface_factor = 0.8
 		GameEnums.SurfaceType.SNOW_PACKED:
 			surface_factor = 0.9
-	var fatigue := player.get_fatigue()
-	# Skidding hard at speed is where an edge catches; a deliberate stop less so
-	var violence := skid * speed / 10.0
-	if braking:
-		violence *= 0.5
-	var rate := CRASH_RATE_AT_10 * exp((speed - 10.0) / CRASH_SPEED_SCALE)
-	rate *= surface_factor * (1.0 + 3.0 * fatigue * fatigue) * (1.0 + 4.0 * violence * violence)
-	if randf() < rate * delta:
-		_crash("edge" if violence > 0.5 else "speed")
+	if at_speed < STEADY_SPEED and surface_factor <= 1.0 and fatigue < STEADY_FATIGUE and violence < STEADY_VIOLENCE:
+		return 0.0
+	var rate := CRASH_RATE_AT_10 * exp((at_speed - 10.0) / CRASH_SPEED_SCALE)
+	return rate * surface_factor * (1.0 + 3.0 * fatigue * fatigue) * (1.0 + 4.0 * violence * violence)
 
 
 ## Landing a drop on skis
