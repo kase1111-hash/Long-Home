@@ -403,7 +403,8 @@ func _check_printed(terrain: Object) -> bool:
 		]
 	terrain.load_terrain(MOUNTAIN)
 	var at: Vector3 = terrain.corridor[int(terrain.corridor.size() * 0.4)]
-	terrain.edit_heights(Vector2(at.x, at.z), 30.0, func(p: Vector2) -> float: return -25.0 if posmod(int(p.x), 4) == 0 else 0.0, "Test")
+	# (deeper than from one bold contour line to the next: a small map has no others)
+	terrain.edit_heights(Vector2(at.x, at.z), 30.0, func(p: Vector2) -> float: return -maps.major_contour_interval - 5.0 if posmod(int(p.x), 4) == 0 else 0.0, "Test")
 	var changed: Array = printed.call()
 	terrain.undo_changes()
 	var after: Array = printed.call()
@@ -520,10 +521,15 @@ func _check_far_and_near(terrain: Object) -> bool:
 			astray += 1
 	_expect(astray == 0, "height, slope, surface and all else are the same before and after somebody was there (%d of %d places astray)" % [astray, places.size()])
 
+	# (one reading for 8 x 8 m, on ground that changes from one step to the next)
 	var same := 0
 	for i in range(first.size()):
 		same += int(first[i] == terrain.grid.surfaces[i])
-	_expect(float(same) / first.size() > 0.75, "a first reading of the surfaces is right nearly everywhere (%.1f %%)" % (100.0 * same / first.size()))
+	_expect(float(same) / first.size() > 0.6, "a first reading of the surfaces is right in most places (%.1f %%)" % (100.0 * same / first.size()))
+	var most := 0.0
+	for kind: int in _enums.SurfaceType.values():
+		most = maxf(most, absf(float(first.count(kind) - terrain.grid.surfaces.count(kind)) / first.size()))
+	_expect(most < 0.03, "and has as much of each kind as there is (%.1f %% of the ground more or less at most)" % (100.0 * most))
 	var overview: Object = terrain.overview
 	var nodes := 0
 	for node in range(overview.size()):
