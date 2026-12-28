@@ -1381,6 +1381,10 @@ func _test_save_and_continue() -> bool:
 		var without: Object = context_script.from_save(data)
 		_expect(without != null and without.path_history.is_empty() and without.path_timestamps.is_empty() and without.path_modes.is_empty()
 			and without.summit_path_index == -1 and not without.has_meta("planned_route"), "a saved way through %s is left out" % nowhere)
+	data["metas"]["planned_route"] = "gone"
+	data["metas"]["guide_route"] = "normal"
+	var planless: Object = context_script.from_save(data)
+	_expect(not planless.has_meta("planned_route") and str(planless.get_meta("guide_route", "")) == "normal", "so is a plan that is no line, and nothing else")
 	var stood: Vector3 = player.global_position
 	for nowhere: Vector3 in [Vector3(NAN, NAN, NAN), Vector3(stood.x, INF, stood.z), stood + Vector3.UP * 5000.0]:
 		_main._place_resumed_player({"position": nowhere, "yaw": NAN}, stood)
@@ -1554,7 +1558,6 @@ func _tap(action: String) -> void:
 func _wait(frames: int) -> void:
 	for i in range(frames):
 		await process_frame
-
 
 
 func _expect(condition: bool, what: String) -> void:

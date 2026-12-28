@@ -68,6 +68,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The replay's camera no longer gets stuck behind a snow bank that rises behind the climber.
 - In a run that was set aside, edges cut out of the snow are still snow when you come back.
 - Trees and boulders far from the climber go down with the ground too when an avalanche takes it.
+- A damaged save no longer stops the game. Ways and places in it that lie nowhere on the mountain are
+  left out, and a climber who was saved in such a place stands where the run began.
 
 ### Added (after play-testing)
 

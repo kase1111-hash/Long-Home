@@ -201,7 +201,7 @@ class Printing:
 		map.bounds_min = Vector2(low.x, low.z)
 		map.bounds_max = Vector2(high.x, high.z)
 		map.elevation_range = Vector2(low.y, high.y)
-		_heights = grid.heights
+		_heights = grid.heights.duplicate()
 		_stride = maxi(roundi(STEP / grid.cell_size), 1)
 		_across = grid.width
 		_origin = grid.origin

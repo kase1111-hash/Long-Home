@@ -586,8 +586,8 @@ where the rock steps are. Below the equilibrium line it is bare ice; above it, s
   is no way up the ice, and after a long wait the run ends in a rescue.
 - **On paper.** The topo map shades the glacier and draws the open crevasses (not the hidden
   ones). The guidebook adds half a grade or more for a crevassed glacier, slows its book time
-  and notes "crosses the glacier (probe ahead)". The normal route keeps off the ice, and every
-  guidebook line goes round the icefalls.
+  and notes "crosses the glacier (probe ahead)". The normal route goes over the ice from its head to
+  its snout, through the openings between the crevasses and at least 5 m from any open one.
 
 ### Avalanches
 
@@ -607,14 +607,14 @@ layer is buried, and how warm the afternoon will be. The run's temperatures foll
 - **Where it can go.** Slabs release on open snow of about 30° and steeper, most readily at
   35-45°, on the aspects and elevations the problems name. Convex rolls are more sensitive, and
   dense forest anchors the snow. The snowpack also varies from slope to slope, so two slopes that
-  look the same rarely are. The normal route keeps off the start zones.
+  look the same rarely are. The normal route keeps off most of the start zones, but not all of them.
 - **Triggering.** Every metre of an unstable slope that you cross loads it, on foot or gliding;
   standing still loads it little. A crash or a hard landing loads it most of all. Slabs give
   warning first: a *whumpf* as the snowpack collapses underfoot, or cracks shooting out from your
-  feet. A collapse can release a steep slope nearby. Natural avalanches follow the danger: none at Low, several an
-  hour at High, and wet snow in the afternoon warmth. They start within 400 m of you. Icefalls shed
-  seracs. The last day's avalanches have already run, and their crowns and debris lie along the
-  whole route to be read.
+  feet. A collapse can release a steep slope nearby. Natural avalanches follow the danger: none at
+  Low, several an hour at High, and wet snow in the afternoon warmth. They start within 400 m of
+  you. Icefalls shed seracs. The last day's avalanches have already run, and their crowns and debris
+  lie along the whole route to be read.
 - **The flow.** Each avalanche runs over the real terrain under the Voellmy friction law that
   avalanche engineers use. Small ones stop sooner, wet snow is slow, and ice blocks bounce. The
   snow follows gullies, spills over cliffs and picks up snow along its track. Where it stops,
