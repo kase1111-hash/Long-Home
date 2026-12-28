@@ -536,10 +536,12 @@ func _check_falls(terrain: Object, system: Object, player: CharacterBody3D) -> v
 	var blows: Array[float] = []
 	var listen := func(blow: float) -> void: blows.append(blow)
 	player.landed.connect(listen)
-	player.current_cell.surface_type = ICE
-	player._on_landed(Vector3.DOWN * 4.0)
+	for surface in [int(_enums.SurfaceType["SNOW_SOFT"]), ICE]:
+		player.current_cell.surface_type = surface
+		player._on_landed(Vector3.DOWN * 4.0)
 	player.landed.disconnect(listen)
-	_expect(system.is_in_crevasse() and blows.size() == 1 and blows[0] < 3.0, "the snow of the bridge breaks the fall close to the wall too (%s of 4 m/s)" % str(blows))
+	_expect(system.is_in_crevasse() and blows.size() == 2 and blows[0] > 0.5 and is_equal_approx(blows[0], blows[1]),
+		"the snow of the bridge breaks the fall close to the wall too (%s of 4 m/s)" % str(blows))
 
 
 ## A spent climber's points skate: they are back at the bottom in a moment, unhurt
