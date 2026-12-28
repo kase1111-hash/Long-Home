@@ -1061,14 +1061,15 @@ func _build_ui() -> void:
 	var topo_display := TopoMapDisplay.new()
 	topo_display.name = "TopoMapDisplay"
 	topo_display.set_anchors_preset(Control.PRESET_FULL_RECT)
-	topo_display.offset_right = -MAP_STRIP_WIDTH - 8.0
+	topo_display.offset_left = MAP_STRIP_WIDTH + 8.0
 	map_container.add_child(topo_display)
 
 	# The whole mountain beside it: where the window is, and the way to move it
-	# for whoever has no mouse
+	# for whoever has no mouse. (On the far side of the map: up and down between
+	# the plan and its buttons do not stray to it)
 	var strip := topo_display.make_strip()
-	strip.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
-	strip.offset_left = -MAP_STRIP_WIDTH
+	strip.set_anchors_preset(Control.PRESET_LEFT_WIDE)
+	strip.offset_right = MAP_STRIP_WIDTH
 	strip.offset_top = 8.0
 	map_container.add_child(strip)
 
@@ -1245,7 +1246,7 @@ func _build_ui() -> void:
 	# Slope-angle shading on the map (the classes avalanche maps print)
 	var slope_panel := PanelContainer.new()
 	slope_panel.name = "SlopePanel"
-	slope_panel.position = Vector2(12, 10)
+	slope_panel.position = Vector2(MAP_STRIP_WIDTH + 20.0, 10)
 	var slope_style := StyleBoxFlat.new()
 	slope_style.bg_color = Color(0.08, 0.09, 0.12, 0.72)
 	slope_style.set_corner_radius_all(5)

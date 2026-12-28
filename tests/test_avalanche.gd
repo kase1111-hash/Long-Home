@@ -416,6 +416,7 @@ func _check_live(terrain: Object) -> void:
 	var recent: Array = system.find_children("RecentAvalanche*", "", false, false)
 	_expect(recent.size() >= 1 and recent.size() <= system.RECENT_FIRST and not system._recent_places.is_empty(),
 		"a High day: the last day's avalanches lie on the mountain (%d, and %d more further down)" % [recent.size(), system._recent_places.size()])
+	_expect(system.to_save()["recent_places"] == system._recent_places, "those still to come are kept with a run that is put aside")
 	_expect(terrain.modified, "their debris changed the terrain")
 	_expect(not terrain.has_pending_meshes(), "and is drawn before the climber sets out")
 	_expect(_deepest_old_debris(terrain) > 0.3, "old debris lies on the slopes")

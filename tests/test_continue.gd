@@ -160,6 +160,9 @@ func _save_phase(saves: Node) -> void:
 	var mountain_expect := {}
 	_expect(is_instance_valid(avalanches) and avalanches.active and avalanches.field != null, "the day's snowpack is on the mountain")
 	if is_instance_valid(avalanches) and avalanches.active and avalanches.field != null:
+		# (the last day's avalanches that are laid on the mountain on the way would
+		# go on changing it while it is being measured here)
+		avalanches.finish_recent_avalanches()
 		var recents: int = avalanches._settled.size()
 		var flow: Object = null
 		var tries := 0
