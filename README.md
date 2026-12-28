@@ -516,7 +516,8 @@ what is on your feet against `tan(slope)` plus a little for every step's braking
   behind a boulder, not to climb a mountain.
 - **Falls** are judged on landing from the impact speed, cushioned by the surface. A hop is
   nothing, about 3 m is a hard landing, about 6 m breaks something, and a disabling injury ends
-  the run with a rescue.
+  the run with a rescue. On skis and board the slope counts: coming down along it is soft, coming
+  down on the flat or against a bank is not.
 
 ### Ground, trees and boulders
 
