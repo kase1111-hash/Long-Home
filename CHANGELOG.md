@@ -75,6 +75,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   broken leg the climb out goes at a crawl instead of taking minutes for every few metres.
 - Whoever turns back below the summit sees how far they have come down from there.
 - The map check in the pause menu tells the time to the minute, and the daylight left until sunset.
+- The turnaround time of a full route leaves you time to get to the summit on the long mountains too, and
+  the plan says so when a line is too long for one day.
 
 ### Added (after play-testing)
 
