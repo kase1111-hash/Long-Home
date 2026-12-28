@@ -158,7 +158,7 @@ RunContext:
 - `src/systems/terrain/terrain_chunk.gd` - Terrain cells
 - `src/systems/terrain/terrain_cell.gd` - Cell data
 - `src/systems/terrain/dem_loader.gd` - DEM file loading
-- `src/systems/terrain/slope_analyzer.gd` - Slope calculations
+- `src/systems/terrain/terrain_grid.gd` - Heights, slopes and surfaces of the whole mountain
 - `src/systems/terrain/surface_classifier.gd` - Surface type detection
 - `src/systems/terrain/topo_map_generator.gd` - Topo map rendering
 

@@ -210,16 +210,6 @@ static func is_same_line(line: PackedVector3Array, other: PackedVector3Array) ->
 	return share_near(line, other, SAME_WITHIN) >= SAME_SHARE
 
 
-## Can this path follow a line of the mountain's guidebook at all? (It may not be
-## drawn yet: a path that is too short for any line need not wait for it.)
-static func may_follow_a_line(path: PackedVector3Array, terrain: TerrainService) -> bool:
-	if terrain == null or path.size() < 2:
-		return false
-	# (No line is shorter than the straight way from the summit to base camp)
-	var straight := Vector2(terrain.goal_position.x - terrain.start_position.x, terrain.goal_position.z - terrain.start_position.z)
-	return _length_xz(path) >= SHARE_WALKED * straight.length()
-
-
 ## Fraction of the path (by length, sampled every few metres) within
 ## tolerance of the line (XZ)
 static func share_near(path: PackedVector3Array, line: PackedVector3Array, tolerance: float) -> float:

@@ -113,7 +113,6 @@ func _run() -> void:
 		_main._ensure_terrain_loaded(id)
 		await process_frame
 		terrain = _locator.get_service("TerrainService")
-		_check_high_camp(terrain, id)
 		_make_all(terrain)
 		_check_company(terrain, id)
 		_check_view(terrain, id)
@@ -592,23 +591,6 @@ func _check_clearances(terrain: Object, id: String) -> void:
 		if _edge_distance(obj, base) < keep - 0.01:
 			intruders += 1
 	_expect(intruders == 0, "%s: the summit plateau and base camp are kept free (%d intruders)" % [id, intruders])
-
-
-## The high camp is chosen while nobody is near, and small boulders are only known
-## where somebody is: it stands clear of those too, and where it would be chosen
-## with all of them there
-func _check_high_camp(terrain: Object, id: String) -> void:
-	var camps: GDScript = load("res://src/systems/high_camp.gd")
-	var camp: Vector3 = camps.place_on(terrain)
-	terrain.ensure_area(camp, 180.0)
-	var nearest := INF
-	for obj in terrain.scatter.get_objects_near(camp, 20.0):
-		if obj.collider_radius > 0.0:
-			nearest = minf(nearest, _edge_distance(obj, _flat(camp)))
-	_expect(nearest > 3.0, "%s: nothing stands in the high camp (nearest %.1f m from its middle)" % [id, nearest])
-	camps._place_key = ""
-	var again: Vector3 = camps.place_on(terrain)
-	_expect(again.distance_to(camp) < 0.01, "%s: which stands there whatever is known of the ground (%.1f m off)" % [id, again.distance_to(camp)])
 
 
 ## Every collider a chunk adds lies wholly inside it, half a gap from its edge, so

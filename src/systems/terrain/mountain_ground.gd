@@ -99,10 +99,6 @@ func index_at(p: Vector2) -> int:
 	return z * width + x
 
 
-func point_of(index: int) -> Vector2:
-	return corner + Vector2(index % width, index / width) * cell
-
-
 ## Nearest sample of one of the arrays to a point (0 beyond the edge)
 func sample(values: PackedFloat32Array, p: Vector2) -> float:
 	var x := roundi((p.x - corner.x) / cell)

@@ -89,8 +89,7 @@ var fresh_serial: int = 0
 ## Corridor polyline from summit to base camp (world positions, procedural terrain only)
 var corridor: PackedVector3Array = PackedVector3Array()
 
-## Analysis tools
-var slope_analyzer: SlopeAnalyzer
+## Says what the ground is made of
 var surface_classifier: SurfaceClassifier
 
 ## DEM data loader
@@ -200,9 +199,6 @@ var _default_chunk_resolution: int = 0
 func _ready() -> void:
 	_default_chunk_size = chunk_size
 	_default_chunk_resolution = chunk_resolution
-	slope_analyzer = SlopeAnalyzer.new()
-	slope_analyzer.cell_size = chunk_size / chunk_resolution
-
 	surface_classifier = SurfaceClassifier.new()
 
 	dem_loader = DEMLoader.new()
@@ -340,7 +336,6 @@ func _take_over(_until: int) -> bool:
 	chunk_count = grid.squares
 	first_chunk = _loader.first_chunk
 	_chunk_origin = _loader.chunk_origin
-	slope_analyzer.cell_size = grid.cell_size
 	terrain_bounds_min = Vector3(grid.origin.x, grid.lowest, grid.origin.y)
 	terrain_bounds_max = Vector3(grid.origin.x + grid.extent().x, grid.highest, grid.origin.y + grid.extent().y)
 
@@ -478,13 +473,6 @@ func set_focus(position: Vector3, velocity: Vector3 = Vector3.ZERO) -> void:
 func ensure_area(position: Vector3, radius: float = 40.0) -> void:
 	if is_loaded():
 		_detail.ensure_area(position, radius)
-
-
-## The same for a place that is only looked at: the detail stays where the climber
-## is, and takes this one away again
-func look_closely(position: Vector3, radius: float) -> void:
-	if is_loaded():
-		_detail.make_area(position, radius, TerrainDetail.NEVER)
 
 
 ## Have the slopes, surfaces and cliff distances of a chunk exact now
@@ -1329,11 +1317,6 @@ func get_friction_at(world_pos: Vector3) -> float:
 # HAZARD QUERIES
 # =============================================================================
 
-## Check if position is near a cliff
-func is_near_cliff(world_pos: Vector3, threshold: float = 10.0) -> bool:
-	return has_terrain_at(world_pos) and get_cliff_distance(world_pos) < threshold
-
-
 ## Get distance to nearest cliff in metres. Cliffs further away than 50 m count
 ## as none: then it can be 1000
 func get_cliff_distance(world_pos: Vector3) -> float:
@@ -1350,14 +1333,6 @@ func get_cliff_direction(world_pos: Vector3) -> Vector3:
 	if cell == null:
 		return Vector3.ZERO
 	return cell.cliff_direction
-
-
-## Check if rope is required at position
-func requires_rope_at(world_pos: Vector3) -> bool:
-	var cell := get_cell_at(world_pos)
-	if cell == null:
-		return false
-	return cell.requires_rope
 
 
 ## Check if position is slideable
@@ -1497,15 +1472,6 @@ func find_footing(world_pos: Vector3, radius: float = 40.0) -> Vector3:
 ## Find cells matching a condition
 func find_cells(center: Vector3, radius: float, condition: Callable) -> Array[TerrainCell]:
 	return get_cells_in_radius(center, radius).filter(condition)
-
-
-# =============================================================================
-# SLIDE PATH ANALYSIS
-# =============================================================================
-
-## Predict where a slide from this position would end up
-func predict_slide_path(start_pos: Vector3, start_velocity: Vector3 = Vector3.ZERO) -> PackedVector3Array:
-	return slope_analyzer.predict_slide_path(start_pos, start_velocity, self)
 
 
 # =============================================================================

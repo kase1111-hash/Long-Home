@@ -806,14 +806,6 @@ func count_by_kind() -> Dictionary:
 	return counts
 
 
-## Number of colliders built
-func get_collider_count() -> int:
-	var count := 0
-	for chunk: ScatterChunk in _chunks.values():
-		count += chunk.collider_count
-	return count
-
-
 ## Where the trees at least min_size tall stand, on the whole mountain (map
 ## symbols, and what holds the snow on a slope)
 func get_tree_points(min_size: float = 0.0) -> PackedVector2Array:

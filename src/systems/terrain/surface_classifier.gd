@@ -445,34 +445,6 @@ func advance_time(hours: float) -> void:
 # SURFACE PROPERTIES
 # =============================================================================
 
-## Get friction coefficient for surface type
-func get_friction(surface: GameEnums.SurfaceType) -> float:
-	return GameEnums.get_surface_friction(surface)
-
-
-## Get firmness for surface type (0 = very soft, 1 = rock hard)
-func get_firmness(surface: GameEnums.SurfaceType) -> float:
-	match surface:
-		GameEnums.SurfaceType.SNOW_POWDER:
-			return 0.2
-		GameEnums.SurfaceType.SNOW_SOFT:
-			return 0.4
-		GameEnums.SurfaceType.SNOW_FIRM:
-			return 0.7
-		GameEnums.SurfaceType.ICE:
-			return 0.95
-		GameEnums.SurfaceType.SCREE:
-			return 0.5
-		GameEnums.SurfaceType.ROCK_WET:
-			return 1.0
-		GameEnums.SurfaceType.ROCK_DRY:
-			return 1.0
-		GameEnums.SurfaceType.MIXED:
-			return 0.6
-		_:
-			return 0.5
-
-
 ## Check if surface allows sliding
 func allows_sliding(surface: GameEnums.SurfaceType) -> bool:
 	return surface in [
