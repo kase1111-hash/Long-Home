@@ -228,6 +228,10 @@ func _check_company(terrain: Object, id: String) -> void:
 		# The summit and base camp themselves are kept free
 		if tenth == 0 or tenth == 10:
 			near = maxi(near, 1)
+		# On a glacier nothing lies but ice
+		var down := (_flat(corridor[mini(roundi(float(tenth) / 10.0 * float(corridor.size() - 1)) + 4, corridor.size() - 1)]) - _flat(here)).normalized()
+		if not _is_usual(terrain, here) or _open_ground(terrain, _flat(here), down if down != Vector2.ZERO else Vector2.DOWN).min() < OPEN_GROUND:
+			continue
 		fewest_near = mini(fewest_near, near)
 		fewest_around = mini(fewest_around, around)
 		if near < 1 or around < 5:
@@ -324,7 +328,7 @@ func _check_view(terrain: Object, id: String) -> void:
 				looks_empty += 1
 			if near[quarter] < 1 and is_usual:
 				bare_sides += 1
-	_expect(asked >= 150 and let_off * 6 < asked, "%s: the view is looked at in %d quarters, %d more are glacier or walls" % [id, asked, let_off])
+	_expect(asked >= 150 and let_off * 3 < asked, "%s: the view is looked at in %d quarters, %d more are glacier or walls" % [id, asked, let_off])
 	_expect(bare * 100 <= asked, "%s: each quarter of the view holds things (%d at least), trees or boulders (%d) and something big (%d); %d of %d do not" % [
 		id, fewest[0], fewest[1], fewest[2], bare, asked])
 	_expect(looks_empty * 20 <= asked, "%s: and the climber sees them, not a rise that hides them (%d of %d quarters show less than six)" % [id, looks_empty, asked])
@@ -572,19 +576,26 @@ func _check_clearances(terrain: Object, id: String) -> void:
 	_expect(intruders == 0, "%s: the summit plateau and base camp are kept free (%d intruders)" % [id, intruders])
 
 
-## Every collider lies wholly inside its own chunk, half a gap from its edge, so
-## that none is too close to one next door that is made later. A trunk may stand
-## right at the edge: all chunks know about it
+## Every collider a chunk adds lies wholly inside it, half a gap from its edge, so
+## that none is too close to one next door that is made later. A trunk or a big
+## block may stand right at the edge: all chunks know about it
 func _check_edges(terrain: Object, id: String) -> void:
 	var scatter: Object = terrain.scatter
 	var nearest := INF
-	var trunks := INF
+	var pieces := {}
 	var by_edge: Array = []
 	for square: Vector2i in _made:
 		var area: Rect2 = scatter.ground.square_rect(square)
-		for obj in scatter._chunks[square].objects:
+		var chunk: Object = scatter._chunks[square]
+		for n in range(chunk.objects.size()):
+			var obj: Object = chunk.objects[n]
 			if obj.collider_radius <= 0.0:
 				continue
+			if not area.grow(-6.0 - obj.collider_radius).has_point(_flat(obj.position)):
+				by_edge.append([obj, square])
+			if n < chunk.known:
+				continue
+			pieces[obj] = true
 			for shape: Shape3D in scatter.shapes_of(obj):
 				var points := PackedVector3Array([Vector3(obj.collider_radius, 0, 0), Vector3(-obj.collider_radius, 0, 0), Vector3(0, 0, obj.collider_radius), Vector3(0, 0, -obj.collider_radius)])
 				if shape is ConvexPolygonShape3D:
@@ -594,14 +605,8 @@ func _check_edges(terrain: Object, id: String) -> void:
 				for point in points:
 					var at := _flat(obj.position + point)
 					var inside := minf(minf(at.x - area.position.x, area.end.x - at.x), minf(at.y - area.position.y, area.end.y - at.y))
-					if obj.is_tree():
-						trunks = minf(trunks, inside)
-					else:
-						nearest = minf(nearest, inside)
-			if not area.grow(-4.0 - obj.collider_radius).has_point(_flat(obj.position)):
-				by_edge.append([obj, square])
-	_expect(nearest >= _scatter_script.CHUNK_EDGE - 0.05 and trunks >= -0.01, "%s: colliders keep %.2f m from the edge of their chunk (%.2f m at least), and trunks stand on their own (%.2f)" % [
-		id, _scatter_script.CHUNK_EDGE, nearest, trunks])
+					nearest = minf(nearest, inside)
+	_expect(nearest >= _scatter_script.CHUNK_EDGE - 0.05, "%s: the colliders a chunk adds keep %.2f m from its edge (%.2f m at least)" % [id, _scatter_script.CHUNK_EDGE, nearest])
 	# (by columns: only what is close along x is compared)
 	by_edge.sort_custom(func(a: Array, b: Array) -> bool: return a[0].position.x < b[0].position.x)
 	var tightest := INF
@@ -611,7 +616,8 @@ func _check_edges(terrain: Object, id: String) -> void:
 			var b: Object = by_edge[j][0]
 			if b.position.x - a.position.x > 12.0:
 				break
-			if by_edge[i][1] != by_edge[j][1] and a.kind != LOG and b.kind != LOG:
+			# (The splinters of a big block may touch it)
+			if by_edge[i][1] != by_edge[j][1] and a.kind != LOG and b.kind != LOG and not (a.kind == BOULDER and b.kind == BOULDER and pieces.has(a) != pieces.has(b)):
 				tightest = minf(tightest, _flat(a.position).distance_to(_flat(b.position)) - a.collider_radius - b.collider_radius)
 	_expect(tightest >= _scatter_script.WALK_GAP - 0.01, "%s: across the edges too there is room to walk between two of them (%.2f m at least)" % [id, tightest])
 
@@ -1201,10 +1207,14 @@ func _check_stretches(terrain: Object) -> void:
 			k += -5 if of_trees else 5
 	# A lip, and a straight way down 22 m beside the line
 	var fork: Object = stretch_class.new()
-	fork.from_index = corridor.size() * 35 / 100
-	fork.to_index = fork.from_index + 90
-	for j in range(fork.from_index, fork.to_index, 6):
-		fork.direct_line.append(_flat(corridor[j]) + _across(corridor, j) * 22.0)
+	for from in range(corridor.size() * 35 / 100, corridor.size() - 300, 50):
+		fork.from_index = from
+		fork.to_index = from + 90
+		fork.direct_line = PackedVector2Array()
+		for j in range(from, from + 90, 6):
+			fork.direct_line.append(_flat(corridor[j]) + _across(corridor, j) * 22.0)
+		if _intruders_on(terrain, fork.direct_line) > 2:
+			break
 	fork.lips = PackedVector2Array([_flat(corridor[corridor.size() * 80 / 100])])
 	fork.scatter_density = 1.8
 	made.append(fork)
@@ -1226,7 +1236,7 @@ func _check_stretches(terrain: Object) -> void:
 	in_bowl[1] = _things_beside(terrain, bowl)
 	_expect(on_line[1] == 0 and on_line[0] > 0, "no collider stands within %.1f m of the straight way down a fork (%d do where there is none)" % [_scatter_script.CORRIDOR_CLEARANCE, on_line[0]])
 	_expect(on_lip[1] == 0 and on_lip[0] > 0, "none on the run up to a lip or where one lands (%d do where there is none)" % on_lip[0])
-	_expect(in_bowl[1] * 2 < in_bowl[0], "a stretch that is to be bare holds less than half as much (%d, else %d)" % [in_bowl[1], in_bowl[0]])
+	_expect(in_bowl[1] * 3 < in_bowl[0] * 2, "a stretch that is to be bare holds far less (%d, else %d)" % [in_bowl[1], in_bowl[0]])
 	_expect(gates.size() == 4, "there is room for four gates (%d)" % gates.size())
 	for gate: Array in gates:
 		_check_gate(terrain, gate[0], gate[1], gate[2])

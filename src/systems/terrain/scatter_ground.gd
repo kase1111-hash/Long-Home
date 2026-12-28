@@ -53,6 +53,9 @@ const CLIFF_RISE := 2.747
 
 const UNKNOWN := 255
 
+## (for what need not lie inside its chunk)
+const ANYWHERE := Rect2(-1.0e6, -1.0e6, 2.0e6, 2.0e6)
+
 
 ## A strip that is kept free of colliders: half its width across its axis, and
 ## how far it reaches along it before and behind its middle (metres)
@@ -532,7 +535,7 @@ func suits(p: Vector2, i: int, kind: int, size: float) -> bool:
 ## Set one thing on the ground if it may stand there: right ground, clear of all
 ## that is kept free, room among the others, and its collider inside the square
 ## of its own chunk with half a gap to spare: then nobody has to ask the chunk
-## next door. heap: whose pieces may touch one another (0 = none). It is entered
+## next door. (What is known to all chunks may lie ANYWHERE.) heap: whose pieces may touch one another (0 = none). It is entered
 ## in the last of the rooms. Null when refused.
 func make(kind: int, p: Vector2, size: float, rng: RandomNumberGenerator, rooms: Array[ScatterRoom], square: Rect2, heap: int = 0) -> TerrainScatter.ScatterObject:
 	if not square.has_point(p):

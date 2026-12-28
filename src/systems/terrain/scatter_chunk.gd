@@ -6,8 +6,8 @@ extends RefCounted
 ## colliders of all of them.
 ##
 ## It is made a little at a time (work) and asks nobody next door: the numbers it
-## draws depend on the mountain and the chunk alone, and its colliders lie inside
-## its own edges. So the same things come back after it was dropped, and in
+## draws depend on the mountain and the chunk alone, and the colliders it adds lie
+## inside its own edges. So the same things come back after it was dropped, and in
 ## whatever order the chunks are made.
 
 const Kind := TerrainScatter.Kind
@@ -333,7 +333,9 @@ func _put_litter(p: Vector2) -> void:
 	var spread := Vector2.from_angle(_rng.randf() * TAU) * _rng.randf_range(0.8, 2.8)
 	var across := spread.orthogonal() * _rng.randf_range(0.25, 0.8)
 	for n in range(_rng.randi_range(3, 9)):
-		var at := p + spread * (_rng.randf() - _rng.randf()) * 1.5 + across * (_rng.randf() - _rng.randf()) * 1.5
+		var at := p
+		if n > 0:
+			at += spread * (_rng.randf() - _rng.randf()) * 1.5 + across * (_rng.randf() - _rng.randf()) * 1.5
 		var pick := _rng.randf()
 		if grows and pick < 0.42:
 			_put(Kind.SHRUB, at, _rng.randf_range(0.35, 0.95))

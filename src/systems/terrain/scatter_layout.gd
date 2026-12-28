@@ -263,12 +263,12 @@ func _put_block(p: Vector2, size: float, rng: RandomNumberGenerator) -> bool:
 	return true
 
 
-## Set a big block down, wholly inside the chunk it lies in
+## Set a big block down. It may lie across the edge of its chunk: all of them know
+## where it is
 func _set_block(p: Vector2, size: float, rng: RandomNumberGenerator, heap: int) -> TerrainScatter.ScatterObject:
 	var square := ground.square_of(p)
-	p = _inside(p, square, size * 0.6 + TerrainScatter.CHUNK_EDGE)
 	var rooms: Array[ScatterRoom] = [room]
-	var block := ground.make(Kind.BOULDER, p, size, rng, rooms, ground.square_rect(square), heap)
+	var block := ground.make(Kind.BOULDER, p, size, rng, rooms, ScatterGround.ANYWHERE, heap)
 	if block != null:
 		_keep(block, square)
 	return block
@@ -348,7 +348,7 @@ func _place_seracs(square: Vector2i, rng: RandomNumberGenerator) -> void:
 				var p := corner + Vector2(rng.randf(), rng.randf()) * ground.node_step
 				var size := lerpf(1.3, 3.0, icefall) + lerpf(1.2, 4.0, icefall) * pow(rng.randf(), 1.7)
 				if ground.glacier.crevasses_near(p, size * widest + TerrainScatter.SERAC_CREVASSE_CLEARANCE).is_empty():
-					var tower := ground.make(Kind.SERAC, p, size, rng, rooms, area)
+					var tower := ground.make(Kind.SERAC, p, size, rng, rooms, ScatterGround.ANYWHERE)
 					if tower != null:
 						_keep(tower, square)
 			expected -= 1.0
