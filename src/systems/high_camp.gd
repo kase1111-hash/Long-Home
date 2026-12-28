@@ -207,25 +207,27 @@ func _ready() -> void:
 			highest = maxf(highest, ground - global_position.y)
 			lowest = minf(lowest, ground - global_position.y)
 
-	# A platform stamped in the snow, level whatever the slope does
+	# A platform stamped in the snow, level whatever the slope does: dug in on
+	# the side of the mountain, banked up on the other
+	var top := highest * 0.5 + 0.04
 	var platform := MeshInstance3D.new()
 	platform.name = "Platform"
 	var disc := CylinderMesh.new()
 	disc.top_radius = 2.2
-	disc.bottom_radius = 2.9
-	disc.height = highest - lowest + 0.5
-	disc.radial_segments = 20
+	disc.height = top - lowest + 0.3
+	disc.bottom_radius = disc.top_radius + disc.height * 1.4
+	disc.radial_segments = 28
 	disc.rings = 1
 	disc.material = DescentGoal.make_material(SNOW_COLOR, 0.95)
 	platform.mesh = disc
-	platform.position.y = highest - disc.height * 0.5 + 0.04
+	platform.position.y = top - disc.height * 0.5
 	add_child(platform)
 
 	var tent := DescentGoal.make_tent(2.6, 1.9, 1.35, TENT_COLOR)
-	tent.position.y = highest + 0.04
+	tent.position.y = top
 	add_child(tent)
 	var pack := DescentGoal.make_box(Vector3(0.42, 0.62, 0.34), PACK_COLOR)
-	pack.position = Vector3(1.35, highest + 0.33, -1.0)
+	pack.position = Vector3(1.35, top + 0.29, -1.0)
 	pack.rotation.y = 0.5
 	add_child(pack)
 	print("[HighCamp] At %s" % global_position)
