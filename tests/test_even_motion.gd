@@ -40,6 +40,9 @@ const EVEN := 0.1
 const STEADY := 0.2
 ## Metres a foot that stands flat may go in a second, and its ankle over the sole
 const STANDS := 0.02
+## ...and what a place 3000 m up can be off by itself: numbers there go in steps
+## of a quarter of a millimetre
+const GRAIN := 0.0003
 const ANKLE := 0.105
 
 ## Looks at the picture when everything in it has been moved
@@ -169,7 +172,8 @@ func _check_feet() -> void:
 			if not before["flat"][side] or not now["flat"][side]:
 				continue
 			steps += 1
-			fastest = maxf(fastest, (now["feet"][side] as Vector3).distance_to(before["feet"][side]) / float(now["delta"]))
+			var went := (now["feet"][side] as Vector3).distance_to(before["feet"][side])
+			fastest = maxf(fastest, maxf(went - GRAIN, 0.0) / float(now["delta"]))
 			off_ground = maxf(off_ground, absf(float(now["over_ground"][side])))
 	_expect(steps > 10 and fastest < STANDS, "a foot that stands on the ground stays there (%.3f m/s at most, in %d pictures)" % [fastest, steps])
 	_expect(off_ground < 0.02, "and on it (%.0f mm off at most)" % (off_ground * 1000.0))
