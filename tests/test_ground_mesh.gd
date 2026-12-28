@@ -107,6 +107,7 @@ func _run() -> void:
 	_expect(_check_textures(_generator), "textures: checked to the end")
 	_expect(await _check_colliders(), "colliders: checked to the end")
 	_expect(_check_from_afar(), "ground from afar: checked to the end")
+	_expect(_check_closer_look(), "a closer look: checked to the end")
 	_expect(_check_fine_meshes(), "finest meshes: checked to the end")
 	_expect(_check_meeting(), "edges: checked to the end")
 	_expect(await _check_ride(), "ride: checked to the end")
@@ -435,6 +436,7 @@ func _check_from_afar() -> bool:
 	for size in range(1, tiles.size()):
 		var covered := 0
 		var level: int = size + 1
+		var looks: Array = _generator.LOOKS_FAR if level == 4 else _generator.LOOKS
 		var wrong := 0
 		var strangers := 0
 		var changed := 0
@@ -460,8 +462,8 @@ func _check_from_afar() -> bool:
 					var step := 1 << level
 					var middle: Vector2i = tile.area.position * _terrain.grid.chunk_resolution + Vector2i(gx, gz) * step
 					var found := false
-					for dz in [-step / 2, 0, step / 2]:
-						for dx in [-step / 2, 0, step / 2]:
+					for dz: int in looks:
+						for dx: int in looks:
 							found = found or _strongest(shares[_terrain.grid.surfaces[_vertex(middle + Vector2i(dx, dz))]]) == kind
 					strangers += 0 if found else 1
 					changed += 0 if kind == _strongest(shares[_terrain.grid.surfaces[_vertex(middle)]]) else 1
@@ -474,6 +476,45 @@ func _check_from_afar() -> bool:
 	for coords: Vector2i in _terrain.chunks:
 		early += int(_generator.has_detail(coords))
 	_expect(early > 0 and early < 30, "and finer ones only where one sets out (%d chunks)" % early)
+	return true
+
+
+## A place seen from afar has the same colours before and after somebody has looked
+## at it closely: they do not leap as the climber comes nearer
+func _check_closer_look() -> bool:
+	var area: Rect2i = _generator._tiles[3][Vector2i(0, 3)].area
+	var tiles := []
+	for size in range(1, 4):
+		for tile: Object in _generator._tiles[size].values():
+			if area.encloses(tile.area):
+				tiles.append(tile)
+	var first_reading: PackedByteArray = _terrain.grid.surfaces.duplicate()
+	var around := area.grow(1)
+	for z in range(around.position.y, around.end.y):
+		for x in range(around.position.x, around.end.x):
+			if _terrain.chunks.has(_terrain.first_chunk + Vector2i(x, z)):
+				_terrain.ensure_analysed(_terrain.first_chunk + Vector2i(x, z))
+	var learned := 0
+	for i in range(first_reading.size()):
+		learned += int(first_reading[i] != _terrain.grid.surfaces[i])
+	_expect(learned > 10000, "looked at closely, the ground is another one in many places (%d vertices)" % learned)
+	var leaps := {}
+	var vertices := {}
+	for tile: Object in tiles:
+		var before: PackedColorArray = tile.meshes[tile.level].surface_get_arrays(0)[Mesh.ARRAY_COLOR]
+		var sheet: Object = _generator._new_sheet(tile, tile.level)
+		_generator._add_rows(sheet, NEVER)
+		for i in range((sheet.columns + 1) * (sheet.rows + 1)):
+			var a := _parts(before[i])
+			var b := _parts(sheet.shares[i])
+			var most := 0.0
+			for k in range(a.size()):
+				most = maxf(most, absf(a[k] - b[k]))
+			leaps[tile.level] = leaps.get(tile.level, 0) + int(most > 0.3)
+			vertices[tile.level] = vertices.get(tile.level, 0) + 1
+	for level: int in leaps:
+		_expect(leaps[level] < 0.02 * vertices[level], "with a vertex every %d m its colours are the same from afar (%d of %d leap)" % [2 << level, leaps[level], vertices[level]])
+	_expect(leaps.size() == 3, "at all three distances")
 	return true
 
 

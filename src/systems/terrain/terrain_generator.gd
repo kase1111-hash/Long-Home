@@ -64,6 +64,14 @@ const LOD_DISTANCES := {
 ## every 32 m, where an edge crosses a cliff
 const SKIRTS: Array[float] = [16.0, 16.0, 28.0, 48.0, 48.0]
 
+## Where a vertex seen from afar (CHUNK_LEVEL and coarser) looks for what the ground
+## round it is made of: so many vertices of the grid to either side, 8 m apart, all
+## that lie in the square it stands for. They are the middles of the nodes of
+## TerrainOverview, where the first reading of a mountain looks too: so a place has
+## the same colours before and after it is known exactly
+const LOOKS: Array[int] = [-2, 2]
+const LOOKS_FAR: Array[int] = [-6, -2, 2, 6]
+
 ## The ground is drawn after everything that stands on it (Material.
 ## render_priority): each of its pixels costs more than any other, so those that
 ## a tree, a boulder or the climber hides are not to be worked out at all
@@ -1032,6 +1040,7 @@ func _add_rows(sheet: Sheet, until: int) -> bool:
 	# In vertices of the grid: from one of the mesh to the next, and half of that
 	var step := 1 << sheet.level
 	var half := step >> 1
+	var looks := LOOKS_FAR if sheet.level > CHUNK_LEVEL + 1 else LOOKS
 	var spacing := _grid.cell_size * step
 	var inv_2s := 1.0 / (2.0 * spacing)
 	var area := Rect2i(sheet.tile.area.position * _grid.chunk_resolution, sheet.tile.area.size * _grid.chunk_resolution)
@@ -1057,12 +1066,11 @@ func _add_rows(sheet: Sheet, until: int) -> bool:
 				shares[at] = share_of[kind]
 				traits[at] = traits_below[kind] if height < snow_line else traits_of[kind]
 				at += 1
-		else:
+		elif sheet.level < CHUNK_LEVEL:
 			# A coarse vertex stands for the ground round it, so it takes the mean
 			# of what lies there, half a step away to all sides
 			var kinds_north: PackedByteArray = _along(_grid.surfaces, area, from, z - half, length)
 			var kinds_south: PackedByteArray = _along(_grid.surfaces, area, from, z + half, length)
-			var with_corners := sheet.level > CHUNK_LEVEL
 			var x := step
 			for gx in range(count):
 				var height := here[x]
@@ -1073,11 +1081,32 @@ func _add_rows(sheet: Sheet, until: int) -> bool:
 				var kind := kinds[x]
 				traits[at] = traits_below[kind] if height < snow_line else traits_of[kind]
 				var beside := share_of[kinds[x - half]] + share_of[kinds[x + half]] + share_of[kinds_north[x]] + share_of[kinds_south[x]]
-				if with_corners:
-					var corners := share_of[kinds_north[x - half]] + share_of[kinds_north[x + half]] + share_of[kinds_south[x - half]] + share_of[kinds_south[x + half]]
-					shares[at] = share_of[kind] * 0.25 + beside * 0.125 + corners * 0.0625
-				else:
-					shares[at] = share_of[kind] * 0.4 + beside * 0.15
+				shares[at] = share_of[kind] * 0.4 + beside * 0.15
+				at += 1
+				x += step
+		else:
+			# From afar it takes the mean of fewer places (LOOKS)
+			var rows: Array[PackedByteArray] = []
+			for beside in looks:
+				rows.append(_along(_grid.surfaces, area, from, z + beside, length))
+			var part := 1.0 / (looks.size() * looks.size())
+			var x := step
+			for gx in range(count):
+				var height := here[x]
+				vertices[at] = Vector3(gx * spacing, height, gz * spacing)
+				var dx := (here[x + step] - here[x - step]) * inv_2s
+				var dz := (south[x] - north[x]) * inv_2s
+				normals[at] = Vector3(-dx, 1.0, -dz).normalized()
+				var state_of := traits_below if height < snow_line else traits_of
+				var share := Color(0.0, 0.0, 0.0, 0.0)
+				var state := Vector2.ZERO
+				for row in rows:
+					for beside in looks:
+						var kind := row[x + beside]
+						share += share_of[kind]
+						state += state_of[kind]
+				shares[at] = share * part
+				traits[at] = state * part
 				at += 1
 				x += step
 		sheet.next_row += 1
