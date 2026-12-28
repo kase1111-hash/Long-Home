@@ -68,7 +68,7 @@ class MountainData:
 	## total_descent, see get_built_descent)
 	var built_descent: float = 0.0
 	## Metres of line from the summit to base camp as built, seen from above
-	## (TerrainService prints it when it lays the line; tests/test_long_walk.gd
+	## (TerrainService prints it when it lays the line; tests/test_stretches.gd
 	## holds the two together. 0: PLAIN_LINE_PER_METRE)
 	var built_line: float = 0.0
 	## What the way down is made of, from the summit to base camp (see

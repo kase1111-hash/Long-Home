@@ -741,6 +741,10 @@ func _test_run_timer_rules() -> void:
 		"a later run is told how its split compares, and when a stretch was its fastest (%s)" % timer.format_delta(later_splits[0].comparison if later_splits.size() == 1 else 0.0))
 	_expect(is_equal_approx(timer.get_personal_best(peak, false), 500.0) and is_equal_approx(float(timer.get_pb_splits(peak, false)[0]["time"]), 260.0),
 		"a faster split in a slower run does not change the best run")
+	finish.call(510.0, "CLEAN_RETURN", false, 90.0, 3)
+	var brought_over: Array = timer.get_current_splits()
+	_expect(brought_over.size() == 1 and not brought_over[0].has_comparison and not brought_over[0].is_gold,
+		"a run begun on the old map got to its marks another way: nothing is compared, and nothing is its fastest")
 	var twice: Object = context_script.create_new_run(peak, conditions_script.create_moderate())
 	timer._on_run_started(twice)
 	timer.elapsed_time = 100.0

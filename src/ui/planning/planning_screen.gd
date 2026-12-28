@@ -826,7 +826,10 @@ func _logbook_text() -> String:
 	var route_name: String = last.get("route", "")
 	if route_name.is_empty():
 		route_name = "own line"
-	return "Logbook: best %d pts · last %s, %s, %d pts%s" % [best, route_name, last.get("grade", "?"), int(last.get("total", 0)),
+	var best_text := "best %d pts" % best
+	if best <= 0 and last.get("old_map", false):
+		best_text = "no score on this map yet"
+	return "Logbook: %s · last %s, %s, %d pts%s" % [best_text, route_name, last.get("grade", "?"), int(last.get("total", 0)),
 		" (old map)" if last.get("old_map", false) else ""]
 
 

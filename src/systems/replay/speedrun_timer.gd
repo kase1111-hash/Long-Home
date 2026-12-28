@@ -164,6 +164,9 @@ var mountain_id: String = ""
 ## The run being timed is a full route (high camp, summit, base camp)
 var full_route: bool = false
 
+## The run being timed began on this ground, so the best run came the same way
+var on_its_own_ground: bool = true
+
 ## The run still counts for its category (see _invalidate_run)
 var is_valid: bool = true
 var invalidation_reason: String = ""
@@ -352,7 +355,7 @@ func _make_split(split_id: String, time: float, previous_time: float) -> Split:
 			split.short_name = mark["short"]
 	split.time = time
 	split.segment_time = time - previous_time
-	var best := _get_pb_split(split_id)
+	var best := _get_pb_split(split_id) if on_its_own_ground else 0.0
 	if best > 0.0:
 		split.comparison = time - best
 		split.has_comparison = true
@@ -594,11 +597,12 @@ func _on_run_started(run_context: RunContext) -> void:
 	# clock, so it goes on from where it was (its splits start again)
 	reset_timer()
 	full_route = run_context != null and run_context.is_full_route()
+	on_its_own_ground = run_context == null or run_context.is_on_its_own_ground()
 	start_timer(category, mountain_id)
 	if run_context != null:
 		elapsed_time = run_context.real_time_elapsed
 		_take_splits_from(run_context)
-		if not run_context.is_on_its_own_ground():
+		if not on_its_own_ground:
 			_invalidate_run("Began on the old map")
 
 
