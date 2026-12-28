@@ -140,6 +140,7 @@ func _run() -> void:
 	_check_queries(terrain)
 	_check_map(terrain)
 	_check_lowered_ground(terrain)
+	_check_edit_cost(terrain)
 	await _check_collisions(terrain, mountains.back())
 	_finish("")
 
@@ -1685,6 +1686,65 @@ func _check_lowered_ground(terrain: Object) -> void:
 	_expect(_digest_now(terrain) == whole, "and is whole again after that")
 	_check_begun_ground(terrain)
 	_expect(_digest_now(terrain) == whole, "nor does the ground under a chunk that is being made leave anything behind")
+
+
+## An avalanche's ground is worked out over many frames, a square of it in each.
+## Bringing down what stands there must not cost more than the ground itself does,
+## in the thickest forest beside the route either. (Measured against the ground,
+## the check means the same on a slow machine)
+func _check_edit_cost(terrain: Object) -> void:
+	const TURNS := 5
+	var scatter: Object = terrain.scatter
+	var middle: Vector3 = terrain.corridor[100]
+	for k in range(100, terrain.corridor.size() - 100, 10):
+		if scatter.count_trees_near(terrain.corridor[k], 40.0, 2.0) > scatter.count_trees_near(middle, 40.0, 2.0):
+			middle = terrain.corridor[k]
+	for dz in range(-1, 2):
+		for dx in range(-1, 2):
+			_make(terrain, scatter.ground.square_of(_flat(middle)) + Vector2i(dx, dz))
+	var key: Vector2i = terrain.vertex_key(_flat(middle))
+	var deltas := {}
+	for z in range(-40, 40):
+		for x in range(-15, 15):
+			deltas[key + Vector2i(x, z)] = -1.1 - 0.4 * sin(x * 0.7)
+	var heard := PackedInt32Array([0])
+	var timed := func() -> void:
+		var started := Time.get_ticks_usec()
+		scatter._on_terrain_updated()
+		heard[0] = Time.get_ticks_usec() - started
+	terrain.terrain_updated.disconnect(scatter._on_terrain_updated)
+	terrain.terrain_updated.connect(timed)
+	var here := PackedInt32Array()
+	var elsewhere := PackedInt32Array()
+	for turn in range(TURNS):
+		terrain.apply_height_deltas(deltas, {}, {}, "Edit under trees", true)
+		var n := 0
+		while not terrain._pending_edits.is_empty():
+			heard[0] = -1
+			var started := Time.get_ticks_usec()
+			terrain._finish_an_edit()
+			var taken := Time.get_ticks_usec() - started
+			if heard[0] < 0:
+				continue
+			if turn == 0:
+				here.append(heard[0])
+				elsewhere.append(taken - heard[0])
+			else:
+				here[n] = mini(here[n], heard[0])
+				elsewhere[n] = mini(elsewhere[n], taken - heard[0])
+			n += 1
+		terrain.undo_changes()
+	terrain.terrain_updated.disconnect(timed)
+	terrain.terrain_updated.connect(scatter._on_terrain_updated)
+	var ours := 0
+	var ground := 0
+	var longest := 0
+	for n in range(here.size()):
+		ours += here[n]
+		ground += elsewhere[n]
+		longest = maxi(longest, here[n])
+	_expect(here.size() >= 12 and ours < 1.6 * ground, "what stands on ground that goes down costs little more than the ground (%d squares, %.1f ms beside %.1f ms, the longest %.1f ms)" % [
+		here.size(), ours / 1000.0, ground / 1000.0, longest / 1000.0])
 
 
 ## A big block goes down with the ground whether the detail of its chunk is not

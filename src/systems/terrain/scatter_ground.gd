@@ -443,6 +443,26 @@ func ground_at(p: Vector2) -> Vector3:
 	return Vector3(h11 - bx * (1.0 - fx) - bz * (1.0 - fz), bx / cell, bz / cell)
 
 
+## How far the ground has gone down since under a point, on the same triangle
+## (metres, 0 or less). now: the heights of all vertices as they are now
+func lowered_at(p: Vector2, now: PackedFloat32Array) -> float:
+	var fx := (p.x - origin.x) / cell
+	var fz := (p.y - origin.y) / cell
+	var x := clampi(int(fx), 0, width - 2)
+	var z := clampi(int(fz), 0, depth - 2)
+	fx -= float(x)
+	fz -= float(z)
+	var i := z * width + x
+	var ax := now[i + 1] - _heights[i + 1]
+	var az := now[i + width] - _heights[i + width]
+	if fx + fz <= 1.0:
+		var near := now[i] - _heights[i]
+		return minf(near + (ax - near) * fx + (az - near) * fz, 0.0)
+	i += width + 1
+	var far := now[i] - _heights[i]
+	return minf(far + (az - far) * (1.0 - fx) + (ax - far) * (1.0 - fz), 0.0)
+
+
 ## How long the route is (metres; 0 = none)
 func route_length() -> float:
 	return route_metres[route_metres.size() - 1] if route.size() > 1 else 0.0

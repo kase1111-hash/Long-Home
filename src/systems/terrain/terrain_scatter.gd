@@ -167,6 +167,10 @@ const SERAC_GAP := 3.0
 ## is open
 const TREELINES: Array[float] = [0.33, 0.39, 0.45, 0.51, 0.58]
 
+## What lies broad on the ground comes down with it so far out from its middle
+## (share of its footprint)
+const REACH_IN_GROUND := 0.7
+
 ## No tree's branches reach further out than this (metres)
 const MAX_BRANCHES := 5.0
 
@@ -282,9 +286,10 @@ var _chunks: Dictionary = {}
 ## Shapes for the colliders, by size: most objects share theirs
 var _shapes: Dictionary = {}
 
-## Nodes of the ground (ScatterGround) and chunks on which the ground is not as
-## it was
+## Chunks on which the ground is not as it was
 var _changed_squares: Dictionary = {}
+## The terrain service's key of the north-western vertex
+var _corner: Vector2i = Vector2i.ZERO
 
 ## What is left to do for a new mountain, and the time it has taken so far
 var _steps: Array[Callable] = []
@@ -364,6 +369,7 @@ func start_mountain() -> void:
 	ground.rings = rings
 	ground.read(service, _seed, warmth, lerpf(service.grid.lowest, service.grid.highest, treeline_fraction))
 	rings.begin(ground)
+	_corner = service.vertex_key(ground.origin)
 	room = ScatterRoom.new(ground.origin, ground.grid.extent(), ROOM_STEP)
 	forest = ScatterForest.new()
 	forest.begin(ground, room)
@@ -562,42 +568,51 @@ func shapes_of(obj: ScatterObject) -> Array[Shape3D]:
 func _on_terrain_updated() -> void:
 	if terrain_service == null or not terrain_service.modified or built_serial != terrain_service.load_serial or forest == null:
 		return
-	# What reaches into the ground that changed now stands there or next to it
+	const STEP := TerrainOverview.STEP
+	var wide := ground.nodes.x
 	var changed := {}
-	var corner := terrain_service.vertex_key(ground.origin)
 	for key in terrain_service.changed_vertices:
-		var vertex := key - corner
-		changed[vertex.y / TerrainOverview.STEP * ground.nodes.x + vertex.x / TerrainOverview.STEP] = true
+		changed[(key.y - _corner.y) / STEP * wide + (key.x - _corner.x) / STEP] = true
+	# What reaches into the ground that changed now stands there or next to it. (A
+	# tree has only its foot in it, on a triangle that ends at the next node)
 	var round_it := {}
+	var under_trees := {}
 	for node: int in changed:
 		for dz in range(-1, 2):
 			for dx in range(-1, 2):
-				round_it[node + dz * ground.nodes.x + dx] = true
-	var changes: Dictionary = terrain_service.get_changed_heights()
+				round_it[node + dz * wide + dx] = true
+				if dz < 1 and dx < 1:
+					under_trees[node + dz * wide + dx] = true
+	var area := terrain_service.changed_area.grow(ground.cell)
+	var now := terrain_service.grid.heights
 	var squares := {}
 	var moved := {}
 	for node: int in round_it:
-		if node < 0 or node >= ground.nodes.x * ground.nodes.y:
+		if node < 0 or node >= wide * ground.nodes.y:
 			continue
-		var middle := ground.origin + (Vector2(node % ground.nodes.x, node / ground.nodes.x) + Vector2(0.5, 0.5)) * ground.node_step
+		var middle := ground.origin + (Vector2(node % wide, node / wide) + Vector2(0.5, 0.5)) * ground.node_step
 		var square := ground.square_of(middle)
 		squares[square] = true
-		for tree in forest.at_node(node):
-			_lower_tree(tree, square, changes, moved)
+		if under_trees.has(node):
+			for tree in forest.at_node(node):
+				_lower_tree(tree, square, now, moved)
 	for square: Vector2i in squares:
 		_changed_squares[square] = true
 		var chunk: ScatterChunk = _chunks.get(square)
-		for obj: ScatterObject in _standing_on(square, chunk):
-			if round_it.has(ground.node_of(Vector2(obj.position.x, obj.position.z))):
-				_move_object(obj, square, chunk, obj.placed_height + _lowered_under(obj, changes), moved)
+		for obj: ScatterObject in _lying_on(square, chunk):
+			var place := Vector2(obj.position.x, obj.position.z)
+			if area.grow(obj.footprint * REACH_IN_GROUND).has_point(place) and round_it.has(ground.node_of(place)):
+				_move_object(obj, square, chunk, obj.placed_height + _lowered_under(obj, now), moved)
 	rings.touch(moved)
 
 
-## The big blocks of a chunk, and whatever is made of its detail so far
-func _standing_on(square: Vector2i, chunk: ScatterChunk) -> Array[ScatterObject]:
+## The big blocks of a chunk, and whatever is made of its detail so far but the
+## trees of the forest
+func _lying_on(square: Vector2i, chunk: ScatterChunk) -> Array[ScatterObject]:
 	var all: Array[ScatterObject] = []
 	if chunk != null:
-		all.append_array(chunk.objects)
+		var number := square.y * ground.grid.squares.x + square.x
+		all.append_array(chunk.objects.slice(forest.chunk_first[number + 1] - forest.chunk_first[number]))
 	# (one that has only just been begun does not have its blocks yet)
 	if chunk == null or chunk.known == 0:
 		all.append_array(layout.blocks.get(square, []))
@@ -611,10 +626,10 @@ func undo_changes() -> void:
 	var moved := {}
 	for tree: int in forest.get_lowered():
 		var place := forest.places[tree]
-		_lower_tree(tree, ground.square_of(Vector2(place.x, place.z)), {}, moved)
+		_lower_tree(tree, ground.square_of(Vector2(place.x, place.z)), ground.grid.heights, moved)
 	for square: Vector2i in _changed_squares:
 		var chunk: ScatterChunk = _chunks.get(square)
-		for obj: ScatterObject in _standing_on(square, chunk):
+		for obj: ScatterObject in _lying_on(square, chunk):
 			_move_object(obj, square, chunk, obj.placed_height, moved)
 	_changed_squares.clear()
 	rings.touch(moved)
@@ -626,19 +641,28 @@ func has_ground_changed(square: Vector2i) -> bool:
 
 ## Bring something new down to where the ground is by now
 func settle(obj: ScatterObject) -> void:
-	obj.position.y = obj.placed_height + _lowered_under(obj, terrain_service.get_changed_heights())
+	obj.position.y = obj.placed_height + _lowered_under(obj, terrain_service.grid.heights)
 
 
 ## moved: the sets of the rings in which something moves (Vector3i: number of the
 ## set, chunk)
-func _lower_tree(tree: int, square: Vector2i, changes: Dictionary, moved: Dictionary) -> void:
+func _lower_tree(tree: int, square: Vector2i, now: PackedFloat32Array, moved: Dictionary) -> void:
 	var place := forest.places[tree]
-	var by := _lowered_at(Vector2(place.x, place.z), changes)
+	var by := ground.lowered_at(Vector2(place.x, place.z), now)
 	if not forest.lower(tree, by):
 		return
 	var number := rings.set_number(forest.kind_of(tree), forest.variant_of(tree))
 	rings.move(square, Vector2i(number, forest.draw_places[tree]), true, forest.places[tree].y - place.y)
 	moved[Vector3i(number, square.x, square.y)] = true
+	# The object that stands for it near the climber (they come first in a chunk,
+	# in the forest's order)
+	var chunk: ScatterChunk = _chunks.get(square)
+	if chunk == null:
+		return
+	var n := tree - forest.chunk_first[square.y * ground.grid.squares.x + square.x]
+	if n < chunk.objects.size():
+		chunk.objects[n].position = forest.places[tree]
+		chunk.seat_collider(chunk.objects[n])
 
 
 func _move_object(obj: ScatterObject, square: Vector2i, chunk: ScatterChunk, height: float, moved: Dictionary) -> void:
@@ -649,43 +673,26 @@ func _move_object(obj: ScatterObject, square: Vector2i, chunk: ScatterChunk, hei
 	obj.position = place
 	if chunk != null:
 		chunk.seat_collider(obj)
-	# (Trees are drawn from the forest's own list)
 	if obj.draw_place.x >= 0:
-		rings.move(square, obj.draw_place, layout.is_block(obj, square) and ScatterRings.is_drawn_afar(obj), by)
+		rings.move(square, obj.draw_place, ScatterRings.is_drawn_afar(obj) and layout.is_block(obj, square), by)
 		moved[Vector3i(obj.draw_place.x, square.x, square.y)] = true
 
 
 ## How far the ground has gone down under an object (metres, 0 or less): under
-## the foot of a trunk, under the lowest edge of anything that lies broad
-func _lowered_under(obj: ScatterObject, changes: Dictionary) -> float:
+## the foot of a trunk, under the lowest edge of anything that lies broad. now:
+## the heights of the ground's vertices as they are now
+func _lowered_under(obj: ScatterObject, now: PackedFloat32Array) -> float:
 	var middle := Vector2(obj.position.x, obj.position.z)
-	var lowered := _lowered_at(middle, changes)
+	var lowered := ground.lowered_at(middle, now)
 	if obj.is_tree():
 		return lowered
-	var reach := obj.footprint * 0.7
+	var reach := obj.footprint * REACH_IN_GROUND
 	for side: Vector3 in [obj.basis.x, obj.basis.z]:
 		var out := Vector2(side.x, side.z) * reach
-		lowered = minf(lowered, minf(_lowered_at(middle + out, changes), _lowered_at(middle - out, changes)))
+		lowered = minf(lowered, minf(ground.lowered_at(middle + out, now), ground.lowered_at(middle - out, now)))
 		if obj.kind == Kind.LOG:
 			break
 	return lowered
-
-
-## The same for a point: on the triangle of the ground it lies on (see
-## ScatterGround.ground_at). changes: metres added by the terrain service's vertex
-## keys
-func _lowered_at(p: Vector2, changes: Dictionary) -> float:
-	var at := (p - ground.origin) / ground.cell
-	var corner := Vector2i(at.floor())
-	at -= Vector2(corner)
-	corner += terrain_service.vertex_key(ground.origin)
-	var along_x: float = changes.get(corner + Vector2i(1, 0), 0.0)
-	var along_z: float = changes.get(corner + Vector2i(0, 1), 0.0)
-	if at.x + at.y <= 1.0:
-		var near: float = changes.get(corner, 0.0)
-		return minf(near + (along_x - near) * at.x + (along_z - near) * at.y, 0.0)
-	var far: float = changes.get(corner + Vector2i.ONE, 0.0)
-	return minf(far + (along_z - far) * (1.0 - at.x) + (along_x - far) * (1.0 - at.y), 0.0)
 
 
 # =============================================================================
