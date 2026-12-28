@@ -411,7 +411,7 @@ void fragment() {
 			old_crack = 0.4 * line(gap_deep, 0.03, px / 1.4) * clamp(deep.g * 5.0 - 2.0, 0.0, 1.0);
 		}
 		vec3 ice_color = mix(vec3(0.27, 0.43, 0.50), vec3(0.50, 0.63, 0.67), smoothstep(0.32, 0.68, deep.r * 0.5 + middle.r * 0.5)) * (1.0 + 0.28 * plate.z);
-		ice_color = mix(ice_color, mix(vec3(0.50, 0.58, 0.62), vec3(0.80, 0.84, 0.86), smoothstep(0.2, 0.8, deep.b * 0.6 + fine.r * 0.4)), hangs * 0.9);
+		ice_color = mix(ice_color, mix(vec3(0.60, 0.64, 0.65), vec3(0.86, 0.88, 0.88), smoothstep(0.2, 0.8, deep.b * 0.6 + fine.r * 0.4)), hangs * 0.9);
 		// Old cracks inside, a few fresh ones through the face, trapped air
 		ice_color = mix(ice_color, vec3(0.62, 0.75, 0.80), old_crack);
 		ice_color = mix(ice_color, vec3(0.78, 0.84, 0.87), 0.8 * line(gap, 0.012, px / 3.1) * clamp((fine.g + 0.2 * plate.x) * 5.0 - 1.25, 0.0, 1.0));
