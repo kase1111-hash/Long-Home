@@ -180,7 +180,9 @@ decides the surfaces, so the look and the footing agree.
   next run.
 - **`TerrainDetail`** is the one place where fine work is started: 1.5 ms a frame on the move. It asks
   `TerrainGenerator` and `TerrainScatter` for a chunk with `detail_step(coords, budget)`, and
-  `drop_detail` takes it away. For a place far from the climber call `ensure_area(place, radius)`.
+  `drop_detail` takes it away. Before the climber is put far away call `ensure_area(place, radius)`;
+  who only wants to know what lies there calls `look_into_area`, which leaves the fine work where
+  the climber is.
 
 **How it is drawn.** `TerrainGenerator` makes the colliders of the whole mountain and tiles with a
 vertex every 8, 16 and 32 m at load (`mountain_step`); the 2 m and 4 m meshes of a chunk come and go. A
@@ -212,6 +214,11 @@ keeps the climber 3 m inside the map.
 - **Brightness in the browser.** Every step there is drawn by way of a copy, with a linear curve and
   `PictureQuality.EXPOSURE`, so that is where to tune it. `EnvironmentVisuals.TONEMAP_EXPOSURE`
   counts on the desktop.
+- **Light on rock and in the air.** `EnvironmentVisuals` tells the ground and the boulders how much
+  light the snow gives back (`snow_light`; `AO` cannot do it: Forward+ takes the darker of `AO` and
+  SSAO, so nothing above 1 counts there). Compare how bright two colours are with
+  `EnvironmentVisuals.light_in`. Snow, spray or dust that is unshaded or lights itself takes its colour
+  through `EnvironmentVisuals.dim`, or it glows in the dark.
 - **Ground shaders.** Each kind of ground has its own branch in `terrain_ground.gdshader`; read
   pictures there only with `textureLod` and a level worked out before the branch, let a detail fade
   to its mean before it is skipped, and use no loops. `TerrainGenerator._make_cell_maps` makes

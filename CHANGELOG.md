@@ -74,6 +74,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The high camp stands clear of boulders on every mountain, and its platform of snow goes down to the
   slope.
 - Snow at the foot of a cliff no longer reaches up the rock in white points.
+- Spray, falling flakes and the cloud of an avalanche no longer glow in the dark.
 - The replay's camera no longer gets stuck behind a snow bank that rises behind the climber.
 - In a run that was set aside, edges cut out of the snow are still snow when you come back.
 - Trees and boulders far from the climber go down with the ground too when an avalanche takes it.
