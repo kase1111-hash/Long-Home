@@ -658,7 +658,9 @@ func _on_terrain_loaded(_mountain_id: String) -> void:
 	var bounds_max := terrain_service.terrain_bounds_max
 	if not is_finite(bounds_min.y) or not is_finite(bounds_max.y):
 		return
-	horizon.build(terrain_service)
+	horizon.start(terrain_service)
+	if not BrowserHost.in_slices:
+		horizon.step(TerrainDetail.NEVER)
 	_cloud_altitude = bounds_max.y + CLOUD_ALTITUDE_ABOVE_SUMMIT
 	_request_refresh()
 

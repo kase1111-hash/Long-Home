@@ -116,9 +116,15 @@ func _run() -> void:
 	_press(KEY_M)
 	_expect(host.is_waiting() and _state() == "DESCENT", "Esc and the map do nothing during the wait")
 	_expect(not page.playing, "nor do frames count for the page's measurements")
+	await _until(func() -> bool: return root.disable_3d or not host.is_waiting(), 10.0)
+	_expect(root.disable_3d and Engine.max_physics_steps_per_frame == 1, "nothing of the world is drawn while it is set up, and no picture has to catch up with the last one")
 	root.propagate_notification(Node.NOTIFICATION_WM_WINDOW_FOCUS_OUT)
 	await _until(func() -> bool: return _main.player != null and not host.is_waiting(), 40.0)
 	_expect(_state() == "PAUSED" and _main.player != null, "a player who went away during the wait finds the descent paused")
+	_expect(not root.disable_3d and Engine.max_physics_steps_per_frame == 8, "with the world to see, and the game keeping its pace again")
+	var avalanches: Node = _locator.get_service("AvalancheSystem")
+	_expect(not avalanches.active or avalanches._first_left == 0, "the last day's avalanches that can be seen from the start lie there")
+	_expect(not (_locator.get_service("EnvironmentService") as Node).get_visuals().horizon.is_building(), "and the land all round is there")
 	root.propagate_notification(Node.NOTIFICATION_WM_WINDOW_FOCUS_IN)
 	_state_manager.toggle_pause()
 	await _wait(2)
@@ -137,8 +143,14 @@ func _run() -> void:
 	var lamps := (_main.get("world") as Node).find_children("*", "OmniLight3D", true, false).filter(func(one: OmniLight3D) -> bool: return one.visible)
 	var usual := root.msaa_3d
 	quality.watch_anyway = true
-	host.rehearse(_main.get("world"))
+	host._drawn_looks.clear()
+	var over: Array[bool] = [false]
+	var rehearse := func() -> void:
+		await host.rehearse(_main.get("world"))
+		over[0] = true
+	rehearse.call()
 	quality.watch_anyway = false
+	_expect(host._drawn_looks.is_empty(), "nothing new is drawn in the first picture but the sky")
 	_expect(not lamps.is_empty() and lamps.all(func(one: OmniLight3D) -> bool: return not one.visible), "the rehearsal draws without the lamps (%d)" % lamps.size())
 	var ahead: Array = _locator.get_service("AvalancheSystem").get_drawn_later()
 	var missing := ahead.filter(func(one: GeometryInstance3D) -> bool: return not _is_drawn_ahead(root.get_camera_3d(), one))
@@ -154,10 +166,19 @@ func _run() -> void:
 			not_ahead += 1
 	_expect(programs.size() >= 4 and not_ahead == 0, "and what stands and lies further down, trees, rock and their shadows (%d of %d missing)" % [not_ahead, programs.size()])
 	var drawn_in: Array[int] = []
-	for i in 16:
+	var brought: Array[int] = [0]
+	for i in 600:
+		if over[0]:
+			break
 		if root.msaa_3d not in drawn_in:
 			drawn_in.append(root.msaa_3d)
 		await _wait(1)
+		if host._drawn_looks.size() > brought[-1]:
+			brought.append(host._drawn_looks.size())
+	var most_at_once := 0
+	for i in range(1, brought.size()):
+		most_at_once = maxi(most_at_once, brought[i] - brought[i - 1])
+	_expect(over[0] and brought[1] == 1 and brought[-1] > 60 and most_at_once <= 32, "the looks of the world are brought in one by one, and more in a picture only as long as that is quick (%d, at most %d at once)" % [brought[-1], most_at_once])
 	_expect(lamps.all(func(one: OmniLight3D) -> bool: return one.visible), "and lights them again")
 	_expect(ahead.all(func(one: GeometryInstance3D) -> bool:
 		return host._kept_looks.any(func(look: Material) -> bool: return _is_same_look(look, host.look_of(one)))),

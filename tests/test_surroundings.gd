@@ -913,6 +913,16 @@ func _check_rebuilding(prints: Dictionary) -> bool:
 		_horizon.build(_terrain)
 		quickest = minf(quickest, _horizon.build_ms / ((before + _time_sums()) * 0.5) * SUMS_MS)
 	_expect(_fingerprint() == prints[MOUNTAINS[0]], "built five more times it is still the same")
+	# In a browser it is built a slice at a time while the note is up
+	_horizon._built_serial = -1
+	_horizon.start(_terrain)
+	_horizon.follow_rim(_terrain)
+	var is_waiting: bool = _horizon.is_building() and _horizon._build_usec == 0
+	var slices := 1
+	while not _horizon.step(0):
+		slices += 1
+	_expect(is_waiting and not _horizon.is_building(), "it can be begun and left until there is time")
+	_expect(slices > 100 and _fingerprint() == prints[MOUNTAINS[0]], "and built in %d slices it is the same" % slices)
 	_expect(quickest <= MOST_BUILD_MS, "it is built in at most %d ms (%d)" % [MOST_BUILD_MS, quickest])
 	return true
 
