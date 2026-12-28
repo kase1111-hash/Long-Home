@@ -15,7 +15,9 @@ extends SceneTree
 
 const MOUNTAIN := "knife_edge"
 const SPEED_UP := 4.0
-const SEARCH_RADIUS := 300.0
+## Looked for round a place so many metres down the line: the bowl
+const SEARCH_AT := 240
+const SEARCH_RADIUS := 60.0
 
 var board := false
 var _state_manager: Node = null
@@ -67,12 +69,12 @@ func _run() -> void:
 		return
 
 	# A long snow slope, steep enough to run, not steep enough to frighten, with
-	# nothing to run into down its fall line
+	# no rock down its fall line (trees and boulders do not count, see below)
 	var snow := [int(_enums.SurfaceType["SNOW_FIRM"]), int(_enums.SurfaceType["SNOW_SOFT"]), int(_enums.SurfaceType["SNOW_PACKED"])]
-	var cells: Array = terrain.find_cells(player.global_position, SEARCH_RADIUS,
+	var cells: Array = terrain.find_cells(terrain.corridor[SEARCH_AT], SEARCH_RADIUS,
 		func(cell: Object) -> bool:
 			return cell.slope_angle >= 22.0 and cell.slope_angle <= 30.0 \
-				and int(cell.surface_type) in snow and cell.distance_to_cliff > 80.0)
+				and int(cell.surface_type) in snow and cell.distance_to_cliff > 20.0)
 	var best: Object = null
 	for cell in cells:
 		var clear := true
@@ -83,13 +85,14 @@ func _run() -> void:
 		for step in range(1, 25):
 			at += below.slope_direction * 2.0
 			below = terrain.get_cell_at(at)
-			if below == null or _is_something_in_the_way(terrain, at):
+			if below == null:
 				clear = false
 				break
 			var aside: Vector3 = Vector3.UP.cross(below.slope_direction) * (2.0 + 0.6 * float(step))
 			for out: float in [-1.0, -0.5, 0.0, 0.5, 1.0]:
 				var ground: Object = terrain.get_cell_at(at + aside * out)
-				if ground == null or ground.slope_angle < 12.0 or ground.slope_angle > 33.0 or not int(ground.surface_type) in snow:
+				# (a drift in the snow is steeper in its lee, and level behind it)
+				if ground == null or ground.slope_angle < 8.0 or ground.slope_angle > 40.0 or not int(ground.surface_type) in snow:
 					clear = false
 			if not clear:
 				break
@@ -124,6 +127,9 @@ func _run() -> void:
 	if player.current_state != skiing:
 		_finish("")
 		return
+	# A tree beside the lane is not what this is about
+	for body in get_nodes_in_group("scatter_obstacle"):
+		player.add_collision_exception_with(body)
 	# What follows is a scripted run. Now and then an edge catches while skidding
 	# at speed (a roll in SkiPhysics._check_crash) and the run ends in a slide:
 	# keep that roll out of it. seed() above does not, see _steady_the_mountain()
@@ -177,15 +183,6 @@ func _run() -> void:
 	Engine.physics_ticks_per_second = 60
 	print("[%s] movement states: %s" % [_label, str(_states_seen)])
 	_finish("")
-
-
-## Does a tree or a boulder stand within reach of a place on the run? The run
-## is looked at every 2 m
-func _is_something_in_the_way(terrain: Object, at: Vector3) -> bool:
-	for obj in terrain.scatter.get_objects_near(at, 10.0):
-		if obj.collider_radius > 0.0 and obj.distance_to(Vector2(at.x, at.z)) < obj.collider_radius + 3.0:
-			return true
-	return false
 
 
 ## Steer with A/D until the skis point within tolerance of the fall line

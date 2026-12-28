@@ -25,7 +25,9 @@ extends SceneTree
 ## project classes are reached dynamically (see smoke_goal.gd).
 
 const MOUNTAIN := "knife_edge"
-const SEARCH_RADIUS := 200.0
+## A slope is looked for round a place so many metres down the line: the bowl
+const SEARCH_AT := 240
+const SEARCH_RADIUS := 60.0
 const PICTURES := 77
 ## Seconds each of them is watched for
 const WATCHED := 2.0
@@ -404,9 +406,9 @@ func _find_run() -> Object:
 		int(_enums.SurfaceType["SNOW_FIRM"]), int(_enums.SurfaceType["SNOW_SOFT"]),
 		int(_enums.SurfaceType["SNOW_PACKED"]),
 	]
-	var cells: Array = _terrain.find_cells(_player.global_position, SEARCH_RADIUS, func(cell: Object) -> bool:
+	var cells: Array = _terrain.find_cells(_terrain.corridor[SEARCH_AT], SEARCH_RADIUS, func(cell: Object) -> bool:
 		return cell.slope_angle >= 24.0 and cell.slope_angle <= 30.0 \
-			and int(cell.surface_type) in snow and cell.distance_to_cliff > 80.0)
+			and int(cell.surface_type) in snow and cell.distance_to_cliff > 20.0)
 	for cell in cells:
 		var at: Vector3 = cell.position
 		var below: Object = cell
