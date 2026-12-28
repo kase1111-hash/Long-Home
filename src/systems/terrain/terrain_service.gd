@@ -156,9 +156,6 @@ const NOWHERE := Rect2(1.0e6, 1.0e6, 0.0, 0.0)
 ## A saved change of height larger than this is not believed (metres)
 const MAX_RESTORED_DELTA := 200.0
 
-## Current mountain manifest (loaded from DEM files)
-var current_manifest: Dictionary = {}
-
 ## Result of the last procedural generation (null for DEM terrain)
 var procedural_result: ProceduralMountainGenerator.Result = null
 
@@ -351,7 +348,6 @@ func _take_over(_until: int) -> bool:
 	goal_position = _loader.goal_position
 	goal_radius = _loader.goal_radius
 	corridor = _loader.corridor
-	current_manifest = _loader.manifest
 	procedural_result = _loader.result
 	glacier = procedural_result.glacier if procedural_result != null else null
 	landforms = procedural_result.landforms if procedural_result != null else []
@@ -482,6 +478,13 @@ func set_focus(position: Vector3, velocity: Vector3 = Vector3.ZERO) -> void:
 func ensure_area(position: Vector3, radius: float = 40.0) -> void:
 	if is_loaded():
 		_detail.ensure_area(position, radius)
+
+
+## The same for a place that is only looked at: the detail stays where the climber
+## is, and takes this one away again
+func look_closely(position: Vector3, radius: float) -> void:
+	if is_loaded():
+		_detail.make_area(position, radius, TerrainDetail.NEVER)
 
 
 ## Have the slopes, surfaces and cliff distances of a chunk exact now
@@ -1168,11 +1171,6 @@ func get_grid_cell(coords: Vector2i, x: int, z: int) -> TerrainCell:
 # POSITION QUERIES
 # =============================================================================
 
-## Get all loaded chunks keyed by chunk coordinates (Vector2i -> TerrainChunk)
-func get_all_chunks() -> Dictionary:
-	return chunks
-
-
 ## The mountain seen from above (world xz)
 func get_ground_rect() -> Rect2:
 	return Rect2() if grid == null else Rect2(grid.origin, grid.extent())
@@ -1499,55 +1497,6 @@ func find_cells(center: Vector3, radius: float, condition: Callable) -> Array[Te
 ## Predict where a slide from this position would end up
 func predict_slide_path(start_pos: Vector3, start_velocity: Vector3 = Vector3.ZERO) -> PackedVector3Array:
 	return slope_analyzer.predict_slide_path(start_pos, start_velocity, self)
-
-
-## Check if a slide from here would be fatal
-func would_slide_be_fatal(start_pos: Vector3) -> bool:
-	var path := predict_slide_path(start_pos)
-
-	if path.is_empty():
-		return false
-
-	# Check if path ends at a cliff or terminal area
-	var end_pos := path[-1]
-	var end_cell := get_cell_at(end_pos)
-
-	if end_cell == null:
-		return true  # Off terrain = fatal
-
-	return end_cell.is_cliff or end_cell.distance_to_cliff < 5.0
-
-
-# =============================================================================
-# RAYCAST QUERIES
-# =============================================================================
-
-## Cast a ray along terrain and find intersections
-func raycast_terrain(origin: Vector3, direction: Vector3, max_distance: float = 100.0) -> Dictionary:
-	var result := {
-		"hit": false,
-		"position": Vector3.ZERO,
-		"normal": Vector3.UP,
-		"cell": null,
-		"distance": max_distance
-	}
-
-	var step_size := chunk_size / chunk_resolution * 0.5
-	var steps := int(max_distance / step_size)
-
-	for i in range(steps):
-		var pos := origin + direction * (i * step_size)
-		var terrain_height := get_height_at(pos)
-
-		if pos.y <= terrain_height:
-			result.hit = true
-			result.position = Vector3(pos.x, terrain_height, pos.z)
-			result.cell = get_cell_at(result.position)
-			result.normal = get_normal_at(result.position)
-			result.distance = i * step_size
-			break
-
-	return result
 
 
 # =============================================================================

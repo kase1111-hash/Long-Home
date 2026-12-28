@@ -106,7 +106,7 @@ tests/                  # Godot-native checks (check_scripts, smoke_goal, ui_tou
 
 ### 19 Major Systems
 
-1. **Terrain** - Five mountains built from lists of stretches, loaded in slices, detail near the climber; 11 surface types, 6 terrain zones by slope angle
+1. **Terrain** - Five mountains built from lists of stretches, loaded in slices, detail near the climber; 12 surface types, 6 terrain zones by slope angle
 2. **Sliding** - Slope-plane glissade physics, braking, physical self-arrest; control spectrum (CONTROLLED → MARGINAL → UNSTABLE → LOST)
 3. **Rope** - Anchor building/testing, doubled-rope rappels under brake-hand control, re-anchoring, rope pulls
 4. **Environment** - Day/night, 9 weather states, temperature with wind chill

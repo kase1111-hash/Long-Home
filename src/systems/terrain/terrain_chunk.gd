@@ -70,19 +70,10 @@ var ropes: PackedInt32Array = PackedInt32Array()
 var exits: PackedInt32Array = PackedInt32Array()
 var exit_rows: PackedInt32Array = PackedInt32Array()
 
-## Lowest and highest vertex (metres)
-var min_elevation: float:
-	get:
-		return _range().x
-var max_elevation: float:
-	get:
-		return _range().y
-
 ## Where the stage that is being worked on has come to
 var _row: int = 0
 var _field: CliffDistanceField = null
 var _window: Rect2i = Rect2i()
-var _lowest_and_highest: Vector2 = Vector2.INF
 
 
 func _init(coords: Vector2i, ground: TerrainGrid, square: Vector2i) -> void:
@@ -129,7 +120,6 @@ static func work_on(chunks: Dictionary, coords: Vector2i, wanted: int, classifie
 
 ## The ground has changed: what goes beyond a stage has to be worked out again
 func go_back_to(earlier: int) -> void:
-	_lowest_and_highest = Vector2.INF
 	if stage > earlier or (stage == earlier and _row > 0) or _field != null:
 		stage = mini(stage, earlier)
 		_field = null
@@ -393,7 +383,6 @@ func list_exits_near(to: Vector3, radius: float, into: Array[Vector4]) -> void:
 ## Heights have changed in part of the chunk (columns and rows of its own): work
 ## its shape out anew there. True when a cliff is there now or was.
 func read_shape_again(area: Rect2i) -> bool:
-	_lowest_and_highest = Vector2.INF
 	area = area.intersection(Rect2i(0, 0, resolution, resolution))
 	if stage < Stage.SHAPE or not area.has_area():
 		return false
@@ -435,17 +424,3 @@ func distance_from_above(world_pos: Vector3) -> float:
 		maxf(maxf(world_origin.x - world_pos.x, world_pos.x - world_origin.x - chunk_size), 0.0),
 		maxf(maxf(world_origin.z - world_pos.z, world_pos.z - world_origin.z - chunk_size), 0.0)
 	).length()
-
-
-## (asked for now and then only, so it is measured when it is asked for)
-func _range() -> Vector2:
-	if _lowest_and_highest == Vector2.INF:
-		var lowest := INF
-		var highest := -INF
-		for z in range(resolution):
-			var row := first_vertex + z * grid.width
-			for height in grid.heights.slice(row, row + resolution):
-				lowest = minf(lowest, height)
-				highest = maxf(highest, height)
-		_lowest_and_highest = Vector2(lowest, highest)
-	return _lowest_and_highest

@@ -73,6 +73,23 @@ static func place_on(terrain: TerrainService) -> Vector3:
 
 
 static func _look_for_it(terrain: TerrainService) -> Vector3:
+	var best := _best_place(terrain)
+	# (Small boulders are known only where the ground has its detail: where one turns
+	# up in the camp, the next best place is looked at)
+	while best != Vector3.INF:
+		terrain.look_closely(best, PAD_RADIUS)
+		if _is_free(terrain, best):
+			break
+		best = _best_place(terrain)
+	if best == Vector3.INF:
+		# Nowhere flat: on the line itself, where someone can stand
+		best = terrain.find_footing(point_below(terrain.corridor, LINE_BELOW_SUMMIT))
+	best.y = terrain.get_height_at(best)
+	return best
+
+
+## The best place there is, as far as is known (Vector3.INF: none)
+static func _best_place(terrain: TerrainService) -> Vector3:
 	var line := terrain.corridor
 	var best := Vector3.INF
 	var least := INF
@@ -98,10 +115,6 @@ static func _look_for_it(terrain: TerrainService) -> Vector3:
 				continue
 			least = cost + steepness
 			best = at
-	if best == Vector3.INF:
-		# Nowhere flat: on the line itself, where someone can stand
-		best = terrain.find_footing(point_below(line, LINE_BELOW_SUMMIT))
-	best.y = terrain.get_height_at(best)
 	return best
 
 

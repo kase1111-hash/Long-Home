@@ -212,6 +212,9 @@ func _ready() -> void:
 	ServiceLocator.register_service("AvalancheSystem", self)
 	_rng.randomize()
 	EventBus.descent_ready.connect(_on_descent_ready)
+	# (while the mountain of the next run is got ready, nothing slides on it that
+	# belongs to the last one)
+	EventBus.run_started.connect(func(_run: RunContext) -> void: active = false)
 	EventBus.run_ended.connect(_on_run_ended)
 	# After the climber's own physics step, so the snow places them last
 	process_physics_priority = 11

@@ -181,7 +181,7 @@ static func match_climb(path: PackedVector3Array, routes: Array[GuideRoute]) -> 
 	for route in routes:
 		var climb := GuideRoute.new()
 		climb.line = route.get_ascent_line()
-		if _length_xz(path) >= 0.5 * _length_xz(climb.line):
+		if _length_xz(path) >= SHARE_WALKED * _length_xz(climb.line):
 			climbs.append(climb)
 			whole.append(route)
 	var matched := match_route(path, climbs)

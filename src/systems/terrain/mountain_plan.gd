@@ -644,7 +644,6 @@ func _ease_bends() -> void:
 			line_v[i] = lerpf(line_v[i], eased[i], tight[i])
 
 
-
 ## How steep the line may be: gentle on the easier mountains, more in ramps and
 ## couloirs, nowhere so steep that one has to climb down
 func _set_caps(difficulty: int) -> void:

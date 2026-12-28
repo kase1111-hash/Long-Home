@@ -751,8 +751,7 @@ func _on_run_ended(run_context: RunContext, outcome: GameEnums.ResolutionType) -
 	if is_recording and _climber_is_out():
 		_record_frame()
 	stop_recording()
-	# Kept in memory for the replay. (It used to be written out as JSON at the
-	# end of every run, several megabytes that nothing ever read back.)
+	# (Kept in memory for the replay, and not written to disk)
 
 
 func _on_slide_started(entry_speed: float, slope_angle: float) -> void:

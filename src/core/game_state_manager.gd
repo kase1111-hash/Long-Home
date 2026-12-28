@@ -17,6 +17,10 @@ var previous_state: GameEnums.GameState = GameEnums.GameState.NONE
 ## Current run context (null when not in a run)
 var current_run: RunContext = null
 
+## The climber of this run is on the mountain (EventBus.descent_ready). Until then
+## the mountain is being got ready, and the run's clock stands still
+var is_under_way: bool = false
+
 ## Is the game paused
 var is_paused: bool = false
 
@@ -90,6 +94,7 @@ func _setup_valid_transitions() -> void:
 func _connect_signals() -> void:
 	# Connect to relevant EventBus signals
 	EventBus.fatal_event_completed.connect(_on_fatal_event_completed)
+	EventBus.descent_ready.connect(func() -> void: is_under_way = true)
 	EventBus.player_position_updated.connect(_on_player_position_updated)
 	EventBus.player_movement_changed.connect(_on_player_movement_changed)
 	EventBus.slide_started.connect(_on_slide_started)
@@ -166,7 +171,7 @@ func _update_travel_mode() -> void:
 func _process(delta: float) -> void:
 	if current_state != GameEnums.GameState.DESCENT or is_paused:
 		return
-	if not is_run_active():
+	if not is_run_active() or not is_under_way:
 		return
 	current_run.update_time(delta)
 
@@ -261,6 +266,7 @@ func start_run(mountain_id: String, conditions: StartConditions) -> RunContext:
 
 	current_run = RunContext.create_new_run(mountain_id, conditions)
 	current_run.start_elevation = 0.0  # Will be set by terrain system after spawn
+	is_under_way = false
 	_movement_state = GameEnums.PlayerMovementState.STANDING
 	_slide_control = GameEnums.SlideControlLevel.CONTROLLED
 
@@ -280,6 +286,7 @@ func resume_run(run: RunContext) -> RunContext:
 		push_warning("[GameStateManager] Abandoning existing run to resume another")
 		_abandon_run()
 	current_run = run
+	is_under_way = false
 	_movement_state = GameEnums.PlayerMovementState.STANDING
 	_slide_control = GameEnums.SlideControlLevel.CONTROLLED
 

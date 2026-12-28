@@ -10,7 +10,7 @@ extends RefCounted
 ## slid and what opened.
 ##
 ##   if not terrain.is_same_ground(saved_terrain):
-##       EventBus.diegetic_message.emit(OldGround.bring_over(run, world, terrain), 8.0)
+##       EventBus.diegetic_message.emit(OldGround.bring_over(run, world, terrain), 10.0)
 
 # =============================================================================
 # CONSTANTS

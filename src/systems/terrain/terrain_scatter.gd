@@ -240,7 +240,6 @@ class ScatterObject:
 		return point.distance_to(Geometry2D.get_closest_point_to_segment(point, centre - half, centre + half))
 
 
-
 # =============================================================================
 # STATE
 # =============================================================================
