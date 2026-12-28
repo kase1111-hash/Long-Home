@@ -70,7 +70,8 @@ func _run() -> void:
 
 	# A long snow slope, steep enough to run, not steep enough to frighten, with
 	# no rock down its fall line (trees and boulders do not count, see below)
-	var snow := [int(_enums.SurfaceType["SNOW_FIRM"]), int(_enums.SurfaceType["SNOW_SOFT"]), int(_enums.SurfaceType["SNOW_PACKED"])]
+	var snow := [int(_enums.SurfaceType["SNOW_FIRM"]), int(_enums.SurfaceType["SNOW_SOFT"]), int(_enums.SurfaceType["SNOW_PACKED"]),
+		int(_enums.SurfaceType["SNOW_POWDER"])]
 	var cells: Array = terrain.find_cells(terrain.corridor[SEARCH_AT], SEARCH_RADIUS,
 		func(cell: Object) -> bool:
 			return cell.slope_angle >= 22.0 and cell.slope_angle <= 30.0 \
