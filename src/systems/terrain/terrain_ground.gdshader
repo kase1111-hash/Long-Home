@@ -42,6 +42,8 @@ uniform float bed_height = 3.0;
 uniform vec2 bed_dip = vec2(0.12, 0.05);
 // 0 = nothing grows here, 1 = turf and lichen wherever they find a hold
 uniform float growth : hint_range(0.0, 1.0) = 0.0;
+// The light that comes back to bare rock from the snow round it (EnvironmentVisuals)
+uniform vec3 snow_light = vec3(0.096, 0.154, 0.303);
 // Where the prevailing wind blows to (xz, unit length)
 uniform vec2 wind_direction = vec2(1.0, 0.0);
 
@@ -242,6 +244,8 @@ void fragment() {
 	// to the snow itself comes what lies on the rock and between the stones
 	float snow_seen = snow;
 	float snow_lean = snow;
+	// How much is bare stone, or ice that hangs on it
+	float bare_stone = 0.0;
 
 	// ------------------------------------------------------------------ rock
 	if (rock > 0.0) {
@@ -266,7 +270,7 @@ void fragment() {
 
 		float tone = 0.4 * (bed_random.x + block.z + chip.z) + 0.35 * fine.r + 0.5 * middle.g - 0.025;
 		vec3 rock_color = mix(rock_dark.rgb, rock_light.rgb, clamp(tone, 0.0, 1.0)) * (0.84 + 0.1 * fine.b + 0.22 * grain.r);
-		vec3 rock_normal = face + block * 0.7 + chip * 0.6;
+		vec3 rock_normal = face + block * 0.7 + chip * 0.6 + (grain.gbr - 0.5) * 0.7;
 		if (growth > 0.01) {
 			rock_color = mix(rock_color, lichen_color.rgb, growth * 0.4 * clamp(fine.g * 6.6 - 4.0, 0.0, 1.0) * clamp(middle.r * 10.0 - 5.0, 0.0, 1.0));
 		}
@@ -279,12 +283,13 @@ void fragment() {
 			rock_color *= 1.0 - 0.65 * max(crack, joint);
 			rock_color *= 1.0 - 0.45 * wet;
 			// Snow lies in stripes on the ledges of a steep face, on top of every
-			// second course or so. Thickest right on the ledge, gone at the top of
-			// the course
+			// second course or so, much of it in one place and none in the next.
+			// Thickest right on the ledge, gone at the top of the course: the steeper
+			// the face, the sooner
 			float course = bed * 2.0;
 			float ledge = fract(course);
 			float edge = 1.0 / max(0.03, 2.0 * px / bed_height);
-			snow_line += by_number(floor(course)).z * 0.45 - ledge * 0.5 + block.y * 0.6 - 1.255;
+			snow_line += by_number(floor(course)).z + middle.g + block.y * 0.6 - ledge * mix(1.5, 0.5, clamp(level_ground * 1.8 - 0.35, 0.0, 1.0)) - 2.3;
 			covered = clamp(snow_line * edge, 0.0, 1.0) * clamp(ledge * edge, 0.0, 1.0) * clamp(level_ground * 5.0, 0.0, 1.0);
 		} else {
 			rock_color *= 1.0 - 0.65 * crack;
@@ -307,8 +312,12 @@ void fragment() {
 				crack *= 1.0 - turf;
 			}
 			crack *= 1.0 - grit;
-			// On flat rock the snow fills the hollows
-			covered = clamp((snow_line + 0.25 * crack - 1.12) / max(0.025, px * 0.5), 0.0, 1.0);
+			// On flat rock the snow fills the hollows, and slides off where it is steeper.
+			// (It fills the cracks first. One that is finer than a pixel has no more snow
+			// to show than it has room, or it would be a row of white dots)
+			snow_line -= 1.12 + 0.45 * fade(0.76, 0.92, level_ground);
+			float soft = max(0.025, px * 0.5);
+			covered = max(clamp(snow_line / soft, 0.0, 1.0), crack * clamp((snow_line + 0.25) / soft, 0.0, 1.0));
 		}
 
 		float shown = rock * (1.0 - covered);
@@ -317,6 +326,7 @@ void fragment() {
 		normal += rock_normal * (rock - 0.7 * (rock - shown));
 		rough += (0.88 - 0.53 * wet) * shown;
 		shine += (0.4 + 0.1 * wet) * rock;
+		bare_stone += shown;
 		snow_seen += (rock - shown) * lit;
 		snow_lean += 0.7 * (rock - shown);
 	}
@@ -372,14 +382,19 @@ void fragment() {
 		stone_color *= 1.0 - dark;
 		stone_color = mix(stone_color, soil_color.rgb, growth * 0.4 * is_gravel * clamp(fine.g * 6.6 - 3.0, 0.0, 1.0));
 		stone_color *= 1.0 - 0.4 * wet;
-		float hold = caught * 0.7 * is_gravel + 0.9 * fine.r + 0.6 * middle.b + 0.1 * grain.b - 1.24;
-		float dust = step(0.01, caught) * clamp(hold / max(0.025, px * 0.5), 0.0, 1.0);
+		// Snow stays between the stones sooner than on them. (Where a gap is finer
+		// than a pixel, only as much of it as there is gap, or it would be a row of
+		// white dots)
+		float hold = 0.9 * fine.r + 0.6 * middle.b + 0.1 * grain.b - 1.24;
+		float soft = max(0.025, px * 0.5);
+		float dust = step(0.01, caught) * mix(clamp(hold / soft, 0.0, 1.0), clamp((hold + 0.7 * caught) / soft, 0.0, 1.0), is_gravel);
 		float shown = scree * (1.0 - dust);
 		float lit = 1.0 - 0.4 * beside_snow * (1.0 - dust);
 		albedo += stone_color * (shown * lit);
 		normal += (mix(face, round_normal, 0.5) + tilt) * scree;
 		rough += 0.92 * scree;
 		shine += 0.35 * scree;
+		bare_stone += shown;
 		snow_seen += (scree - shown) * lit;
 	}
 
@@ -389,7 +404,10 @@ void fragment() {
 		vec3 to_eye = mat3(INV_VIEW_MATRIX) * VIEW;
 		vec2 sink = steep ? (sideways ? to_eye.zy : to_eye.xy) : to_eye.xz;
 		sink /= max(dot(to_eye, face), 0.35);
-		vec4 deep = noise(q - sink * 0.35 + 2.3, 11.0, level);
+		// Ice that hangs on a steep face has frozen as it ran down: in runnels, and
+		// white with the air in it. Level ice is clear and dark
+		float hangs = clamp(2.0 - 2.7 * level_ground, 0.0, 1.0);
+		vec4 deep = noise((q - sink * 0.35 + 2.3) * vec2(1.0, steep ? 0.25 : 1.0), 11.0, level);
 		float gap = 0.5;
 		vec3 plate = vec3(0.0);
 		float old_crack = 0.0;
@@ -403,14 +421,18 @@ void fragment() {
 			old_crack = 0.4 * line(gap_deep, 0.03, px / 1.4) * clamp(deep.g * 5.0 - 2.0, 0.0, 1.0);
 		}
 		vec3 ice_color = mix(vec3(0.27, 0.43, 0.50), vec3(0.50, 0.63, 0.67), smoothstep(0.32, 0.68, deep.r * 0.5 + middle.r * 0.5)) * (1.0 + 0.28 * plate.z);
-		// Old cracks inside, a few fresh ones through the face, trapped air
+		ice_color = mix(ice_color, mix(vec3(0.60, 0.64, 0.65), vec3(0.86, 0.88, 0.88), smoothstep(0.2, 0.8, deep.b * 0.6 + fine.r * 0.4)), hangs * 0.9);
+		// Old cracks inside, a few fresh ones through the face, trapped air. (The
+		// noise that bends the cracks makes them narrower in places: drawn a little
+		// wider than a pixel they do not break up into dots)
 		ice_color = mix(ice_color, vec3(0.62, 0.75, 0.80), old_crack);
-		ice_color = mix(ice_color, vec3(0.78, 0.84, 0.87), 0.8 * line(gap, 0.012, px / 3.1) * clamp((fine.g + 0.2 * plate.x) * 5.0 - 1.25, 0.0, 1.0));
+		ice_color = mix(ice_color, vec3(0.78, 0.84, 0.87), 0.8 * line(gap, 0.012, px / 1.8) * clamp((fine.g + 0.2 * plate.x) * 5.0 - 1.25, 0.0, 1.0));
 		ice_color = mix(ice_color, vec3(0.58, 0.72, 0.78), 0.55 * clamp(deep.a * 5.8 + fine.a * 2.5 - 5.0, 0.0, 1.0));
 		albedo += ice_color * ice;
 		normal += (mix(round_normal, face, 0.7) + plate * 0.16) * ice;
 		rough += (0.16 + 0.3 * grain.r) * ice;
 		shine += 0.5 * ice;
+		bare_stone += hangs * ice;
 	}
 
 	// ----------------------------------------------------------------- earth
@@ -503,8 +525,15 @@ void fragment() {
 		rough += snow_rough * snow_seen;
 	}
 
+	normal = normalize(normal);
 	ALBEDO = albedo;
-	NORMAL = normalize(mat3(VIEW_MATRIX) * normal);
+	NORMAL = mat3(VIEW_MATRIX) * normal;
+	// The light of the sky is the same from all sides (EnvironmentVisuals), so rock
+	// in the shade would be one flat dark tone. A wall has light back from the snow
+	// at its foot too, and more of it on one side of a facet than on the other
+	float to_one_side = 0.25 * dot(normal.xz, vec2(0.8, 0.6));
+	AO = 1.0 + bare_stone * min(to_one_side, 0.0);
+	EMISSION = albedo * snow_light * (bare_stone * (0.55 * (1.0 - max(normal.y, 0.0)) + max(to_one_side, 0.0)));
 	ROUGHNESS = rough;
 	SPECULAR = shine;
 }

@@ -302,6 +302,13 @@ func set_wind(strength: float, direction: Vector2) -> void:
 			(_materials[key] as ShaderMaterial).set_shader_parameter("wind_direction", direction)
 
 
+## The light that boulders have back from the snow round them (EnvironmentVisuals)
+func set_snow_light(light: Vector3) -> void:
+	for key: Vector2i in _materials:
+		if not _is_foliage(key.x):
+			(_materials[key] as ShaderMaterial).set_shader_parameter("snow_light", light)
+
+
 # =============================================================================
 # MESHES
 # =============================================================================

@@ -48,8 +48,13 @@ const RADIUS := 12.0
 const START_OFFSET := 6.0
 
 const TENT_COLOR := Color(0.95, 0.62, 0.12)
-const SNOW_COLOR := Color(0.93, 0.95, 0.98)
+## (As the snow of the ground is drawn, see terrain_ground.gdshader)
+const SNOW_COLOR := Color(0.8, 0.81, 0.82)
 const PACK_COLOR := Color(0.2, 0.3, 0.42)
+
+## The level part of the platform, and how high its bank may be at most (m)
+const PLATFORM_RADIUS := 2.2
+const MOST_BANK := 4.0
 
 ## The last place worked out, and for which mountain (as it was loaded)
 static var _place := Vector3.ZERO
@@ -77,8 +82,8 @@ static func place_on(terrain: TerrainService) -> Vector3:
 
 static func _look_for_it(terrain: TerrainService) -> Vector3:
 	var line := terrain.corridor
-	var best := Vector3.INF
-	var least := INF
+	var places: Array[Vector3] = []
+	var costs: PackedFloat32Array = PackedFloat32Array()
 	var walked := 0.0
 	var looked_at := -LOOK_STEP
 	for i in range(1, line.size()):
@@ -92,20 +97,23 @@ static func _look_for_it(terrain: TerrainService) -> Vector3:
 		var side := Vector3(-along.z, 0.0, along.x)
 		for step in range(-int(LOOK_ASIDE / LOOK_STEP), int(LOOK_ASIDE / LOOK_STEP) + 1):
 			var aside := step * LOOK_STEP
-			var cost := absf(walked - LINE_BELOW_SUMMIT) * COST_ALONG + absf(aside) * COST_ASIDE
-			if cost >= least:
-				continue
 			var at := line[i] + side * aside
 			var steepness := _slope_of_pad(terrain, at)
-			if steepness > MAX_SLOPE or cost + steepness >= least or not _is_free(terrain, at):
-				continue
-			least = cost + steepness
-			best = at
-	if best == Vector3.INF:
-		# Nowhere flat: on the line itself, where someone can stand
-		best = terrain.find_footing(point_below(line, LINE_BELOW_SUMMIT))
-	best.y = terrain.get_height_at(best)
-	return best
+			if steepness <= MAX_SLOPE:
+				places.append(at)
+				costs.append(steepness + absf(walked - LINE_BELOW_SUMMIT) * COST_ALONG + absf(aside) * COST_ASIDE)
+	# The best of them that is free
+	var order := range(places.size())
+	order.sort_custom(func(a: int, b: int) -> bool: return costs[a] < costs[b])
+	for i: int in order:
+		if _is_free(terrain, places[i]):
+			return _on_the_ground(terrain, places[i])
+	# Nowhere flat: on the line itself, where someone can stand
+	return _on_the_ground(terrain, terrain.find_footing(point_below(line, LINE_BELOW_SUMMIT)))
+
+
+static func _on_the_ground(terrain: TerrainService, at: Vector3) -> Vector3:
+	return Vector3(at.x, terrain.get_height_at(at), at.z)
 
 
 ## The steepest way across a camp's ground, over its whole width (degrees; more
@@ -195,23 +203,19 @@ static func share_climbed(run: RunContext, terrain: TerrainService) -> float:
 func _ready() -> void:
 	name = "HighCamp"
 	var terrain := ServiceLocator.get_service("TerrainService") as TerrainService
-	var highest := 0.0
-	var lowest := 0.0
-	if terrain != null:
-		for i in range(8):
-			var ground := terrain.get_height_at(global_position + Vector3.FORWARD.rotated(Vector3.UP, i * PI / 4.0) * 2.4)
-			highest = maxf(highest, ground - global_position.y)
-			lowest = minf(lowest, ground - global_position.y)
 
 	# A platform stamped in the snow, level whatever the slope does: dug in on
-	# the side of the mountain, banked up on the other
-	var top := highest * 0.5 + 0.04
+	# the side of the mountain, banked up on the other from where the slope is
+	var top := _ground_round(terrain, PLATFORM_RADIUS).y * 0.5 + 0.04
+	var bank := 0.3
+	while bank < MOST_BANK and _ground_round(terrain, PLATFORM_RADIUS + bank).x < top - bank:
+		bank += 0.1
 	var platform := MeshInstance3D.new()
 	platform.name = "Platform"
 	var disc := CylinderMesh.new()
-	disc.top_radius = 2.2
-	disc.height = top - lowest + 0.3
-	disc.bottom_radius = disc.top_radius + disc.height * 1.4
+	disc.top_radius = PLATFORM_RADIUS
+	disc.height = bank + 0.2
+	disc.bottom_radius = disc.top_radius + disc.height
 	disc.radial_segments = 28
 	disc.rings = 1
 	disc.material = DescentGoal.make_material(SNOW_COLOR, 0.95)
@@ -227,6 +231,17 @@ func _ready() -> void:
 	pack.rotation.y = 0.5
 	add_child(pack)
 	print("[HighCamp] At %s" % global_position)
+
+
+## The lowest and the highest ground so far from the middle of the camp on any
+## side, measured from the ground there
+func _ground_round(terrain: TerrainService, radius: float) -> Vector2:
+	var found := Vector2.ZERO
+	if terrain != null:
+		for i in range(12):
+			var ground := terrain.get_height_at(global_position + Vector3.FORWARD.rotated(Vector3.UP, i * PI / 6.0) * radius) - global_position.y
+			found = Vector2(minf(found.x, ground), maxf(found.y, ground))
+	return found
 
 
 ## Horizontal distance from a place to the middle of a camp

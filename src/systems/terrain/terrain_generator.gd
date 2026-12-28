@@ -109,6 +109,15 @@ const CAUGHT_BARE := 0.25
 const CAUGHT_MIXED := 0.9
 const CAUGHT_BY_SNOW := 0.6
 
+## Snow at the foot of a wall and on its rim looks like rock with snow on it, or it
+## would climb the wall in white triangles as high as a house, in the 2 m meshes and
+## in those of 4 m that take their place further off. It lies by a wall
+## where the ground goes up or down to one side by so much (metres per metre), and is
+## asked only where the ground is as steep as this over both sides (the same, squared)
+const BY_A_WALL := 1.4
+const MAY_BE_BY_A_WALL := 0.3
+const SNOW_BY_A_WALL := Color(0.9, 0.0, 0.0, 0.0)
+
 # =============================================================================
 # STATE
 # =============================================================================
@@ -330,6 +339,13 @@ func _dress_for_mountain(mountain_id: String) -> void:
 	# the ripples came from about there, a little differently on each mountain
 	var turn := float(absi(mountain_id.hash()) % 1000) / 1000.0 - 0.5
 	material.set_shader_parameter("wind_direction", Vector2.RIGHT.rotated(turn))
+
+
+## The light that rock has back from the snow round it (EnvironmentVisuals)
+func set_snow_light(light: Vector3) -> void:
+	var material := terrain_material as ShaderMaterial
+	if material != null and material.shader == GROUND_SHADER:
+		material.set_shader_parameter("snow_light", light)
 
 
 ## 0 on the cold giants, 1 on a mild mountain where turf reaches up to the snow
@@ -1064,6 +1080,10 @@ func _add_rows(sheet: Sheet, until: int) -> bool:
 				normals[at] = Vector3(-dx, 1.0, -dz).normalized()
 				var kind := kinds[x]
 				shares[at] = share_of[kind]
+				if kind <= SurfaceClassifier.SNOW_LAST and dx * dx + dz * dz > MAY_BE_BY_A_WALL:
+					var beside := maxf(maxf(absf(here[x - 1] - height), absf(here[x + 1] - height)), maxf(absf(north[x] - height), absf(south[x] - height)))
+					if beside > BY_A_WALL * spacing and not _stays_white(from + x, z):
+						shares[at] = SNOW_BY_A_WALL
 				traits[at] = traits_below[kind] if height < snow_line else traits_of[kind]
 				at += 1
 		elif sheet.level < CHUNK_LEVEL:
@@ -1082,6 +1102,10 @@ func _add_rows(sheet: Sheet, until: int) -> bool:
 				traits[at] = traits_below[kind] if height < snow_line else traits_of[kind]
 				var beside := share_of[kinds[x - half]] + share_of[kinds[x + half]] + share_of[kinds_north[x]] + share_of[kinds_south[x]]
 				shares[at] = share_of[kind] * 0.4 + beside * 0.15
+				if kind <= SurfaceClassifier.SNOW_LAST and dx * dx + dz * dz > MAY_BE_BY_A_WALL:
+					var most := maxf(maxf(absf(here[x - step] - height), absf(here[x + step] - height)), maxf(absf(north[x] - height), absf(south[x] - height)))
+					if most > BY_A_WALL * spacing and not _stays_white(from + x, z):
+						shares[at] = SNOW_BY_A_WALL
 				at += 1
 				x += step
 		else:
@@ -1113,6 +1137,16 @@ func _add_rows(sheet: Sheet, until: int) -> bool:
 		if Time.get_ticks_usec() >= until:
 			break
 	return sheet.next_row > sheet.rows
+
+
+## Whether snow at vertex (x, z) of the grid is to look like snow although it lies by
+## a wall: beside a crevasse, where an avalanche broke away or came to rest, and at
+## the rim of the mountain, where the land beyond goes on with the same ground
+func _stays_white(x: int, z: int) -> bool:
+	if x <= 0 or z <= 0 or x >= _grid.width - 1 or z >= _grid.depth - 1:
+		return true
+	var vertex := z * _grid.width + x
+	return terrain_service.surface_classifier.is_glacier(vertex) or _grid.cut_snow.has(vertex) or _grid.debris.has(vertex)
 
 
 ## So many samples of the grid in a row, from vertex (from, z) to the east. Off the

@@ -90,6 +90,8 @@ const LEAFY := Vector2(0.0, 1.0)
 ## Side of the shared noise picture (pixels)
 const GRAIN_SIZE := 128
 
+## The least share of its snow that a corner on the rim of a ledge keeps
+const RIM_SNOW := 0.15
 ## Tone of the darkest plate of rock in that picture (see _grain_texture). The
 ## rock shader reckons with the same number
 const PLATE_DARKEST := 0.4
@@ -990,14 +992,16 @@ static func _weather(block: Block, paint: RockPaint, breaks: int, depth: float, 
 
 ## Paint a block and add it to the shape
 static func _add_rock(shape: Shape, block: Block, paint: RockPaint) -> void:
-	# A corner on the rim of a ledge carries snow, whichever face it is drawn for
+	# A corner on the rim of a ledge carries snow, whichever face it is drawn for:
+	# one corner more, the next less, for the wind keeps the rim clear in places. A
+	# block that is white from rim to rim cannot be told from the snow behind it
 	var ledges := {}
 	for f in range(block.faces.size()):
 		var resting := smoothstep(0.35, 0.6, block.normals[f].y) * paint.snow
 		if resting <= 0.0:
 			continue
 		for corner in block.faces[f]:
-			ledges[corner] = maxf(float(ledges.get(corner, 0.0)), resting)
+			ledges[corner] = maxf(float(ledges.get(corner, 0.0)), resting * _snow_kept(corner))
 	var body := paint.rng.randf_range(0.6, 0.78)
 	for f in range(block.faces.size()):
 		var face := block.faces[f]
@@ -1023,6 +1027,13 @@ static func _add_rock(shape: Shape, block: Block, paint: RockPaint) -> void:
 			var shade := paint.rng.randf_range(0.93, 1.07)
 			shape.facet(face[i], face[next], middle, normal, _tone(colors[i], shade, colors[i].a), _tone(colors[next], shade, colors[next].a),
 				_rock_color(color * shade, middle, resting, fresh, paint))
+
+
+## The share of its snow that a corner on the rim of a ledge keeps, as good as
+## random and the same for one and the same corner
+static func _snow_kept(corner: Vector3) -> float:
+	var roll := sin(corner.x * 91.7 + corner.y * 57.3 + corner.z * 131.9) * 437.585
+	return lerpf(RIM_SNOW, 1.0, roll - floorf(roll))
 
 
 ## The colour of a corner: darker towards the ground, and deep in a crack
@@ -1418,9 +1429,10 @@ static func _grain_texture() -> ImageTexture:
 	var plate := PackedByteArray()
 	plate.resize(count)
 	for i in range(count):
-		# Thin lines between the plates
+		# Thin lines between the plates, here and there: round every plate they would
+		# make a wall of masonry
 		var line := clampi((24 - gaps[i]) * 16, 0, 255)
-		line = line * clampi((where[i] - 80) * 5, 0, 255) / 255
+		line = line * clampi((where[i] - 115) * 5, 0, 255) / 255
 		plate[i] = int(lerpf(PLATE_DARKEST * 255.0, 255.0, float(plates[i]) / 255.0)) * (255 - line) / 255
 		height[i] = clampi(tone[i] - line / 3, 0, 255)
 	var relief := Image.create_from_data(GRAIN_SIZE, GRAIN_SIZE, false, Image.FORMAT_L8, height)

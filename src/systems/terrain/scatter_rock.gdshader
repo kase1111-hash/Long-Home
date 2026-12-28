@@ -30,6 +30,10 @@ uniform float snow : hint_range(0.0, 1.0) = 0.5;
 uniform vec3 snow_color = vec3(0.86, 0.87, 0.89);
 uniform float roughness_value = 0.94;
 uniform float specular_value = 0.3;
+// The light that comes back from the snow round it (EnvironmentVisuals), and how
+// much of it the sides of a block catch
+uniform vec3 snow_light = vec3(0.096, 0.154, 0.303);
+uniform float catches = 1.3;
 // Light that comes through from behind, and a trace that is always there (ice)
 uniform vec3 translucence = vec3(0.0);
 uniform vec3 glow = vec3(0.0);
@@ -80,8 +84,9 @@ void vertex() {
 	// one read does what a projection from three sides would need three for
 	vec3 along = abs(NORMAL.y) > 0.98 ? normalize(cross(vec3(0.0, 0.0, 1.0), NORMAL)) : normalize(cross(vec3(0.0, 1.0, 0.0), NORMAL));
 	vec3 across = cross(NORMAL, along);
-	// Drawn out along the level, like the beds the rock was laid down in
-	grain_uv = vec2(dot(VERTEX, along) * 0.6, dot(VERTEX, across)) * size / grain_metres;
+	// Drawn out along the level, like the beds the rock was laid down in. (On a
+	// block as big as a house the plates are bigger too, or it looks like masonry)
+	grain_uv = vec2(dot(VERTEX, along) * 0.6, dot(VERTEX, across)) * size / max(grain_metres, 0.7 * size);
 	// Neither two faces nor two boulders of one mesh show the same piece of it
 	vec2 own = fract(origin.xz * vec2(0.137, 0.173) + origin.zx * 0.071);
 	grain_uv += NORMAL.xz * 0.7 + own;
@@ -142,15 +147,19 @@ void fragment() {
 		cover = smoothstep(0.0, 0.05, lying);
 		// The rock beside it is in its shade, and wet; its own edge is thin and grey
 		rock *= 1.0 - 0.3 * smoothstep(-0.15, 0.0, lying);
-		rock = mix(rock, snow_color * mix(0.8, 0.98, smoothstep(0.0, 0.2, lying)) * (0.93 + 0.12 * fine.b), cover);
+		rock = mix(rock, snow_color * mix(vec3(0.66, 0.72, 0.8), vec3(0.95), smoothstep(0.0, 0.25, lying)) * (0.93 + 0.12 * fine.b), cover);
 		// Snow lies smooth and rounds the block off
 		normal = mix(normal, NORMAL + up_view * 0.35 + uneven * 0.3, cover);
 	}
 
 	NORMAL = normalize(normal);
 	ALBEDO = rock;
+	// The light of the sky is the same from all sides (EnvironmentVisuals). What
+	// comes back from the ground makes the difference: walls have more of it than
+	// what lies open to the sky, or they would be black against the snow
+	vec3 from_below = snow_light * (catches * (1.0 - max(facing_up, 0.0)));
 	ROUGHNESS = mix(roughness_value, 0.92, cover);
 	SPECULAR = mix(specular_value, 0.25, cover);
 	BACKLIGHT = translucence * (1.0 - cover);
-	EMISSION = glow * (1.0 - cover) * (0.6 + 0.8 * coarse.b);
+	EMISSION = (rock * from_below + glow * (0.6 + 0.8 * coarse.b)) * (1.0 - cover);
 }

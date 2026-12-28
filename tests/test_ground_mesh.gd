@@ -547,6 +547,9 @@ func _check_fine_meshes() -> bool:
 	var off := 0.0
 	var seen := {}
 	var looked_at := 0
+	var by_a_wall := 0
+	var by_a_wall_further_off := 0
+	var white_further_off := 0
 	var types: PackedColorArray = _generator._type_shares
 	var snow_line: float = _terrain.surface_classifier.snow_line
 	for coords: Vector2i in _some_chunks():
@@ -558,6 +561,13 @@ func _check_fine_meshes() -> bool:
 		var shape := _shape(tile.area, level)
 		wrong += _wrong_heights(arrays, tile.area, level)
 		bad_aprons += _count_bad_aprons(arrays, shape, _generator.SKIRTS[level])
+		if level == 1:
+			var drawn: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+			for i in range((shape.x + 1) * (shape.y + 1)):
+				var at: Vector2i = tile.area.position * grid.chunk_resolution + 2 * Vector2i(i % (shape.x + 1), i / (shape.x + 1))
+				if grid.surfaces[_vertex(at)] <= _terrain.surface_classifier.SNOW_LAST and _is_by_a_wall(at, 2):
+					by_a_wall_further_off += 1
+					white_further_off += int(not _near(drawn[i], _generator.SNOW_BY_A_WALL))
 		if level == 0:
 			var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
 			var traits: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
@@ -566,9 +576,13 @@ func _check_fine_meshes() -> bool:
 				for x in range(shape.x + 1):
 					var i := z * (shape.x + 1) + x
 					# (At the last row and column that is the neighbour's ground)
-					var surface: int = grid.surfaces[_vertex(tile.area.position * grid.chunk_resolution + Vector2i(x, z))]
+					var at: Vector2i = tile.area.position * grid.chunk_resolution + Vector2i(x, z)
+					var surface: int = grid.surfaces[_vertex(at)]
 					seen[surface] = true
-					if not _near(colors[i], types[surface]):
+					if surface <= _terrain.surface_classifier.SNOW_LAST and _is_by_a_wall(at):
+						by_a_wall += 1
+						wrong_shares += int(not _near(colors[i], _generator.SNOW_BY_A_WALL))
+					elif not _near(colors[i], types[surface]):
 						wrong_shares += 1
 					if traits[i].distance_to(_generator.traits_of(surface, vertices[i].y < snow_line)) > NEARLY:
 						bad_traits += 1
@@ -582,9 +596,34 @@ func _check_fine_meshes() -> bool:
 	_expect(wrong == 0, "each vertex is where the grid has it (%d wrong)" % wrong)
 	_expect(off < 0.01, "and so is the ground between them (%.3f m off at worst)" % off)
 	_expect(wrong_shares == 0, "each vertex shows the ground of its place (%d wrong)" % wrong_shares)
+	_expect(by_a_wall > 0, "snow by a wall of rock looks like rock with snow on it, and does not climb the wall (%d places)" % by_a_wall)
+	_expect(by_a_wall_further_off > 0 and white_further_off == 0, "nor does it in the meshes that take over further off (%d of %d places do)" % [white_further_off, by_a_wall_further_off])
 	_expect(bad_traits == 0, "and carries the state it is in (%d wrong)" % bad_traits)
 	_expect(bad_aprons == 0, "the aprons look like the edge they hang from (%d wrong)" % bad_aprons)
 	return true
+
+
+## Whether the ground goes up or down steeply to one side of this vertex, off the
+## ice and inside the rim of the mountain, in a mesh with a vertex every `step`
+func _is_by_a_wall(at: Vector2i, step: int = 1) -> bool:
+	if at.x <= 0 or at.y <= 0 or at.x >= _terrain.grid.width - 1 or at.y >= _terrain.grid.depth - 1:
+		return false
+	var heights: PackedFloat32Array = _terrain.grid.heights
+	var cell: float = _terrain.grid.cell_size * step
+	var here := heights[_vertex(at)]
+	var rim := Vector2i(_terrain.grid.width - 1, _terrain.grid.depth - 1)
+	var beside := func(way: Vector2i) -> float:
+		return heights[_vertex((at + way * step).clamp(Vector2i.ZERO, rim))]
+	var west: float = beside.call(Vector2i.LEFT)
+	var east: float = beside.call(Vector2i.RIGHT)
+	var north: float = beside.call(Vector2i.UP)
+	var south: float = beside.call(Vector2i.DOWN)
+	var most := maxf(maxf(absf(west - here), absf(east - here)), maxf(absf(north - here), absf(south - here)))
+	return (
+		most > _generator.BY_A_WALL * cell
+		and Vector2(east - west, south - north).length_squared() > _generator.MAY_BE_BY_A_WALL * 4.0 * cell * cell
+		and not _terrain.surface_classifier.is_glacier(_vertex(at))
+	)
 
 
 ## Neighbours of one level share their edge: heights, normals and ground
@@ -1026,7 +1065,10 @@ func _check_undoing() -> bool:
 	var wrong := 0
 	var ground := _ground_round(middle, 40.0)
 	for vertex: int in ground:
-		if ground[vertex][1] != _strongest(_generator.shares_of(ground[vertex][0])):
+		var surface: int = ground[vertex][0]
+		var width: int = _terrain.grid.width
+		var by_a_wall: bool = surface <= _terrain.surface_classifier.SNOW_LAST and _is_by_a_wall(Vector2i(vertex % width, vertex / width))
+		if ground[vertex][1] != _strongest(_generator.SNOW_BY_A_WALL if by_a_wall else _generator.shares_of(surface)):
 			wrong += 1
 	_expect(ground.size() > 1000 and wrong == 0, "with the debris gone the ground looks like what it is (%d of %d vertices do not)" % [wrong, ground.size()])
 	_terrain.scatter.queue_free()
