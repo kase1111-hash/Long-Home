@@ -78,7 +78,7 @@ const DRIFT_LEAST_HEIGHT := 0.3
 ## Nothing lies nearer to a lip than this, nor on the ground one comes down on
 ## behind it (metres)
 const LIP_CLEAR := 16.0
-const LANDING := 34.0
+const LANDING := 40.0
 
 ## The landforms that the outcrops join
 var forms: Array[Landform]

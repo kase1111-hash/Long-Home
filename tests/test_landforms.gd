@@ -1130,7 +1130,8 @@ func _check_after_avalanche(terrain: Object, spot: Vector2, before: Dictionary, 
 			rock += 1
 			if _is_snow(cell.surface_type):
 				rock_wrong += 1
-		elif _is_snow(before[key]):
+		elif _is_snow(before[key]) and cell.rubble < terrain.surface_classifier.rubble_threshold:
+			# (where stones lie they show as soon as it is no longer too steep for them)
 			snow += 1
 			if cell.slope_angle > terrain.surface_classifier.rock_slope_threshold:
 				steep += 1
