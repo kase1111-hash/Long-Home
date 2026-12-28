@@ -120,7 +120,7 @@ var _seed: int = 0
 var _summit: Vector2 = Vector2.INF
 var _camp: Vector2 = Vector2.INF
 ## The direct ways down the forks, one after the other; where each begins; and
-## the nearest point for the nodes close to one
+## the first and the last point close to a node (for the nodes that have any)
 var _forks: PackedVector2Array = PackedVector2Array()
 var _fork_starts: PackedInt32Array = PackedInt32Array()
 var _node_fork: Dictionary = {}
@@ -287,8 +287,8 @@ func _enter(p: Vector2, number: int, reach: float, is_fork: bool) -> void:
 			if d > limit:
 				continue
 			if is_fork:
-				# (The points of a direct line are few: all of it is measured)
-				_node_fork[row + x] = true
+				var known: Vector2i = _node_fork.get(row + x, Vector2i(number, number))
+				_node_fork[row + x] = Vector2i(mini(known.x, number), maxi(known.y, number))
 				continue
 			d = sqrt(d) * node_step
 			if d < node_away[row + x]:
@@ -482,18 +482,33 @@ func route_place(metres: float) -> Transform2D:
 ## Metres from a point to the lines that are kept free, the route and the direct
 ## ways down its forks (INF where they are further off than need)
 func line_distance(p: Vector2, need: float) -> float:
+	return p.distance_to(nearest_on_lines(p, need))
+
+
+## The point of these lines that is nearest (Vector2.INF: none within need)
+func nearest_on_lines(p: Vector2, need: float) -> Vector2:
 	var node := node_of(p)
+	var nearest := Vector2.INF
 	var best := INF
 	if node_away[node] < need + NODE_REACH + float(ROUTE_STEP):
 		var k := node_route[node] - 1
 		var reach := ROUTE_STEP + int(NODE_REACH) + 5
 		for j in range(maxi(k - reach, 0), mini(k + reach, route.size() - 1)):
-			best = minf(best, p.distance_squared_to(Geometry2D.get_closest_point_to_segment(p, route[j], route[j + 1])))
+			var on := Geometry2D.get_closest_point_to_segment(p, route[j], route[j + 1])
+			var away := p.distance_squared_to(on)
+			if away < best:
+				best = away
+				nearest = on
 	if not _node_fork.is_empty() and _node_fork.has(node):
-		for j in range(_forks.size() - 1):
+		var part: Vector2i = _node_fork[node]
+		for j in range(maxi(part.x - 1, 0), mini(part.y + 1, _forks.size() - 1)):
 			if not _fork_starts.has(j + 1):
-				best = minf(best, p.distance_squared_to(Geometry2D.get_closest_point_to_segment(p, _forks[j], _forks[j + 1])))
-	return sqrt(best)
+				var on := Geometry2D.get_closest_point_to_segment(p, _forks[j], _forks[j + 1])
+				var away := p.distance_squared_to(on)
+				if away < best:
+					best = away
+					nearest = on
+	return nearest
 
 
 ## Clear of the lines, the lips, the gates, the summit, base camp and the edge of
@@ -555,8 +570,9 @@ func suits(p: Vector2, i: int, kind: int, size: float) -> bool:
 ## Set one thing on the ground if it may stand there: right ground, clear of all
 ## that is kept free, room among the others, and its collider inside the square
 ## of its own chunk with half a gap to spare: then nobody has to ask the chunk
-## next door. (What is known to all chunks may lie ANYWHERE.) heap: whose pieces may touch one another (0 = none). It is entered
-## in the last of the rooms. Null when refused.
+## next door. (What is known to all chunks may lie ANYWHERE.) heap: whose pieces
+## may touch one another (0 = none). It is entered in the last of the rooms.
+## Null when refused.
 func make(kind: int, p: Vector2, size: float, rng: RandomNumberGenerator, rooms: Array[ScatterRoom], square: Rect2, heap: int = 0) -> TerrainScatter.ScatterObject:
 	if not square.has_point(p):
 		return null
@@ -617,11 +633,19 @@ func make(kind: int, p: Vector2, size: float, rng: RandomNumberGenerator, rooms:
 		basis = basis * Basis(Vector3.RIGHT, rng.randf_range(-0.12, 0.12))
 	if collider_radius > 0.0 and size >= TerrainScatter.SHAPED_FROM:
 		# (a collider with the shape of its mesh reaches as far as that does)
+		var to_line := nearest_on_lines(p, TerrainScatter.CORRIDOR_CLEARANCE + size) - p
+		var free := to_line.length() - TerrainScatter.CORRIDOR_CLEARANCE
+		to_line = to_line.normalized() if free < size else Vector2.ZERO
+		var strips: Array = _node_strips.get(node_of(p), [])
 		for solid in rings.solids_of(kind, variant):
 			var area := (Transform3D(basis * (size + 0.05), Vector3.ZERO) * solid)
 			for corner in area:
-				if not square.grow(-TerrainScatter.CHUNK_EDGE).has_point(p + Vector2(corner.x, corner.z)):
+				var out := Vector2(corner.x, corner.z)
+				if out.dot(to_line) > free or not square.grow(-TerrainScatter.CHUNK_EDGE).has_point(p + out):
 					return null
+				for strip: Strip in strips:
+					if strip.touches(p + out, 0.0):
+						return null
 	var hollow := hollow_under(p, basis, ground.x, footprint * 0.8)
 	# A big one can bridge a dip its outermost edge does not reach
 	if size > 1.1:

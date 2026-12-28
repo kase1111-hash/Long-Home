@@ -531,12 +531,29 @@ func _edge_distance(obj: Object, p: Vector2) -> float:
 	return obj.distance_to(p) - (obj.collider_radius if obj.collider_radius > 0.0 else 0.0)
 
 
+## The outermost points of a collider, seen from above (for a log its two ends, for
+## a cylinder four points round it)
+func _corners_of(scatter: Object, obj: Object) -> PackedVector2Array:
+	var r: float = obj.collider_radius
+	var points := PackedVector3Array([Vector3(r, 0, 0), Vector3(-r, 0, 0), Vector3(0, 0, r), Vector3(0, 0, -r)])
+	var corners := PackedVector2Array()
+	for shape: Shape3D in scatter.shapes_of(obj):
+		if shape is ConvexPolygonShape3D:
+			points = Transform3D(obj.basis, Vector3.ZERO) * shape.points
+		elif shape is BoxShape3D:
+			points = Transform3D(obj.basis, Vector3.ZERO) * PackedVector3Array([shape.size * 0.5, -shape.size * 0.5])
+		for point in points:
+			corners.append(_flat(obj.position + point))
+	return corners
+
+
 func _check_clearances(terrain: Object, id: String) -> void:
 	var scatter: Object = terrain.scatter
 	var corridor: PackedVector3Array = terrain.corridor
 	var needed: float = _scatter_script.CORRIDOR_CLEARANCE
 	var solid := INF
 	var small := INF
+	var corners := {}
 	# The line itself, between its points too
 	for i in range(corridor.size() - 1):
 		var a := _flat(corridor[i])
@@ -548,6 +565,12 @@ func _check_clearances(terrain: Object, id: String) -> void:
 				var half: Vector2 = _flat(obj.basis.x) * obj.size * 0.5
 				var ends := Geometry2D.get_closest_points_between_segments(_flat(obj.position) - half, _flat(obj.position) + half, a, b)
 				gap = ends[0].distance_to(ends[1]) - obj.collider_radius
+			elif obj.is_shaped() and gap < needed + obj.size:
+				# (one in the shape of its mesh reaches further on some sides)
+				if not corners.has(obj):
+					corners[obj] = _corners_of(scatter, obj)
+				for corner: Vector2 in corners[obj]:
+					gap = minf(gap, corner.distance_to(Geometry2D.get_closest_point_to_segment(corner, a, b)))
 			if obj.collider_radius > 0.0:
 				solid = minf(solid, gap)
 			else:
@@ -590,16 +613,9 @@ func _check_edges(terrain: Object, id: String) -> void:
 			if n < chunk.known:
 				continue
 			pieces[obj] = true
-			for shape: Shape3D in scatter.shapes_of(obj):
-				var points := PackedVector3Array([Vector3(obj.collider_radius, 0, 0), Vector3(-obj.collider_radius, 0, 0), Vector3(0, 0, obj.collider_radius), Vector3(0, 0, -obj.collider_radius)])
-				if shape is ConvexPolygonShape3D:
-					points = Transform3D(obj.basis, Vector3.ZERO) * shape.points
-				elif shape is BoxShape3D:
-					points = Transform3D(obj.basis, Vector3.ZERO) * PackedVector3Array([shape.size * 0.5, -shape.size * 0.5])
-				for point in points:
-					var at := _flat(obj.position + point)
-					var inside := minf(minf(at.x - area.position.x, area.end.x - at.x), minf(at.y - area.position.y, area.end.y - at.y))
-					nearest = minf(nearest, inside)
+			for at in _corners_of(scatter, obj):
+				var inside := minf(minf(at.x - area.position.x, area.end.x - at.x), minf(at.y - area.position.y, area.end.y - at.y))
+				nearest = minf(nearest, inside)
 	_expect(nearest >= _scatter_script.CHUNK_EDGE - 0.05, "%s: the colliders a chunk adds keep %.2f m from its edge (%.2f m at least)" % [id, _scatter_script.CHUNK_EDGE, nearest])
 	# (by columns: only what is close along x is compared)
 	by_edge.sort_custom(func(a: Array, b: Array) -> bool: return a[0].position.x < b[0].position.x)
@@ -1338,7 +1354,12 @@ func _check_gate(terrain: Object, middle: Vector2, across: Vector2, stretch: Obj
 		if absf(out) < half + 3.0:
 			kinds[obj.kind] = true
 		if absf((_flat(obj.position) - middle).dot(along)) < terrain.scatter.ground.GATE_DEPTH - 0.1:
-			posts[0 if out < 0.0 else 1] = minf(posts[0 if out < 0.0 else 1], absf(out) - obj.collider_radius)
+			var side := 0 if out < 0.0 else 1
+			posts[side] = minf(posts[side], absf(out) - obj.collider_radius)
+			if absf(out) < half + 4.0:
+				for corner in _corners_of(terrain.scatter, obj):
+					if absf((corner - middle).dot(along)) < terrain.scatter.ground.GATE_DEPTH:
+						posts[side] = minf(posts[side], absf((corner - middle).dot(across)))
 	# (Where nothing can stand the slope itself bars the way: rock, ice or a step)
 	for metres in range(-int(REACH), int(REACH) + 1):
 		var is_open := false
