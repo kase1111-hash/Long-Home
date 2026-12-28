@@ -486,6 +486,7 @@ godot --headless --audio-driver Dummy --path . -s res://tests/smoke_mechanics.gd
 godot --headless --audio-driver Dummy --path . -s res://tests/smoke_rappel.gd -- --mountain=north_face  # rope
 godot --headless --audio-driver Dummy --path . -s res://tests/smoke_ski.gd        # skis (add -- --board)
 godot --headless --audio-driver Dummy --path . -s res://tests/smoke_lip.gd           # lips, hops and banks on skis (add -- --board)
+godot --headless --audio-driver Dummy --path . -s res://tests/smoke_line.gd          # couloirs and icy pitches ridden cleanly (-- --whole, --mountain=<id>, --board)
 godot --headless --audio-driver Dummy --path . -s res://tests/test_long_walk.gd      # tiredness and cold on a whole walk, arrival, weather windows
 godot --headless --audio-driver Dummy --path . -s res://tests/test_unstuck.gd        # away from boulders, trees, logs; uphill on skis
 godot --headless --audio-driver Dummy --path . -s res://tests/test_scatter.gd        # trees, boulders, impacts, anchors
