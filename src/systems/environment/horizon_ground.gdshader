@@ -287,18 +287,17 @@ void fragment() {
 	// above the horizon the sky comes through: the sky has never quite the colour
 	// of the haze, and a ridge must not show against it. What is near is left to
 	// the fog alone, like the terrain beside it. On a clear day the same happens
-	// where the land ends, and where the camera sees no further.
+	// where the land ends; and where the camera sees no further all of it goes.
 	// (The land is drawn after the sky, from the inside outwards, and hides what
 	// lies behind it: so there is only the sky to come through. Where next to
 	// nothing is left of it, it does not hide the clouds either)
 	float lost = (1.0 - fade) * smoothstep(200.0, 800.0, far);
-	lost = max(lost, smoothstep(melt_from, melt_at, length(out_there.xz)));
-	lost = max(lost, smoothstep(0.86 * SIGHT, 0.975 * SIGHT, far));
+	float melted = max(smoothstep(melt_from, melt_at, length(out_there.xz)), lost);
 	float above = 0.0;
-	if (lost > 0.0) {
+	if (melted > 0.0) {
 		above = smoothstep(-0.11, 0.0, (INV_VIEW_MATRIX * vec4(VERTEX / far, 0.0)).y);
 	}
-	ALPHA = 1.0 - above * lost;
+	ALPHA = (1.0 - above * melted) * (1.0 - smoothstep(0.78 * SIGHT, 0.97 * SIGHT, far));
 	// The curtain ends at the horizon in any weather, and gathers with the fog
 	if (curtain > 0.0) {
 		ALPHA = (1.0 - above) * lost;
@@ -306,9 +305,9 @@ void fragment() {
 	if (ALPHA < 0.05) {
 		discard;
 	}
-	ALBEDO = albedo * (1.0 - lost);
-	EMISSION = haze_color.rgb * lost;
+	ALBEDO = albedo * (1.0 - melted);
+	EMISSION = haze_color.rgb * melted;
 	NORMAL = normalize(mat3(VIEW_MATRIX) * normal);
 	ROUGHNESS = rough;
-	SPECULAR = shine * (1.0 - lost);
+	SPECULAR = shine * (1.0 - melted);
 }

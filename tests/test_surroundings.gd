@@ -394,9 +394,9 @@ func _check_left_out(id: String) -> bool:
 	var high: Vector3 = _terrain.terrain_bounds_max
 	for i in range(-4, 5):
 		for side in [-1.0, 1.0]:
-			var along := Vector3(low.x + (high.x - low.x) * (i + 4) / 8.0, 0.0, (low.z + 1.0 if side < 0.0 else high.z - 3.0))
+			var along := Vector3(low.x + (high.x - 3.0 - low.x) * (i + 4) / 8.0, 0.0, (low.z + 1.0 if side < 0.0 else high.z - 3.0))
 			eyes.append(Vector3(along.x, _terrain.get_height_at(along) + 20.0, along.z + 40.0 * side))
-			along = Vector3((low.x + 1.0 if side < 0.0 else high.x - 3.0), 0.0, low.z + (high.z - low.z) * (i + 4) / 8.0)
+			along = Vector3((low.x + 1.0 if side < 0.0 else high.x - 3.0), 0.0, low.z + (high.z - 3.0 - low.z) * (i + 4) / 8.0)
 			eyes.append(Vector3(along.x + 40.0 * side, _terrain.get_height_at(along) + 20.0, along.z))
 	var width: int = _horizon._row_slots[_horizon.FLANK_ROWS.size() - 1].size()
 	var left_out := 0

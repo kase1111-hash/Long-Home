@@ -206,6 +206,9 @@ var _highest := 0.0
 ## highest ground on either side of it
 var _levels: PackedFloat32Array = PackedFloat32Array()
 var _tops: PackedFloat32Array = PackedFloat32Array()
+## Where eyes can be (_place_eyes): the middles of boxes, and half their sizes
+var _eyes: PackedVector3Array = PackedVector3Array()
+var _eye_rooms: PackedVector3Array = PackedVector3Array()
 var _treeline := 0.0
 var _snow_line := 0.0
 var _warmth := 0.5
@@ -255,6 +258,7 @@ func build(terrain: TerrainService) -> void:
 	_find_middle_line(terrain.grid)
 	_read_rim(terrain)
 	_measure_levels(terrain.grid)
+	_place_eyes()
 	_lay_out_rows()
 	_raise_peaks()
 	_shape_flanks()
@@ -885,6 +889,11 @@ func _shape_land() -> void:
 				if absf(radius - peak.away) >= peak.reach:
 					continue
 				var half_ridges := 0.5 * peak.ridges
+				# One that would stand out over the edge of the land falls steeply
+				# behind its summit: seen from the side it still comes to a point
+				var behind := 0.0
+				if peak.away + peak.reach > OUTER_RADIUS:
+					behind = maxf(radius - peak.away, 0.0) * 0.8
 				# From the point nearest to it on to either side, for as long as it
 				# reaches
 				var nearest := _slot_at(peak.lap, radius, count)
@@ -907,7 +916,7 @@ func _shape_land() -> void:
 					var face := absf(sin(half_ridges * turned))
 					face = maxf(face * (2.0 - face), part * part)
 					var fall := lerpf(peak.ridge_fall, peak.face_fall, face)
-					var height := peak.top - distance * fall * (1.0 - PEAK_HOLLOW * part)
+					var height := peak.top - distance * fall * (1.0 - PEAK_HOLLOW * part) - behind
 					if height > land[k]:
 						land[k] = height
 						ice[k] = 0.0
@@ -1187,6 +1196,29 @@ func _flank_mesh(piece: int, from_afar: bool) -> ArrayMesh:
 	return _new_mesh(vertices, normals, shares, traits, indices)
 
 
+## Eyes are somewhere in these boxes: over the terrain, a little beyond its rim
+## and up to where a drone flies. (A long mountain takes several, each no higher
+## than its part of it)
+func _place_eyes() -> void:
+	_eyes.clear()
+	_eye_rooms.clear()
+	var boxes := ceili((_half_line + 1.0) / 256.0)
+	var half_width := minf(absf(_rim[0].x - _middle.x), absf(_rim[0].z - _middle.z)) + EYES_BEYOND
+	var length := (_half_line + half_width) / boxes
+	for box in range(boxes):
+		var along := -_half_line - half_width + (2.0 * box + 1.0) * length
+		var from := clampi(floori((along - length + _half_line) / LEVEL_STEP) - 1, 0, _tops.size() - 1)
+		var to := clampi(ceili((along + length + _half_line) / LEVEL_STEP) + 1, 0, _tops.size() - 1)
+		var high := _lowest
+		for k in range(from, to + 1):
+			high = maxf(high, _tops[k])
+		var half_height := (high + EYES_ABOVE - _lowest) * 0.5
+		var place := _axis * along
+		_eyes.append(Vector3(_middle.x + place.x, _lowest + half_height, _middle.z + place.y))
+		var size := _axis.abs() * length + Vector2(_axis.y, _axis.x).abs() * half_width
+		_eye_rooms.append(Vector3(size.x, half_height, size.y))
+
+
 ## The land all round, without the slopes that nobody on the mountain can see. It
 ## is one mesh whose triangles run from the inside outwards: wherever one stands,
 ## what is nearer is drawn first, and in fog, when the sky comes through, no two
@@ -1204,26 +1236,6 @@ func _land_mesh() -> ArrayMesh:
 		vertices.append(Vector3(_points[index].x, _highest + 250.0, _points[index].z))
 		normals.append(Vector3.DOWN)
 		shares.append(Color(0.0, 0.0, 0.0, 0.0))
-	# Eyes are somewhere in these boxes: over the terrain, a little beyond its rim
-	# and up to where a drone flies. (A long mountain takes several, each no higher
-	# than its part of it)
-	var eyes := PackedVector3Array()
-	var sizes := PackedVector3Array()
-	var boxes := ceili((_half_line + 1.0) / 256.0)
-	var half_width := minf(absf(_rim[0].x - _middle.x), absf(_rim[0].z - _middle.z)) + EYES_BEYOND
-	var length := (_half_line + half_width) / boxes
-	for box in range(boxes):
-		var along := -_half_line - half_width + (2.0 * box + 1.0) * length
-		var from := clampi(floori((along - length + _half_line) / LEVEL_STEP) - 1, 0, _tops.size() - 1)
-		var to := clampi(ceili((along + length + _half_line) / LEVEL_STEP) + 1, 0, _tops.size() - 1)
-		var high := _lowest
-		for k in range(from, to + 1):
-			high = maxf(high, _tops[k])
-		var half_height := (high + EYES_ABOVE - _lowest) * 0.5
-		var place := _axis * along
-		eyes.append(Vector3(_middle.x + place.x, _lowest + half_height, _middle.z + place.y))
-		var size := _axis.abs() * length + Vector2(_axis.y, _axis.x).abs() * half_width
-		sizes.append(Vector3(size.x, half_height, size.y))
 	var rows := _row_start.size() - first_row + 1
 	for row in range(rows - 1):
 		var a := row * width
@@ -1234,26 +1246,25 @@ func _land_mesh() -> ArrayMesh:
 			var b1 := vertices[a + width + 1]
 			# Cut the square along its flatter diagonal: ridges stay sharp
 			if absf(a1.y - b0.y) <= absf(a0.y - b1.y):
-				if _is_seen(a0, b0, a1, eyes, sizes):
+				if _is_seen(a0, b0, a1):
 					indices.append_array([a, a + width, a + 1])
-				if _is_seen(a1, b0, b1, eyes, sizes):
+				if _is_seen(a1, b0, b1):
 					indices.append_array([a + 1, a + width, a + width + 1])
 			else:
-				if _is_seen(a0, b0, b1, eyes, sizes):
+				if _is_seen(a0, b0, b1):
 					indices.append_array([a, a + width, a + width + 1])
-				if _is_seen(a0, b1, a1, eyes, sizes):
+				if _is_seen(a0, b1, a1):
 					indices.append_array([a, a + width + 1, a + 1])
 			a += 1
 	return _new_mesh(vertices, normals, shares, PackedVector2Array(), indices)
 
 
-## Does the triangle show its face to any eye in the boxes (their middles, and half
-## their sizes)?
-static func _is_seen(a: Vector3, b: Vector3, c: Vector3, eyes: PackedVector3Array, sizes: PackedVector3Array) -> bool:
+## Does the triangle show its face to any eye?
+func _is_seen(a: Vector3, b: Vector3, c: Vector3) -> bool:
 	var normal := (c - a).cross(b - a)
 	var sides := normal.abs()
-	for k in range(eyes.size()):
-		if normal.dot(eyes[k] - a) + sides.dot(sizes[k]) > 0.0:
+	for k in range(_eyes.size()):
+		if normal.dot(_eyes[k] - a) + sides.dot(_eye_rooms[k]) > 0.0:
 			return true
 	return false
 
@@ -1334,16 +1345,23 @@ func _plant_trees() -> void:
 		var a1 := _points[a0 + 1]
 		var b := _points[b0]
 		var b1 := _points[b0 + 1]
-		if row >= FLANK_ROWS.size() - 1 and absf(a1.y - b.y) <= absf(a.y - b1.y):
+		var on_land := row >= FLANK_ROWS.size() - 1
+		var is_drawn := true
+		if on_land and absf(a1.y - b.y) <= absf(a.y - b1.y):
 			if along + out <= 1.0:
 				place = a + (a1 - a) * along + (b - a) * out
+				is_drawn = _is_seen(a, b, a1)
 			else:
 				place = b1 + (b - b1) * (1.0 - along) + (a1 - b1) * (1.0 - out)
+				is_drawn = _is_seen(a1, b, b1)
 		elif along <= out:
 			place = a + (b - a) * out + (b1 - b) * along
+			is_drawn = not on_land or _is_seen(a, b, b1)
 		else:
 			place = a + (a1 - a) * along + (b1 - a1) * out
-		if _normals[a0].y < 0.79 or _normals[b0 + 1].y < 0.79:
+			is_drawn = not on_land or _is_seen(a, b1, a1)
+		# (Nor on a slope that nobody sees and that is not drawn)
+		if _normals[a0].y < 0.79 or _normals[b0 + 1].y < 0.79 or not is_drawn:
 			continue
 		var stand := stands.get_noise_2d(place.x, place.z)
 		var under := (_treeline - place.y) / 60.0 + 0.8 * stand
