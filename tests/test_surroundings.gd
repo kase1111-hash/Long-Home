@@ -652,7 +652,8 @@ func _check_shader() -> bool:
 
 
 ## Whoever looks from the climber's camera or the drone's sees as far as there is
-## something to see, and the land has melted away before that
+## something to see, the land has melted away before that, and wherever one stands
+## there are clouds overhead
 func _check_sight() -> bool:
 	var climber: Node = (load("res://src/entities/player/player.tscn") as PackedScene).instantiate()
 	var eye: Camera3D = climber.get_node("CameraPivot/Camera3D")
@@ -666,6 +667,21 @@ func _check_sight() -> bool:
 	flying.queue_free()
 	var code: String = (load(LAND_SHADER) as Shader).code
 	_expect(code.contains("const float SIGHT = %.1f;" % FAR_PLANE), "which the land knows")
+
+	# The clouds hang as far above the foot of a long mountain as above its summit
+	var camera := Camera3D.new()
+	root.add_child(camera)
+	var before := root.get_camera_3d()
+	camera.make_current()
+	var line: PackedVector3Array = _terrain.corridor
+	for k: int in [0, line.size() / 2, line.size() - 1]:
+		camera.global_position = line[k] + Vector3.UP * 2.0
+		_visuals._follow_clouds()
+		var above: float = _visuals.clouds.global_position.y - camera.global_position.y
+		_expect(above > 200.0 and above < 800.0, "%.0f m up the clouds are %.0f m above the camera" % [camera.global_position.y, above])
+	if before != null and before != camera:
+		before.make_current()
+	camera.queue_free()
 	return true
 
 
