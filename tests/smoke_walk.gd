@@ -23,7 +23,7 @@ extends SceneTree
 const SPEED_UP := 4.0
 const MAX_SIM_SECONDS := 3600.0
 ## Seconds of the walk from the summit, and metres of line left for the end
-const UPPER_SECONDS := 180.0
+const UPPER_SECONDS := 120.0
 const LAST_METRES := 60.0
 ## What strength may be gone at base camp (BodyState.fatigue), by the reckoning
 const SPENT := 0.95
