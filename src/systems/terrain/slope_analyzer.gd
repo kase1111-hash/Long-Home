@@ -242,36 +242,6 @@ func calculate_transition_danger(
 	return clampf(danger, 0.0, 1.0)
 
 
-## Detect cliff edges in a chunk
-func detect_cliff_edges(chunk: TerrainChunk) -> Array[Vector2i]:
-	var cliff_edges: Array[Vector2i] = []
-
-	for x in range(chunk.resolution):
-		for z in range(chunk.resolution):
-			var cell := chunk.get_cell(Vector2i(x, z))
-
-			# Check if this cell is a cliff edge (cliff next to non-cliff)
-			if cell.is_cliff:
-				var has_non_cliff_neighbor := false
-
-				for dx in range(-1, 2):
-					for dz in range(-1, 2):
-						if dx == 0 and dz == 0:
-							continue
-
-						var neighbor := chunk.get_cell(Vector2i(x + dx, z + dz))
-						if neighbor and not neighbor.is_cliff:
-							has_non_cliff_neighbor = true
-							break
-					if has_non_cliff_neighbor:
-						break
-
-				if has_non_cliff_neighbor:
-					cliff_edges.append(Vector2i(x, z))
-
-	return cliff_edges
-
-
 # =============================================================================
 # SLIDE PATH PREDICTION
 # =============================================================================
@@ -280,8 +250,8 @@ func detect_cliff_edges(chunk: TerrainChunk) -> Array[Vector2i]:
 ## Returns array of positions along predicted path
 func predict_slide_path(
 	start_pos: Vector3,
-	start_velocity: Vector3,
-	chunk: TerrainChunk,
+	_start_velocity: Vector3,
+	terrain: TerrainService,
 	max_steps: int = 100,
 	step_distance: float = 1.0
 ) -> PackedVector3Array:
@@ -289,29 +259,25 @@ func predict_slide_path(
 	path.append(start_pos)
 
 	var pos := start_pos
-	var velocity := start_velocity
 
 	for i in range(max_steps):
-		var cell := chunk.get_cell_at_world(pos)
-		if cell == null:
-			break
-
-		# Check if we've stopped
-		if cell.slope_angle < GameEnums.SLOPE_THRESHOLDS.slide_min:
+		# Check if we've stopped (or left the mountain)
+		var slope := terrain.get_slope_at(pos)
+		if slope < GameEnums.SLOPE_THRESHOLDS.slide_min:
 			break
 
 		# Check for cliff
-		if cell.is_cliff:
-			path.append(pos + cell.slope_direction * 10.0)  # Indicate fall direction
+		var move_dir := terrain.get_slope_direction_at(pos)
+		if slope >= GameEnums.SLOPE_THRESHOLDS.cliff_min:
+			path.append(pos + move_dir * 10.0)  # Indicate fall direction
 			break
 
 		# Move along slope direction
-		var move_dir := cell.slope_direction
 		if move_dir.length() < 0.1:
 			break
 
 		pos += move_dir * step_distance
-		pos.y = chunk.get_height_at_world(pos)
+		pos.y = terrain.get_height_at(pos)
 		path.append(pos)
 
 	return path

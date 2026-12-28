@@ -119,6 +119,15 @@ var descent_hud: Control = null
 ## HUD scene path (loaded lazily so the scene is optional)
 const DESCENT_HUD_SCENE := "res://src/ui/hud/descent_hud.tscn"
 
+## In a browser a mountain is loaded in slices of so many milliseconds, with
+## pictures in between, and the note says what is going on
+const LOADING_SLICE_MS := 30.0
+const LOADING_TEXT := "Reading the mountain. This takes a little while."
+const SETTING_OUT_TEXT := "Setting out. The first time takes a little longer."
+
+## Counts the times the planning screen has waited for its mountain
+var _planning_waits: int = 0
+
 ## A full route starts this far from the camp centre, toward the summit (metres)
 const FULL_ROUTE_START_OFFSET := 9.0
 
@@ -613,10 +622,9 @@ func _place_resumed_player(saved: Dictionary, fallback: Vector3) -> Vector3:
 	if saved.get("position") is Vector3:
 		spot = saved["position"]
 	if terrain_service != null:
-		var low := terrain_service.terrain_bounds_min
-		var high := terrain_service.terrain_bounds_max
-		if spot.x < low.x or spot.x > high.x or spot.z < low.z or spot.z > high.z:
+		if not terrain_service.has_terrain_at(spot):
 			spot = fallback
+		terrain_service.ensure_area(spot)
 		# Never under the snow (a mountain whose shape changed between versions)
 		spot.y = maxf(spot.y, terrain_service.get_height_at(spot) + 0.3)
 	player.global_position = spot
@@ -741,15 +749,21 @@ func _show_planning() -> void:
 	# without terrain the route can never validate and descent can't begin
 	if mountain != null:
 		if browser != null and _terrain_must_load(mountain.id):
-			await browser.announce("Reading the mountain. This takes about ten seconds.")
-			if GameStateManager.current_state != GameEnums.GameState.PLANNING:
-				# Gone back meanwhile; or already setting out, which says so itself
-				if GameStateManager.current_state != GameEnums.GameState.DESCENT:
+			_planning_waits += 1
+			var wait := _planning_waits
+			var still_planning := func() -> bool:
+				return wait == _planning_waits and GameStateManager.current_state == GameEnums.GameState.PLANNING
+			await browser.announce(LOADING_TEXT)
+			if not still_planning.call() or not await _load_in_slices(mountain.id, LOADING_TEXT, still_planning):
+				# Gone back meanwhile (what is loaded by then waits for the next
+				# time); or here again already, or setting out, which both say so
+				# themselves
+				if wait == _planning_waits and GameStateManager.current_state != GameEnums.GameState.DESCENT:
 					browser.done()
 				return
-		_ensure_terrain_loaded(mountain.id)
-		if browser != null:
 			browser.done()
+		else:
+			_ensure_terrain_loaded(mountain.id)
 
 	# Create planning screen if not exists
 	if planning_screen == null:
@@ -848,7 +862,7 @@ func _start_descent() -> void:
 		player.body_state = GameStateManager.current_run.body_state
 
 	if browser != null:
-		await browser.announce("Setting out. The first time takes a little longer.")
+		await browser.announce(SETTING_OUT_TEXT)
 
 	# Initialize gameplay systems (terrain, environment, player, goal, HUD);
 	# the world is revealed inside, once the climber and camera are placed
@@ -943,32 +957,68 @@ func _initialize_descent_systems() -> void:
 func _setup_terrain(mountain_id: String) -> void:
 	print("[Main] Loading terrain for: %s" % mountain_id)
 
-	_ensure_terrain_loaded(mountain_id)
+	if browser != null:
+		await _load_in_slices(mountain_id, SETTING_OUT_TEXT, func() -> bool: return true)
+	else:
+		_ensure_terrain_loaded(mountain_id)
 
 	# Wait for terrain to be ready
 	await get_tree().process_frame
 
 
-## Whether _ensure_terrain_loaded will have to load this mountain (a new day
+## Whether _ensure_terrain_loaded will have to work for this mountain (a new day
 ## on one whose snow or ice was changed last time starts from the fresh one)
 func _terrain_must_load(mountain_id: String) -> bool:
 	var service := ServiceLocator.get_service("TerrainService") as TerrainService
-	return service == null or service.current_mountain != mountain_id or service.modified
+	return service == null or service.is_loading or service.current_mountain != mountain_id or service.modified
 
 
-## Get or create the terrain service and load the given mountain
+## Get or create the terrain service and load the given mountain, in one piece
 ## (skipped when that mountain is already loaded, e.g. during planning)
 func _ensure_terrain_loaded(mountain_id: String) -> void:
+	if _have_terrain_at_hand(mountain_id):
+		return
+	terrain_service.start_loading(mountain_id)
+	while not terrain_service.step_loading(INF):
+		pass
+
+
+## Is the mountain there without loading it?
+func _have_terrain_at_hand(mountain_id: String) -> bool:
 	terrain_service = ServiceLocator.get_service("TerrainService") as TerrainService
 	if terrain_service == null:
 		terrain_service = TerrainService.new()
 		terrain_service.name = "TerrainService"
 		world.add_child(terrain_service)
 
+	# Another one was being loaded for a plan that was given up: this one may
+	# still be standing
+	if terrain_service.is_loading and terrain_service.current_mountain == mountain_id:
+		terrain_service.cancel_loading()
+	if terrain_service.is_loading or terrain_service.current_mountain != mountain_id:
+		return false
+
 	# A new day on a mountain whose snow or ice was changed last time (an
 	# avalanche's debris, an opened crevasse) starts from the fresh mountain
-	if _terrain_must_load(mountain_id):
-		terrain_service.load_terrain(mountain_id)
+	if terrain_service.modified:
+		terrain_service.undo_changes()
+	return true
+
+
+## The same as _ensure_terrain_loaded a slice at a time, so that the page goes on
+## showing pictures and can say how far it is. False when it is not wanted any
+## more (nobody loads on then; the next call goes on from there, or begins anew
+## for another mountain).
+func _load_in_slices(mountain_id: String, text: String, is_wanted: Callable) -> bool:
+	if _have_terrain_at_hand(mountain_id):
+		return true
+	terrain_service.start_loading(mountain_id)
+	while not terrain_service.step_loading(LOADING_SLICE_MS):
+		browser.tell("%s\n%d %%" % [text, int(terrain_service.get_load_progress() * 100.0)])
+		await get_tree().process_frame
+		if not is_wanted.call():
+			return false
+	return true
 
 
 func _setup_environment(run: RunContext) -> void:
@@ -1023,6 +1073,8 @@ func _spawn_player(run: RunContext) -> void:
 		var summit := start_pos
 		start_pos = _get_full_route_start(summit, goal_pos)
 		facing = summit - start_pos
+	if terrain_service != null:
+		terrain_service.ensure_area(start_pos)
 	player.global_position = start_pos
 	facing.y = 0.0
 	if facing.length_squared() > 0.01:

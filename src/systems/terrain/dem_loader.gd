@@ -241,6 +241,133 @@ func _get_resolution_from_size(data_size: int) -> int:
 
 
 # =============================================================================
+# THE GROUND OF A MOUNTAIN
+# =============================================================================
+
+## The whole mountain from its files, laid out in chunks of this size (a mountain
+## stored chunk by chunk brings its own). Null when there is nothing usable;
+## chunks whose file is missing are left out of the grid (TerrainGrid.has_square).
+func load_ground(mountain_id: String, chunk_size: float, resolution: int) -> TerrainGrid:
+	var config := get_chunk_config(mountain_id)
+	if config.is_empty():
+		return null
+	var grid: TerrainGrid = null
+	if config["enabled"]:
+		grid = _lay_chunk_files(mountain_id, config)
+	else:
+		grid = _lay_heightmap(mountain_id, chunk_size, resolution)
+	if grid != null:
+		_paint_surfaces(mountain_id, grid)
+	return grid
+
+
+## One file for all of it, sampled at every vertex
+func _lay_heightmap(mountain_id: String, chunk_size: float, resolution: int) -> TerrainGrid:
+	var loaded := load_heightmap(mountain_id)
+	if loaded.has("error"):
+		push_warning("[DEMLoader] %s" % loaded["error"])
+		return null
+	var data: PackedFloat32Array = loaded["data"]
+	var side: int = loaded["resolution"]
+	var bounds := get_terrain_bounds(mountain_id)
+	var size := Vector2(float(bounds["max_x"]) - float(bounds["min_x"]), float(bounds["max_z"]) - float(bounds["min_z"]))
+	var count := Vector2i(maxi(1, ceili(size.x / chunk_size)), maxi(1, ceili(size.y / chunk_size)))
+	print("[DEMLoader] %dx%d chunks from a %dx%d heightmap" % [count.x, count.y, side, side])
+
+	var grid := TerrainGrid.new()
+	grid.resize(count, resolution, chunk_size, Vector2(bounds["min_x"], bounds["min_z"]))
+	var i := 0
+	for z in range(grid.depth):
+		var down := float(z) * grid.cell_size / size.y * float(side - 1)
+		for x in range(grid.width):
+			grid.heights[i] = _between(data, side, float(x) * grid.cell_size / size.x * float(side - 1), down)
+			i += 1
+	return grid
+
+
+## A file for each chunk
+func _lay_chunk_files(mountain_id: String, config: Dictionary) -> TerrainGrid:
+	var count := Vector2i(int(config["count_x"]), int(config["count_z"]))
+	var resolution: int = config["chunk_resolution"]
+	print("[DEMLoader] Loading %dx%d chunks" % [count.x, count.y])
+	var grid := TerrainGrid.new()
+	grid.resize(count, resolution, config["chunk_size"], Vector2.ZERO)
+	var missing: Array[Vector2i] = []
+	for cz in range(count.y):
+		for cx in range(count.x):
+			var square := Vector2i(cx, cz)
+			var loaded := load_heightmap(mountain_id, square)
+			if loaded.has("error"):
+				push_warning("[DEMLoader] Failed to load chunk %s: %s" % [square, loaded["error"]])
+				missing.append(square)
+				continue
+			var data: PackedFloat32Array = loaded["data"]
+			var side: int = loaded["resolution"]
+			var corner := grid.first_vertex(square)
+			for z in range(resolution):
+				for x in range(resolution):
+					grid.heights[corner + z * grid.width + x] = (
+						data[z * side + x] if side == resolution
+						else _between(data, side, float(x) / resolution * side, float(z) / resolution * side))
+	if missing.size() == count.x * count.y:
+		return null
+	grid.leave_out(missing)
+	return grid
+
+
+## A height between the samples of a square heightmap
+static func _between(data: PackedFloat32Array, side: int, x: float, z: float) -> float:
+	var x0 := clampi(int(x), 0, side - 1)
+	var z0 := clampi(int(z), 0, side - 1)
+	var x1 := mini(x0 + 1, side - 1)
+	var z1 := mini(z0 + 1, side - 1)
+	var fx := clampf(x - x0, 0.0, 1.0)
+	var fz := clampf(z - z0, 0.0, 1.0)
+	return lerpf(
+		lerpf(data[z0 * side + x0], data[z0 * side + x1], fx),
+		lerpf(data[z1 * side + x0], data[z1 * side + x1], fx), fz)
+
+
+## What the picture of the surfaces, if there is one, says lies at each vertex
+func _paint_surfaces(mountain_id: String, grid: TerrainGrid) -> void:
+	var overlay := load_surface_overlay(mountain_id)
+	var image: Image = overlay.get("image")
+	var color_map: Dictionary = overlay.get("color_map", {})
+	if image == null or color_map.is_empty():
+		return
+	print("[DEMLoader] Applying surface overlay")
+	var bounds := get_terrain_bounds(mountain_id)
+	var size := Vector2(float(bounds["max_x"]) - float(bounds["min_x"]), float(bounds["max_z"]) - float(bounds["min_z"]))
+	var from := Vector2(bounds["min_x"], bounds["min_z"])
+	grid.painted.resize(grid.heights.size())
+	for i in range(grid.heights.size()):
+		var at := (grid.origin + Vector2(i % grid.width, i / grid.width) * grid.cell_size - from) / size
+		var pixel := image.get_pixel(
+			clampi(int(at.x * image.get_width()), 0, image.get_width() - 1),
+			clampi(int(at.y * image.get_height()), 0, image.get_height() - 1))
+		grid.painted[i] = _color_to_surface_type(pixel, color_map) + 1
+
+
+## Convert color to surface type based on color map (-1: none of them)
+func _color_to_surface_type(color: Color, color_map: Dictionary) -> int:
+	var best_match := -1
+	var best_distance := 0.1  # Threshold for matching
+
+	for surface_name in color_map:
+		var map_color: Dictionary = color_map[surface_name]
+		var away := Vector3(
+			color.r - float(map_color.get("r", 0.0)),
+			color.g - float(map_color.get("g", 0.0)),
+			color.b - float(map_color.get("b", 0.0))
+		).length()
+		if away < best_distance:
+			best_distance = away
+			best_match = int(GameEnums.SurfaceType.get(String(surface_name).to_upper(), -1))
+
+	return best_match
+
+
+# =============================================================================
 # TERRAIN METADATA
 # =============================================================================
 

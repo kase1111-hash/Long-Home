@@ -378,11 +378,11 @@ func _check_live(terrain: Object) -> void:
 	if flow != null:
 		var bed_point: Vector2 = flow.slab_points[0]
 		var bed_before: float = terrain.get_height_at(Vector3(bed_point.x, 0, bed_point.y))
-		var snowy: Array[Object] = []
+		var snowy: Array[Vector3] = []
 		for point in flow.slab_points:
 			var under: Object = terrain.get_cell_at(Vector3(point.x, 0, point.y))
 			if under != null and under.surface_type <= SNOW_POWDER:
-				snowy.append(under)
+				snowy.append(under.position)
 		flow.run_to_end(terrain, 0.05)
 		_expect(flow.finished and flow.time < 100.0, "the snow comes to rest (%.0f s)" % flow.time)
 		_expect(flow.runout_angle() > 15.0 and flow.runout_angle() < 40.0, "runout angle in the range avalanche atlases give (%.1f deg)" % flow.runout_angle())
@@ -415,7 +415,8 @@ func _check_live(terrain: Object) -> void:
 		# All over the slab, but where its own debris came to rest
 		var bare_bed := 0
 		var firm_bed := 0
-		for cell in snowy:
+		for place in snowy:
+			var cell: Object = terrain.get_cell_at(place)
 			if cell.debris_depth > 0.0:
 				continue
 			bare_bed += 1

@@ -649,7 +649,7 @@ func _is_talus(i: int) -> bool:
 	var chunk: TerrainChunk = terrain_service.get_chunk_at(Vector3(_origin.x + (float(x) + 0.5) * _cell, 0.0, _origin.y + (float(z) + 0.5) * _cell))
 	if chunk == null:
 		return false
-	var cell: TerrainCell = chunk.cells[x - key.x * _chunk_cells][z - key.y * _chunk_cells]
+	var cell := chunk.get_cell(Vector2i(x - key.x * _chunk_cells, z - key.y * _chunk_cells))
 	return cell.slope_direction.x * cell.cliff_direction.x + cell.slope_direction.z * cell.cliff_direction.z < -0.3
 
 

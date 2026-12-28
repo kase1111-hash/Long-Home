@@ -675,9 +675,11 @@ func _check_update_area(terrain: Object, generator: Object) -> bool:
 	var middle: int = chunk.resolution / 2
 	var place: int = middle * (chunk.resolution + 1) + middle
 	var shown: Array[int] = []
+	var vertex: int = chunk.first_vertex + middle * terrain.grid.width + middle
 	for type in [types["ICE"], types["SNOW_SOFT"]]:
-		chunk.cells[middle][middle].surface_type = type
-		generator.update_area(chunk.cells[middle][middle].position, 2.0)
+		terrain.grid.surfaces[vertex] = type
+		terrain._forget_cells()
+		generator.update_area(terrain.grid.position_of(vertex), 2.0)
 		shown.append(_strongest(generator.chunk_meshes[coords].mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR][place]))
 	_expect(shown[0] == 2 and shown[1] == 0, "a cell that freezes over looks like ice, and like snow once snow lies on it")
 	return true
@@ -748,8 +750,7 @@ func _check_edit_in_parts(terrain: Object) -> bool:
 	terrain.apply_height_deltas(deltas, debris, beds)
 	var at_once := _ground_digest(terrain)
 	for coords in terrain.chunks:
-		terrain.chunks[coords].analyze(false)
-		terrain.chunks[coords].finalize_analysis()
+		terrain.chunks[coords].go_back_to(terrain.chunks[coords].Stage.NOTHING)
 	_expect(_ground_digest(terrain) == at_once, "slopes and lists round an edit are those of the whole mountain analysed again")
 
 	terrain.load_terrain(mountain)
@@ -786,10 +787,13 @@ func _debris_round(terrain: Object, at: Vector2, radius: float, metres: float) -
 ## where the nearest exit zone lies in the next chunk
 func _check_searches(terrain: Object) -> bool:
 	var all: Array[Object] = []
+	var in_chunk := {}
 	for coords in terrain.chunks:
+		in_chunk[coords] = []
 		for column in terrain.chunks[coords].cells:
 			for cell in column:
 				all.append(cell)
+				in_chunk[coords].append(cell)
 	var side: float = terrain.chunk_size
 	var corner: Vector3 = terrain.chunks[terrain.chunks.keys()[terrain.chunks.size() / 2]].world_origin
 	var places := [
@@ -798,9 +802,9 @@ func _check_searches(terrain: Object) -> bool:
 	]
 	# Just outside a chunk that has exit zones, on either side of it
 	for coords in terrain.chunks:
-		var zones: Array = terrain.chunks[coords].exit_zone_cells
+		var zones: Array = in_chunk[coords].filter(func(cell: Object) -> bool: return cell.is_exit_zone)
 		if not zones.is_empty() and places.size() < 11:
-			var zone: Vector3 = terrain.chunks[coords].cells[zones[0].x][zones[0].y].position
+			var zone: Vector3 = zones[0].position
 			var edge: float = terrain.chunks[coords].world_origin.x
 			places.append([Vector3(edge - 0.5, 0.0, zone.z), 50.0])
 			places.append([Vector3(edge + side + 0.5, 0.0, zone.z), 50.0])
@@ -814,12 +818,20 @@ func _check_searches(terrain: Object) -> bool:
 		var nearest := radius
 		for cell in all:
 			if cell.position.distance_squared_to(at) <= radius * radius:
-				inside[cell] = true
+				inside[cell.position] = true
 			if cell.is_exit_zone:
 				nearest = minf(nearest, cell.position.distance_to(at))
 		var cells: Array = terrain.get_cells_in_radius(at, radius)
 		var exit: Object = terrain.find_nearest_exit_zone(at, radius)
-		if cells.size() != inside.size() or not cells.all(func(cell: Object) -> bool: return inside.has(cell)):
+		if cells.size() != inside.size() or not cells.all(func(cell: Object) -> bool: return inside.has(cell.position)):
+			astray += 1
+		var zones := {}
+		for zone: Vector4 in terrain.exit_zones_in_radius(at, radius):
+			zones[Vector3(zone.x, zone.y, zone.z)] = zone.w
+		for cell in cells:
+			if cell.is_exit_zone and is_equal_approx(zones.get(cell.position, -1.0), cell.exit_zone_quality):
+				zones.erase(cell.position)
+		if not zones.is_empty():
 			astray += 1
 		if exit != null and terrain.get_chunk_at(exit.position) != terrain.get_chunk_at(at):
 			beyond += 1
@@ -830,20 +842,18 @@ func _check_searches(terrain: Object) -> bool:
 	return true
 
 
-## All that is known of the cells, as one number
+## All that is known of the ground, as one number
 func _ground_digest(terrain: Object) -> int:
 	var known := []
 	for coords in terrain.chunks:
+		terrain.ensure_analysed(coords)
 		var chunk: Object = terrain.chunks[coords]
-		var lists := [chunk.cliff_cells, chunk.exit_zone_cells, chunk.rope_required_cells]
-		for list: Array in lists:
+		for list: PackedInt32Array in [chunk.cliffs, chunk.ropes, chunk.exits]:
 			var sorted := list.duplicate()
 			sorted.sort()
 			known.append(hash(sorted))
-		known.append(snappedf(chunk.average_slope, 0.01))
-		for column in chunk.cells:
-			for cell in column:
-				known.append(hash([cell.elevation, cell.normal, cell.slope_angle, cell.surface_type, cell.is_cliff, cell.is_exit_zone, cell.is_slideable, cell.slide_risk]))
+		known.append(hash([chunk.gradients, chunk.curvatures, chunk.cliff_distances, chunk.nearest_cliffs, chunk.exit_rows]))
+	known.append(hash([terrain.grid.heights, terrain.grid.surfaces]))
 	return hash(known)
 
 

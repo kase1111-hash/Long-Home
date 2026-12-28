@@ -6,7 +6,8 @@ extends RefCounted
 ##
 ## A vertex has one index everywhere: z * width + x, x to the east and z to the
 ## south, cell_size metres apart. Vertices belong to squares of
-## chunk_resolution a side (the terrain chunks).
+## chunk_resolution a side (the terrain chunks). A mountain read from map files
+## may lack some of them (has_square).
 
 ## The ground at one point (TerrainService.read_ground): made once by whoever
 ## asks thousands of times, and filled anew for each question
@@ -31,9 +32,12 @@ var chunk_resolution: int = 32
 ## Vertices along x and along z
 var width: int = 0
 var depth: int = 0
+## Squares along x and along z
+var squares: Vector2i = Vector2i.ZERO
 
 var heights: PackedFloat32Array = PackedFloat32Array()
-## Rock that the wind keeps clear, and loose stones: hundredths, 0-255
+## Rock that the wind keeps clear, and loose stones: hundredths, rounded down
+## but never to nothing (see hundredths)
 var bareness: PackedByteArray = PackedByteArray()
 var rubble: PackedByteArray = PackedByteArray()
 ## What the layout wants to lie there (ProceduralMountainGenerator.Cover)
@@ -41,13 +45,27 @@ var cover: PackedByteArray = PackedByteArray()
 ## GameEnums.SurfaceType at every vertex. Until the square it lies in has been
 ## analysed (TerrainService.is_analysed), a first reading from height and slope
 var surfaces: PackedByteArray = PackedByteArray()
+## What a map file says lies there: GameEnums.SurfaceType + 1, 0 where it says
+## nothing. Empty without such a file
+var painted: PackedByteArray = PackedByteArray()
+
+## What has happened to the ground since it was made, vertex -> value, only
+## where something has: metres of avalanche debris, beds a slab slid off, and
+## edges cut out of snow, which are snow however steep they are
+var debris: Dictionary = {}
+var beds: Dictionary = {}
+var cut_snow: Dictionary = {}
 
 var lowest: float = 0.0
 var highest: float = 0.0
 
+## Squares without ground (1). Empty: all are there
+var _missing: PackedByteArray = PackedByteArray()
+
 
 ## Make room for a mountain of so many chunks, its corner at origin
 func resize(chunks: Vector2i, resolution: int, chunk_size: float, corner: Vector2) -> void:
+	squares = chunks
 	chunk_resolution = resolution
 	cell_size = chunk_size / float(resolution)
 	width = chunks.x * resolution
@@ -64,10 +82,67 @@ func resize(chunks: Vector2i, resolution: int, chunk_size: float, corner: Vector
 	cover.fill(0)
 	surfaces.resize(count)
 	surfaces.fill(0)
+	painted.clear()
+	debris.clear()
+	beds.clear()
+	cut_snow.clear()
+	_missing.clear()
 
 
 func is_empty() -> bool:
 	return heights.is_empty()
+
+
+## A share (0-1) as bareness and rubble keep it: a limit of whole hundredths
+## parts the same vertices as before, and the least bit is still something
+static func hundredths(share: float) -> int:
+	return 0 if share <= 0.0 else clampi(int(share * 100.0), 1, 255)
+
+
+## Is there ground in a square (counted from the north-western one)?
+func has_square(square: Vector2i) -> bool:
+	if square.x < 0 or square.y < 0 or square.x >= squares.x or square.y >= squares.y:
+		return false
+	return _missing.is_empty() or _missing[square.y * squares.x + square.x] == 0
+
+
+## The square a vertex belongs to
+func square_of(index: int) -> Vector2i:
+	return Vector2i(index % width / chunk_resolution, index / width / chunk_resolution)
+
+
+## North-western vertex of a square
+func first_vertex(square: Vector2i) -> int:
+	return (square.y * width + square.x) * chunk_resolution
+
+
+## There is no ground in these squares. What lies beside one ends flat, as at
+## the edge of the mountain: the missing square is as high as its neighbours'
+## edges, so that slopes and meshes can be made of any vertex without asking
+func leave_out(gone: Array[Vector2i]) -> void:
+	_missing.clear()
+	if gone.is_empty():
+		return
+	_missing.resize(squares.x * squares.y)
+	for square in gone:
+		_missing[square.y * squares.x + square.x] = 1
+	var last := chunk_resolution - 1
+	for square in gone:
+		var corner := first_vertex(square)
+		var north := has_square(square + Vector2i(0, -1))
+		var south := has_square(square + Vector2i(0, 1))
+		var west := has_square(square + Vector2i(-1, 0))
+		var east := has_square(square + Vector2i(1, 0))
+		for k in range(chunk_resolution):
+			if north:
+				heights[corner + k] = heights[corner + k - width]
+			if south:
+				heights[corner + last * width + k] = heights[corner + chunk_resolution * width + k]
+		for k in range(chunk_resolution):
+			if west:
+				heights[corner + k * width] = heights[corner + k * width - 1]
+			if east:
+				heights[corner + k * width + last] = heights[corner + k * width + chunk_resolution]
 
 
 ## Size on the ground (metres, xz)
@@ -78,7 +153,9 @@ func extent() -> Vector2:
 func contains(p: Vector3) -> bool:
 	var fx := (p.x - origin.x) / cell_size
 	var fz := (p.z - origin.y) / cell_size
-	return fx >= 0.0 and fz >= 0.0 and fx < float(width) and fz < float(depth)
+	if fx < 0.0 or fz < 0.0 or fx >= float(width) or fz >= float(depth):
+		return false
+	return _missing.is_empty() or _missing[int(fz) / chunk_resolution * squares.x + int(fx) / chunk_resolution] == 0
 
 
 ## Height at a point, on the triangles that are drawn and walked on (each cell
@@ -91,6 +168,8 @@ func height_at(p: Vector3) -> float:
 		return 0.0
 	var x := int(fx)
 	var z := int(fz)
+	if not _missing.is_empty() and _missing[z / chunk_resolution * squares.x + x / chunk_resolution] != 0:
+		return 0.0
 	fx -= float(x)
 	fz -= float(z)
 	var i := z * width + x
@@ -112,6 +191,8 @@ func index_at(p: Vector3) -> int:
 	var fx := (p.x - origin.x) / cell_size
 	var fz := (p.z - origin.y) / cell_size
 	if fx < 0.0 or fz < 0.0 or fx >= float(width) or fz >= float(depth):
+		return -1
+	if not _missing.is_empty() and _missing[int(fz) / chunk_resolution * squares.x + int(fx) / chunk_resolution] != 0:
 		return -1
 	var x := mini(int(fx + 0.5), (int(fx) / chunk_resolution + 1) * chunk_resolution - 1)
 	var z := mini(int(fz + 0.5), (int(fz) / chunk_resolution + 1) * chunk_resolution - 1)
@@ -144,12 +225,30 @@ func curvature(index: int) -> float:
 
 ## Take the lowest and the highest place anew (after the heights have changed)
 func measure_range() -> void:
-	if heights.is_empty():
+	for z in range(depth):
+		measure_row(z)
+
+
+## The same a row at a time, from the northern one on
+func measure_row(z: int) -> void:
+	if z == 0:
+		lowest = INF
+		highest = -INF
+	if _missing.is_empty():
+		_widen_range(z * width, width)
 		return
-	lowest = heights[0]
-	highest = heights[0]
-	for height in heights:
-		if height < lowest:
-			lowest = height
-		elif height > highest:
-			highest = height
+	for x in range(squares.x):
+		if has_square(Vector2i(x, z / chunk_resolution)):
+			_widen_range(z * width + x * chunk_resolution, chunk_resolution)
+
+
+func _widen_range(from: int, count: int) -> void:
+	var low := lowest
+	var high := highest
+	for height in heights.slice(from, from + count):
+		if height < low:
+			low = height
+		if height > high:
+			high = height
+	lowest = low
+	highest = high

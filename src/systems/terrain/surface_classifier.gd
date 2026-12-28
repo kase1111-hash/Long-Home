@@ -4,8 +4,13 @@ extends RefCounted
 ## Determines snow, ice, rock, and mixed surfaces
 ##
 ## Rock shows where the ground is too steep for snow, below the snow line, and
-## where the wind keeps it clear however gentle it is (TerrainCell.bareness);
-## loose stones lie below it (TerrainCell.rubble) on ground they can rest on.
+## where the wind keeps it clear however gentle it is (TerrainGrid.bareness);
+## loose stones lie below it (TerrainGrid.rubble) on ground they can rest on.
+## Where the layout of the mountain wants something else (TerrainGrid.cover), it
+## has it: powder in a bowl, ice on a pitch.
+##
+## There is one set of rules for all of it (read_surfaces): the mountain seen
+## from afar, a chunk worked out in detail, and a single vertex.
 
 # =============================================================================
 # CONFIGURATION
@@ -30,11 +35,11 @@ var scree_min_slope: float = 30.0
 var scree_max_slope: float = 42.0
 
 ## Ground barer than this shows its rock, and barer than the second is rock
-## all over: between them snow lies in its cracks (TerrainCell.bareness)
+## all over: between them snow lies in its cracks (TerrainGrid.bareness)
 var bare_threshold: float = 0.5
 var clear_threshold: float = 0.6
 
-## Ground with more loose stones on it than this is scree (TerrainCell.rubble)
+## Ground with more loose stones on it than this is scree (TerrainGrid.rubble)
 var rubble_threshold: float = 0.5
 
 ## Maximum slope for snow accumulation (degrees)
@@ -76,57 +81,325 @@ var is_precipitating: bool = false
 
 
 # =============================================================================
-# SURFACE CLASSIFICATION
+# THE GROUND
 # =============================================================================
 
-## Classify surface at a given cell (also refreshes cell.sun_exposure)
-func classify_surface(cell: TerrainCell, time_of_day: float = 12.0) -> GameEnums.SurfaceType:
-	var temp := get_temperature_at(cell.elevation)
-	var sun_exposure := _calculate_sun_exposure(cell, time_of_day)
-	cell.sun_exposure = sun_exposure
+## The mountain it speaks of, and the glacier on it (null when none)
+var _grid: TerrainGrid = null
+var _glacier: GlacierField = null
+## The glacier's own samples lie on the vertices: read them without a call
+var _ice_on_vertices: bool = false
+## Square -> indices of the crevasses whose slot may lie in it, and the box round
+## each slot in vertices
+var _slots_in: Dictionary = {}
+var _slot_boxes: Array[Rect2i] = []
 
-	# Rock and stones that the wind keeps clear, on ground of any steepness
-	if cell.bareness >= bare_threshold:
-		if cell.bareness < clear_threshold and cell.elevation >= snow_line:
-			return GameEnums.SurfaceType.MIXED
-		return GameEnums.SurfaceType.ROCK_DRY
-	if cell.rubble >= rubble_threshold and cell.slope_angle <= scree_max_slope:
-		return GameEnums.SurfaceType.SCREE
+## A point this close to the edge of a crevasse is in its walls (metres)
+const SLOT_MARGIN := 1.2
+## Rubble ridges beside a glacier higher than this are bare (metres)
+const MORAINE_HEIGHT := 1.2
+## Debris thinner than this does not change the surface (metres)
+const DEBRIS_MIN := 0.05
+## In a slot whose bridge has fallen: from this far below the lip (metres) it is
+## the bridge's debris, above it the walls. Bridges fall at least 4 m.
+const BRIDGE_DEBRIS_DEPTH := 2.5
 
-	# Below the snow line: rock, scree and wet rock
-	if cell.elevation < snow_line:
-		return _classify_rock_surface(cell, temp)
+## The kinds of snow are the first of the surface types, up to this one
+const SNOW_LAST := GameEnums.SurfaceType.SNOW_POWDER
+## What the layout of the mountain asks for (ProceduralMountainGenerator.Cover):
+## the rules, powder, ice, firm snow
+const COVER_SURFACES: Array[int] = [
+	GameEnums.SurfaceType.SNOW_FIRM,
+	GameEnums.SurfaceType.SNOW_POWDER,
+	GameEnums.SurfaceType.ICE,
+	GameEnums.SurfaceType.SNOW_FIRM,
+]
 
-	# Cliffs and very steep faces
-	if cell.slope_angle > snow_max_slope:
-		return _classify_steep_surface(cell, temp)
 
-	# Steep faces shed snow: bare rock, iced where water collects
-	if cell.slope_angle > rock_slope_threshold:
-		if temp < freeze_threshold and _water_on(cell) > 0.5:
-			return GameEnums.SurfaceType.ICE
-		return GameEnums.SurfaceType.ROCK_DRY
+## Another one with the same limits and the same weather, for the next mountain
+func copy() -> SurfaceClassifier:
+	var other := SurfaceClassifier.new()
+	for property in get_property_list():
+		var name: String = property["name"]
+		if property["usage"] & PROPERTY_USAGE_SCRIPT_VARIABLE and not name.begins_with("_"):
+			other.set(name, get(name))
+	return other
 
-	# Gullies just above the snow line fill with loose scree
-	if (
-		_water_on(cell) > gully_drainage_threshold and
-		cell.slope_angle >= scree_min_slope and
-		cell.elevation < snow_line + scree_band_height
-	):
-		return GameEnums.SurfaceType.SCREE
 
-	return _classify_snow_surface(cell, temp, sun_exposure)
+## The mountain that surfaces are asked of from now on
+func set_ground(grid: TerrainGrid, glacier: GlacierField) -> void:
+	_grid = grid
+	_glacier = glacier
+	_slots_in.clear()
+	_slot_boxes.clear()
+	_ice_on_vertices = false
+	if grid == null or glacier == null:
+		return
+	_ice_on_vertices = (
+		glacier.grid_min.is_equal_approx(grid.origin)
+		and is_equal_approx(glacier.cell_size, grid.cell_size)
+		and glacier.grid_width >= grid.width and glacier.grid_depth >= grid.depth
+		and glacier.weights.size() == glacier.grid_width * glacier.grid_depth
+		and glacier.moraine.size() == glacier.weights.size()
+	)
+	for index in range(glacier.crevasses.size()):
+		var crevasse := glacier.crevasses[index]
+		var box := Rect2(crevasse.points[0], Vector2.ZERO)
+		for point in crevasse.points:
+			box = box.expand(point)
+		box = box.grow(crevasse.width * 0.5 + SLOT_MARGIN)
+		var first := Vector2i(((box.position - grid.origin) / grid.cell_size).ceil())
+		var last := Vector2i(((box.end - grid.origin) / grid.cell_size).floor())
+		var vertices := Rect2i(first, last - first + Vector2i.ONE).intersection(Rect2i(0, 0, grid.width, grid.depth))
+		_slot_boxes.append(vertices)
+		if not vertices.has_area():
+			continue
+		var from := vertices.position / grid.chunk_resolution
+		var to := (vertices.end - Vector2i.ONE) / grid.chunk_resolution
+		for z in range(from.y, to.y + 1):
+			for x in range(from.x, to.x + 1):
+				var square := Vector2i(x, z)
+				if not _slots_in.has(square):
+					_slots_in[square] = [] as Array[int]
+				_slots_in[square].append(index)
+
+
+## What lies on the ground at one vertex (GameEnums.SurfaceType)
+func surface_at(vertex: int) -> int:
+	var into := PackedByteArray([0])
+	read_surfaces(vertex, 1, 1, PackedVector2Array([_grid.gradient(vertex)]), PackedFloat32Array([_grid.curvature(vertex)]), 0, into, 0)
+	return into[0]
+
+
+## What lies on count vertices in a row, every stride-th from a vertex on, all in
+## one square. Their gradients and curvatures (TerrainGrid) stand in the arrays
+## from place at on, one after the other, and the surfaces
+## (GameEnums.SurfaceType) go into the array given, from place into_at on. It
+## asks nothing but the ground itself, so the answer is the same whenever it is
+## given.
+func read_surfaces(
+	vertex: int, stride: int, count: int,
+	gradients: PackedVector2Array, curvatures: PackedFloat32Array, at: int,
+	into: PackedByteArray, into_at: int
+) -> void:
+	_read_rules(vertex, stride, count, gradients, curvatures, at, into, into_at)
+	if not _grid.painted.is_empty():
+		var i := vertex
+		for k in range(count):
+			if _grid.painted[i] != 0:
+				into[into_at + k] = _grid.painted[i] - 1
+			i += stride
+	if _glacier != null:
+		_lay_ice(vertex, stride, count, gradients, at, into, into_at)
+	if not _grid.debris.is_empty() or not _grid.beds.is_empty() or not _grid.cut_snow.is_empty():
+		_lay_changes(vertex, stride, count, gradients, at, into, into_at)
+
+
+## The rules, and what the layout of the mountain wants (TerrainGrid.cover).
+## Slopes are compared as metres of rise per metre, squared: the same limits,
+## without a tangent for each vertex.
+##
+## Bare rock and stones that the wind keeps clear come first, on ground of any
+## steepness. Below the snow line: rock, scree and wet rock. Above it cliffs are
+## iced or mixed, steep faces shed their snow, gullies just above the line fill
+## with scree, and all else is snow.
+func _read_rules(
+	vertex: int, stride: int, count: int,
+	gradients: PackedVector2Array, curvatures: PackedFloat32Array, at: int,
+	into: PackedByteArray, into_at: int
+) -> void:
+	var heights := _grid.heights
+	var bareness := _grid.bareness
+	var rubble := _grid.rubble
+	var cover := _grid.cover
+	var bare := roundi(bare_threshold * 100.0)
+	var clear := roundi(clear_threshold * 100.0)
+	var stony := roundi(rubble_threshold * 100.0)
+	var scree_from := pow(tan(deg_to_rad(scree_min_slope)), 2.0)
+	var scree_to := pow(tan(deg_to_rad(scree_max_slope)), 2.0)
+	var steep := pow(tan(deg_to_rad(rock_slope_threshold)), 2.0)
+	var cliff := pow(tan(deg_to_rad(snow_max_slope)), 2.0)
+	var fresh := recent_precipitation == "snow" and (is_precipitating or time_since_precipitation < 6.0)
+	var sunlight := sin(deg_to_rad(sun_altitude)) if sun_altitude >= 0.0 else 0.0
+	var lapse := lapse_rate / 100.0
+	var line := snow_line
+	var i := vertex
+	var out := into_at
+	for k in range(at, at + count):
+		var wanted := cover[i]
+		if wanted != 0:
+			into[out] = COVER_SURFACES[wanted]
+			i += stride
+			out += 1
+			continue
+		var type := GameEnums.SurfaceType.ROCK_DRY
+		var height := heights[i]
+		var wind := bareness[i]
+		var gradient := gradients[k]
+		var rise := gradient.length_squared()
+		if wind >= bare:
+			if wind < clear and height >= line:
+				type = GameEnums.SurfaceType.MIXED
+		elif rubble[i] >= stony and rise <= scree_to:
+			type = GameEnums.SurfaceType.SCREE
+		else:
+			# How much water gathers (0-1): none on ribs, crags and knolls, which
+			# stand out in the wind and are blown dry
+			var water := 0.0 if wind > 0 else clampf(curvatures[k] * -10.0, 0.0, 1.0)
+			var temperature := base_temperature - (height - line) * lapse
+			if height < line:
+				if water > 0.6:
+					type = GameEnums.SurfaceType.ROCK_WET
+				elif rise >= scree_from and rise <= scree_to:
+					type = GameEnums.SurfaceType.SCREE
+				elif temperature < freeze_threshold and water > 0.3:
+					type = GameEnums.SurfaceType.ICE
+			elif rise > cliff:
+				if temperature < freeze_threshold:
+					type = GameEnums.SurfaceType.ICE if water > 0.2 else GameEnums.SurfaceType.MIXED
+			elif rise > steep:
+				if temperature < freeze_threshold and water > 0.5:
+					type = GameEnums.SurfaceType.ICE
+			elif water > gully_drainage_threshold and rise >= scree_from and height < line + scree_band_height:
+				type = GameEnums.SurfaceType.SCREE
+			elif fresh:
+				type = GameEnums.SurfaceType.SNOW_POWDER
+			else:
+				# Ice forms where snow melts and freezes again, in the shade, where
+				# water gathers and on what faces north
+				var aspect := 0.0
+				var length := sqrt(rise)
+				if length > 0.001:
+					aspect = rad_to_deg(atan2(gradient.x, -gradient.y))
+					if aspect < 0.0:
+						aspect += 360.0
+				var from_sun := absf(aspect - sun_azimuth)
+				if from_sun > 180.0:
+					from_sun = 360.0 - from_sun
+				var sun := clampf(sunlight * (0.5 + 0.5 * length / sqrt(1.0 + rise) * (1.0 - from_sun / 180.0)), 0.0, 1.0)
+				var ice := (1.0 - sun) * 0.3 + water * 0.2
+				if (temperature > -2.0 or sun > 0.7) and temperature < freeze_threshold:
+					ice += 0.4
+				if aspect > 315.0 or aspect < 45.0:
+					ice += 0.2
+				if ice > 0.5:
+					type = GameEnums.SurfaceType.ICE
+				elif temperature > soft_snow_threshold:
+					type = GameEnums.SurfaceType.SNOW_SOFT
+				else:
+					type = GameEnums.SurfaceType.SNOW_FIRM
+		into[out] = type
+		i += stride
+		out += 1
+
+
+## Ice where the glacier is bare (below the equilibrium line, in crevasse
+## walls, in the icefalls), snow over the ice above it, rubble on the moraines
+func _lay_ice(
+	vertex: int, stride: int, count: int,
+	gradients: PackedVector2Array, at: int,
+	into: PackedByteArray, into_at: int
+) -> void:
+	var x := vertex % _grid.width
+	var z := vertex / _grid.width
+	var weights := _glacier.weights
+	var moraine := _glacier.moraine
+	var sample := z * _glacier.grid_width + x
+	var slots: Array[int] = []
+	for index: int in _slots_in.get(_grid.square_of(vertex), []):
+		var box := _slot_boxes[index]
+		if z >= box.position.y and z < box.end.y:
+			slots.append(index)
+	var icefall := pow(tan(deg_to_rad(40.0)), 2.0)
+	for k in range(count):
+		var weight := 0.0
+		var ridge := 0.0
+		if _ice_on_vertices:
+			weight = weights[sample]
+			ridge = moraine[sample]
+		else:
+			var p := _grid.origin + Vector2(x, z) * _grid.cell_size
+			weight = _glacier.weight_at(p)
+			ridge = _glacier.moraine_at(p)
+		var i := vertex + k * stride
+		var out := into_at + k
+		if weight >= 0.5:
+			var slot := _slot_over(slots, x, z) if not slots.is_empty() else null
+			var type := into[out]
+			if slot != null:
+				# A slot: blue ice walls; a fallen bridge leaves soft debris at the
+				# bottom. (By the depth: the slope of a vertex down there takes in
+				# the walls beside it)
+				var p := _grid.origin + Vector2(x, z) * _grid.cell_size
+				var fallen := slot.bridged and slot.lip_height_at(p) - _grid.heights[i] > BRIDGE_DEBRIS_DEPTH
+				into[out] = GameEnums.SurfaceType.SNOW_SOFT if fallen else GameEnums.SurfaceType.ICE
+			elif _grid.cover[i] != 0:
+				pass
+			elif _grid.heights[i] < _glacier.ela_elevation or gradients[at + k].length_squared() > icefall:
+				into[out] = GameEnums.SurfaceType.ICE
+			elif type > SNOW_LAST:
+				into[out] = GameEnums.SurfaceType.SNOW_FIRM
+		elif ridge > MORAINE_HEIGHT and _grid.cover[i] == 0 and gradients[at + k].length_squared() < 1.0:
+			into[out] = GameEnums.SurfaceType.SCREE
+		x += stride
+		sample += stride
+
+
+## The open slot a vertex lies over, or null
+func _slot_over(slots: Array[int], x: int, z: int) -> GlacierField.Crevasse:
+	var p := _grid.origin + Vector2(x, z) * _grid.cell_size
+	var over: GlacierField.Crevasse = null
+	for index in slots:
+		var box := _slot_boxes[index]
+		if x < box.position.x or x >= box.end.x:
+			continue
+		var crevasse := _glacier.crevasses[index]
+		if crevasse.contains(p, SLOT_MARGIN):
+			if over != null:
+				# Two of them cross here
+				over = _glacier.crevasse_at(p, SLOT_MARGIN)
+				break
+			over = crevasse
+	return null if over == null or over.is_bridged_at(p) else over
+
+
+## Avalanche debris sets hard and lumpy, on rock as on snow; a slab's bed is
+## the old, firm surface (rock that was blown clear had no slab on it); and
+## what was cut out of snow is snow, whatever its steepness: a crown step or
+## a debris edge is not rock
+func _lay_changes(
+	vertex: int, stride: int, count: int,
+	gradients: PackedVector2Array, at: int,
+	into: PackedByteArray, into_at: int
+) -> void:
+	for k in range(count):
+		var i := vertex + k * stride
+		var out := into_at + k
+		if float(_grid.debris.get(i, 0.0)) >= DEBRIS_MIN:
+			into[out] = GameEnums.SurfaceType.SNOW_PACKED
+		elif _grid.beds.has(i) and not is_blown_clear(i, gradients[at + k]):
+			into[out] = GameEnums.SurfaceType.SNOW_FIRM
+		elif into[out] > SNOW_LAST and into[out] != GameEnums.SurfaceType.ICE and _grid.cut_snow.has(i):
+			into[out] = GameEnums.SurfaceType.SNOW_FIRM
 
 
 ## Does the wind keep this ground clear of snow (rock, or loose stones)?
-func is_blown_clear(cell: TerrainCell) -> bool:
-	return cell.bareness >= bare_threshold or (cell.rubble >= rubble_threshold and cell.slope_angle <= scree_max_slope)
+func is_blown_clear(vertex: int, gradient: Vector2) -> bool:
+	return (
+		_grid.bareness[vertex] >= roundi(bare_threshold * 100.0)
+		or (_grid.rubble[vertex] >= roundi(rubble_threshold * 100.0) and gradient.length() <= tan(deg_to_rad(scree_max_slope)))
+	)
 
 
-## How much water gathers on a cell (0-1): none on ribs, crags and knolls,
-## which stand out in the wind and are blown dry
-func _water_on(cell: TerrainCell) -> float:
-	return 0.0 if cell.bareness > 0.0 else cell.drainage
+## Is this ground part of the glacier?
+func is_glacier(vertex: int) -> bool:
+	if _glacier == null:
+		return false
+	var x := vertex % _grid.width
+	var z := vertex / _grid.width
+	if _ice_on_vertices:
+		return _glacier.weights[z * _glacier.grid_width + x] >= 0.5
+	return _glacier.weight_at(_grid.origin + Vector2(x, z) * _grid.cell_size) >= 0.5
 
 
 ## Set the snow line from the loaded terrain's elevation range: the lowest
@@ -138,109 +411,9 @@ func configure_for_elevation_range(min_elevation: float, max_elevation: float, r
 	scree_band_height = clampf(range_height * 0.2, 30.0, 200.0)
 
 
-## Sun exposure for a cell under the current sun position (0-1)
-func get_sun_exposure(cell: TerrainCell, time_of_day: float = 12.0) -> float:
-	return _calculate_sun_exposure(cell, time_of_day)
-
-
-## Classify rock/below snow line surfaces
-func _classify_rock_surface(cell: TerrainCell, temp: float) -> GameEnums.SurfaceType:
-	# Wet rock near drainage/water
-	if _water_on(cell) > 0.6 or cell.is_wet:
-		return GameEnums.SurfaceType.ROCK_WET
-
-	# Scree on steep rocky slopes, as steep as it holds
-	if cell.slope_angle >= scree_min_slope and cell.slope_angle <= scree_max_slope:
-		return GameEnums.SurfaceType.SCREE
-
-	# Ice on cold rock with moisture
-	if temp < freeze_threshold and _water_on(cell) > 0.3:
-		return GameEnums.SurfaceType.ICE
-
-	return GameEnums.SurfaceType.ROCK_DRY
-
-
-## Classify steep surfaces (cliffs, very steep faces)
-func _classify_steep_surface(cell: TerrainCell, temp: float) -> GameEnums.SurfaceType:
-	# Too steep for snow to accumulate - mostly rock
-	if temp < freeze_threshold:
-		# Cold enough for ice
-		if _water_on(cell) > 0.2:
-			return GameEnums.SurfaceType.ICE
-		return GameEnums.SurfaceType.MIXED
-
-	return GameEnums.SurfaceType.ROCK_DRY
-
-
-## Classify snow surfaces
-func _classify_snow_surface(
-	cell: TerrainCell,
-	temp: float,
-	sun_exposure: float
-) -> GameEnums.SurfaceType:
-	# Fresh powder
-	if is_precipitating and recent_precipitation == "snow":
-		return GameEnums.SurfaceType.SNOW_POWDER
-
-	if time_since_precipitation < 6.0 and recent_precipitation == "snow":
-		return GameEnums.SurfaceType.SNOW_POWDER
-
-	# Ice formation conditions
-	if _should_form_ice(cell, temp, sun_exposure):
-		return GameEnums.SurfaceType.ICE
-
-	# Soft snow (warm enough to soften)
-	if temp > soft_snow_threshold:
-		return GameEnums.SurfaceType.SNOW_SOFT
-
-	# Firm snow (cold, consolidated)
-	return GameEnums.SurfaceType.SNOW_FIRM
-
-
-## Check if ice should form
-func _should_form_ice(cell: TerrainCell, temp: float, sun_exposure: float) -> bool:
-	# Ice forms from melt-freeze cycles
-	# High sun exposure during day + freezing at night
-
-	# Recent melt conditions
-	var had_melt := temp > -2.0 or sun_exposure > 0.7
-
-	# Current freeze conditions
-	var is_freezing := temp < freeze_threshold
-
-	# Shaded aspects hold ice longer
-	var shade_factor := 1.0 - sun_exposure
-
-	# Concave areas collect water and ice (see _water_on; asked for nearly every
-	# cell of the mountain, so without a call)
-	var drainage_factor := 0.0 if cell.bareness > 0.0 else cell.drainage
-
-	# Ice probability
-	var ice_prob := 0.0
-
-	if had_melt and is_freezing:
-		ice_prob += 0.4
-
-	ice_prob += shade_factor * 0.3
-	ice_prob += drainage_factor * 0.2
-
-	# North-facing slopes in northern hemisphere hold ice
-	if cell.aspect > 315.0 or cell.aspect < 45.0:
-		ice_prob += 0.2
-
-	return ice_prob > 0.5
-
-
 # =============================================================================
-# TEMPERATURE CALCULATIONS
+# WEATHER
 # =============================================================================
-
-## Get temperature at a given elevation
-func get_temperature_at(elevation: float) -> float:
-	# Temperature decreases with elevation (lapse rate)
-	var elevation_diff := elevation - snow_line
-	return base_temperature - (elevation_diff / 100.0) * lapse_rate
-
 
 ## Update environmental state
 func update_environment(
@@ -266,28 +439,6 @@ func update_environment(
 func advance_time(hours: float) -> void:
 	if not is_precipitating:
 		time_since_precipitation += hours
-
-
-func _calculate_sun_exposure(cell: TerrainCell, time_of_day: float) -> float:
-	# Simplified sun exposure calculation
-	if sun_altitude < 0:
-		return 0.0  # Sun below horizon
-
-	# Calculate based on aspect vs sun direction
-	var aspect_diff := absf(cell.aspect - sun_azimuth)
-	if aspect_diff > 180.0:
-		aspect_diff = 360.0 - aspect_diff
-
-	# South-facing gets most sun (in northern hemisphere)
-	var aspect_factor := 1.0 - (aspect_diff / 180.0)
-
-	# Steeper slopes facing sun get more exposure
-	var slope_factor := sin(deg_to_rad(cell.slope_angle)) * aspect_factor
-
-	# Sun altitude affects overall exposure
-	var altitude_factor := sin(deg_to_rad(sun_altitude))
-
-	return clampf(altitude_factor * (0.5 + 0.5 * slope_factor), 0.0, 1.0)
 
 
 # =============================================================================

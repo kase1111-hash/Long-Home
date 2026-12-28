@@ -100,6 +100,7 @@ func _ready() -> void:
 	_prompt = _make_panel(PROMPT_TEXT, 24)
 	_note = _make_panel("", 30)
 	_note_label = _note.get_child(0) as Label
+	_note_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
 	EventBus.game_state_changed.connect(_on_game_state_changed)
 	EventBus.run_ended.connect(_on_run_ended)
@@ -335,6 +336,12 @@ func announce(text: String) -> void:
 	for i in 3:
 		await get_tree().process_frame
 	await _fade_sound(1.0, 0.0, FADE_OUT).finished
+
+
+## Say something else in the note that is up (how far the work has come)
+func tell(text: String) -> void:
+	if is_waiting():
+		_note_label.text = text
 
 
 func done() -> void:

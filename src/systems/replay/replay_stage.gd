@@ -218,6 +218,8 @@ func show_frame(a: RecordingService.RecordedFrame, b: RecordingService.RecordedF
 	shown_yaw = lerp_angle(a.player_rotation, b.player_rotation, t)
 	shown_time = lerpf(a.timestamp, b.timestamp, t)
 	_put_climber(a, b, t, speed)
+	# The ground has its detail where the replay is
+	_terrain.set_focus(shown_position, player.velocity * speed)
 	if is_instance_valid(_effects):
 		_effects.set_speed(speed)
 

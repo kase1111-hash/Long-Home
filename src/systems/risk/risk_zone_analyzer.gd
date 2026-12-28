@@ -1,7 +1,8 @@
 class_name RiskZoneAnalyzer
 extends Node
 ## Analyzes terrain for risk zones and point-of-no-return detection
-## Pre-computes risk fields for efficient real-time queries
+## Asks the terrain service only for what it needs of a place (slope, surface,
+## cliff distance), never for whole cells in numbers
 ##
 ## Design Philosophy:
 ## - Risk zones are invisible but felt
@@ -36,11 +37,9 @@ enum ZoneType {
 # =============================================================================
 
 @export_group("Zone Detection")
-## Range to scan for risk zones
-@export var scan_range: float = 50.0
 ## Update interval for zone analysis
 @export var update_interval: float = 0.5
-## Grid resolution for risk field
+## Places nearer to each other than this have the same risk (metres)
 @export var grid_resolution: float = 5.0
 
 @export_group("Thresholds")
@@ -67,7 +66,8 @@ var player_velocity: Vector3 = Vector3.ZERO
 ## Current zone type
 var current_zone: ZoneType = ZoneType.SAFE
 
-## Risk field (position hash -> risk value)
+## Risk at the places somebody has asked about since the last update (position
+## hash -> risk value)
 var risk_field: Dictionary = {}
 
 ## Update timer
@@ -143,8 +143,8 @@ func _update_risk_analysis() -> void:
 		else:
 			risk_zone_exited.emit(old_zone)
 
-	# Update risk field around player
-	_update_risk_field()
+	# What was said about places round the climber is old now
+	risk_field.clear()
 
 	# Find escape routes
 	_analyze_escape_routes()
@@ -181,36 +181,22 @@ func _analyze_current_zone() -> ZoneType:
 	return ZoneType.SAFE
 
 
-func _update_risk_field() -> void:
-	risk_field.clear()
-
-	var half_range := scan_range / 2.0
-	var step := grid_resolution
-
-	for x in range(-int(half_range / step), int(half_range / step) + 1):
-		for z in range(-int(half_range / step), int(half_range / step) + 1):
-			var pos := player_position + Vector3(x * step, 0, z * step)
-			var risk := _calculate_position_risk(pos)
-			var hash := _position_hash(pos)
-			risk_field[hash] = risk
-
-
 func _calculate_position_risk(position: Vector3) -> float:
-	var cell := terrain_service.get_cell_at(position)
-	if cell == null:
+	if terrain_service == null or not terrain_service.has_terrain_at(position):
 		return 0.5  # Unknown = moderate risk
 
 	var risk := 0.0
 
 	# Slope contribution
-	risk += clampf(cell.slope_angle / 60.0, 0.0, 1.0) * 0.4
+	risk += clampf(terrain_service.get_slope_at(position) / 60.0, 0.0, 1.0) * 0.4
 
 	# Cliff contribution
-	if cell.distance_to_cliff < cliff_danger_distance:
-		risk += (1.0 - cell.distance_to_cliff / cliff_danger_distance) * 0.4
+	var cliff_distance := terrain_service.get_cliff_distance(position)
+	if cliff_distance < cliff_danger_distance:
+		risk += (1.0 - cliff_distance / cliff_danger_distance) * 0.4
 
 	# Surface contribution
-	match cell.surface_type:
+	match terrain_service.get_surface_at(position):
 		GameEnums.SurfaceType.ICE:
 			risk += 0.3
 		GameEnums.SurfaceType.SCREE:
@@ -256,24 +242,23 @@ func _analyze_escape_direction(direction: Vector3) -> EscapeRoute:
 
 	while check_distance < max_distance:
 		var check_pos := player_position + direction * check_distance
-		var cell := terrain_service.get_cell_at(check_pos)
-
-		if cell == null:
+		if not terrain_service.has_terrain_at(check_pos):
 			break
+		var slope := terrain_service.get_slope_at(check_pos)
 
 		# Calculate difficulty for this segment
 		var segment_difficulty := 0.0
 
 		# Uphill is harder
-		if cell.slope_direction.dot(direction) < 0:
-			segment_difficulty += cell.slope_angle / 45.0 * 0.5
+		if terrain_service.get_slope_direction_at(check_pos).dot(direction) < 0:
+			segment_difficulty += slope / 45.0 * 0.5
 
 		# Bad surface is harder
-		if cell.surface_type == GameEnums.SurfaceType.ICE:
+		if terrain_service.get_surface_at(check_pos) == GameEnums.SurfaceType.ICE:
 			segment_difficulty += 0.4
 
 		# Near cliff is impossible
-		if cell.distance_to_cliff < 3.0:
+		if terrain_service.get_cliff_distance(check_pos) < 3.0:
 			route.difficulty = 1.0
 			return route
 
@@ -281,7 +266,7 @@ func _analyze_escape_direction(direction: Vector3) -> EscapeRoute:
 		samples += 1
 
 		# Check if we've reached safety
-		if cell.is_exit_zone or cell.slope_angle < 25.0:
+		if slope < 25.0 or terrain_service.is_exit_zone_at(check_pos):
 			route.distance = check_distance
 			route.difficulty = total_difficulty / samples if samples > 0 else 0.5
 			route.safe_zone_position = check_pos
@@ -337,9 +322,9 @@ func _calculate_distance_to_ponr() -> float:
 		for dir_offset in [0, 45, -45, 90, -90]:
 			var escape_dir := velocity_dir.rotated(Vector3.UP, deg_to_rad(dir_offset))
 			var escape_pos := check_pos + escape_dir * 20.0
-			var cell := terrain_service.get_cell_at(escape_pos)
 
-			if cell and (cell.is_exit_zone or cell.slope_angle < 30.0):
+			# (every exit zone is gentler than this)
+			if terrain_service.has_terrain_at(escape_pos) and terrain_service.get_slope_at(escape_pos) < 30.0:
 				has_escape = true
 				break
 
@@ -364,7 +349,9 @@ func update_player(position: Vector3, velocity: Vector3) -> void:
 ## Get risk at position
 func get_risk_at(position: Vector3) -> float:
 	var hash := _position_hash(position)
-	return risk_field.get(hash, _calculate_position_risk(position))
+	if not risk_field.has(hash):
+		risk_field[hash] = _calculate_position_risk(position)
+	return risk_field[hash]
 
 
 ## Get current zone type

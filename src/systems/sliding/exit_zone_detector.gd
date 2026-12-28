@@ -25,6 +25,16 @@ var scan_interval: float = 0.2
 ## Minimum quality to consider viable
 var min_viable_quality: float = 0.3
 
+## How far to the side of the way (degrees) one can still be steered for, and
+## from how far away (metres) it takes some control over the slide (0-1)
+const WIDEST_ANGLE := 45.0
+const WIDEST_COSINE := 0.7071
+const FAR := 30.0
+const CONTROL_FOR_FAR := 0.5
+
+## So many of the best exit zones ahead are followed
+const KEPT := 12
+
 ## Warning distance for approaching exit
 var approach_warning_distance: float = 15.0
 
@@ -67,12 +77,12 @@ class ExitZone:
 
 	func calculate_viability(player_speed: float, player_control: float) -> void:
 		# Can't reach if angle too steep
-		if absf(angle) > 45.0:
+		if absf(angle) > WIDEST_ANGLE:
 			is_viable = false
 			return
 
 		# Can't reach if too far and low control
-		if distance > 30.0 and player_control < 0.5:
+		if distance > FAR and player_control < CONTROL_FOR_FAR:
 			is_viable = false
 			return
 
@@ -141,43 +151,43 @@ func _scan_for_exits() -> void:
 	# Scan ahead in velocity direction
 	var scan_dir := velocity.normalized() if velocity.length() > 0.5 else state.slope_direction
 
-	# Get cells in a cone ahead
-	var cells := terrain_service.get_cells_in_radius(position, scan_distance)
-
-	for cell in cells:
-		if not cell.is_exit_zone:
+	# How good each place in reach ahead is, for how far away it is. On gentle
+	# ground there are more than a thousand of them.
+	var reach := scan_distance if state.control >= CONTROL_FOR_FAR else minf(scan_distance, FAR)
+	var places := terrain_service.exit_zones_in_radius(position, reach)
+	var scores := PackedFloat32Array()
+	var candidates := PackedInt32Array()
+	for k in range(places.size()):
+		var place := places[k]
+		if place.w < min_viable_quality:
 			continue
-
-		if cell.exit_zone_quality < min_viable_quality:
+		# Ahead, not behind or too far to the side
+		var to_place := Vector3(place.x, place.y, place.z) - position
+		var away := to_place.length()
+		if to_place.dot(scan_dir) < WIDEST_COSINE * away:
 			continue
+		scores.append(place.w / (away + 1.0))
+		candidates.append(k)
 
-		# Check if zone is ahead (not behind)
-		var to_zone := cell.position - position
-		var dot := to_zone.normalized().dot(scan_dir)
-
-		if dot < 0.3:  # Behind or too far to side
-			continue
-
-		# Create exit zone data
+	# The best of them, best first
+	for n in range(mini(KEPT, scores.size())):
+		var best := 0
+		for k in range(1, scores.size()):
+			if scores[k] > scores[best]:
+				best = k
+		var place := places[candidates[best]]
+		scores[best] = -1.0
 		var zone := ExitZone.new()
-		zone.position = cell.position
-		zone.quality = cell.exit_zone_quality
+		zone.position = Vector3(place.x, place.y, place.z)
+		zone.quality = place.w
+		var to_zone := zone.position - position
 		zone.distance = to_zone.length()
-		zone.angle = rad_to_deg(acos(clampf(dot, -1.0, 1.0)))
-		zone.slope = cell.slope_angle
-		zone.surface = cell.surface_type
-
+		zone.angle = rad_to_deg(acos(clampf(to_zone.normalized().dot(scan_dir), -1.0, 1.0)))
+		zone.slope = terrain_service.get_slope_at(zone.position)
+		zone.surface = terrain_service.get_surface_at(zone.position)
 		zone.calculate_viability(state.speed, state.control)
-
 		if zone.is_viable:
 			tracked_zones.append(zone)
-
-	# Sort by quality * distance factor
-	tracked_zones.sort_custom(func(a: ExitZone, b: ExitZone):
-		var score_a := a.quality / (a.distance + 1.0)
-		var score_b := b.quality / (b.distance + 1.0)
-		return score_a > score_b
-	)
 
 	# Update best zone
 	if tracked_zones.size() > 0:
