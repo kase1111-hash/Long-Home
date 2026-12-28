@@ -62,6 +62,11 @@ class MountainData:
 	## Metres down from the summit to base camp as built (0: a share of
 	## total_descent, see get_built_descent)
 	var built_descent: float = 0.0
+	## What the way down is made of, from the summit to base camp (see
+	## _create_stretches; empty: a plain descent)
+	var stretches: Array[Dictionary] = []
+	## Metres above base camp up to which the snow gives way to rock and scree
+	var snow_line: float = 45.0
 	## Size of the glacier on the flank (0 = none, 1 = a big valley glacier)
 	var glacier_extent: float = 0.0
 
@@ -248,6 +253,7 @@ func _ready() -> void:
 func _load_mountains() -> void:
 	# Create built-in mountains
 	_create_builtin_mountains()
+	_create_stretches()
 
 	# Load any custom mountains from files
 	_load_custom_mountains()
@@ -400,6 +406,104 @@ func _create_builtin_mountains() -> void:
 	long_way.preview_image = "res://assets/images/mountains/long_way_down.png"
 	long_way.prerequisite_mountains = ["storm_peak"]
 	mountains[long_way.id] = long_way
+
+
+## What each mountain asks on the way down, from the summit to base camp.
+##
+## A stretch says what it is (kind: ProceduralMountainGenerator.StretchKind), how
+## long it is down the mountain (length, metres; all of them together are fitted
+## to the length of the ground), how steep the line is on it (grade, degrees),
+## and how far the line moves across the mountain (shift, metres). What else it
+## may say depends on the kind:
+##   open    half width of the open snow (metres)
+##   BOWL    foot: how steep it still is at its foot (degrees); lips: how many
+##   COULOIR half: half width where it is narrowest; wall: height of its walls;
+##           bend: how far it swings to either side (metres)
+##   BAND, SHELF  height: of the cliff; ramp: steepness of the way through it
+##           (degrees); gap: half width of that way (metres)
+##   GLACIER rows: metres from one row of crevasses to the next; weave: how far
+##           the way through swings to either side
+##   GATES   rows: metres between them; weave: how far they are set over;
+##           trees: made of trees (true) or boulders (false)
+##   FORK    out: how far the long way swings out; height: of the cliff between;
+##           chute: steepness of the direct way through it (degrees)
+func _create_stretches() -> void:
+	var kinds := ProceduralMountainGenerator.StretchKind
+	mountains["knife_edge"].stretches.assign([
+		{"kind": kinds.SUMMIT, "length": 70.0, "grade": 18.0},
+		{"kind": kinds.RUN, "length": 130.0, "grade": 21.0, "shift": 40.0},
+		{"kind": kinds.BOWL, "length": 260.0, "grade": 26.0, "foot": 18.0, "shift": 40.0, "lips": 2},
+		{"kind": kinds.RUN, "length": 90.0, "grade": 14.0, "shift": -30.0},
+		{"kind": kinds.SHELF, "length": 130.0, "shift": -110.0, "height": 11.0, "ramp": 28.0, "gap": 12.0},
+		{"kind": kinds.RUN, "length": 170.0, "grade": 21.0, "shift": 20.0},
+		{"kind": kinds.GATES, "length": 250.0, "grade": 20.0, "shift": 60.0, "rows": 34.0, "weave": 4.5, "trees": true},
+		{"kind": kinds.RUN, "length": 120.0, "grade": 16.0},
+		{"kind": kinds.COULOIR, "length": 170.0, "grade": 27.0, "half": 13.0, "wall": 10.0, "bend": 8.0},
+		{"kind": kinds.BENCH, "length": 55.0, "grade": 13.0},
+		{"kind": kinds.RUN_OUT, "length": 190.0, "grade": 18.0},
+	])
+	mountains["north_face"].stretches.assign([
+		{"kind": kinds.SUMMIT, "length": 60.0, "grade": 20.0},
+		{"kind": kinds.BOWL, "length": 270.0, "grade": 26.0, "foot": 18.0, "shift": 50.0, "lips": 3},
+		{"kind": kinds.RUN, "length": 90.0, "grade": 14.0},
+		{"kind": kinds.BAND, "length": 175.0, "grade": 14.0, "shift": -120.0, "height": 18.0, "ramp": 30.0, "gap": 10.0},
+		{"kind": kinds.RUN, "length": 140.0, "grade": 23.0},
+		{"kind": kinds.GLACIER, "length": 330.0, "grade": 18.0, "shift": 90.0, "rows": 40.0, "weave": 7.0},
+		{"kind": kinds.RUN, "length": 110.0, "grade": 23.0},
+		{"kind": kinds.FORK, "length": 300.0, "grade": 23.0, "out": 95.0, "height": 14.0},
+		{"kind": kinds.GATES, "length": 250.0, "grade": 21.0, "shift": -40.0, "rows": 32.0, "weave": 5.0, "trees": true},
+		{"kind": kinds.RUN_OUT, "length": 240.0, "grade": 19.0},
+	])
+	mountains["the_couloir"].stretches.assign([
+		{"kind": kinds.SUMMIT, "length": 50.0, "grade": 22.0},
+		{"kind": kinds.RUN, "length": 80.0, "grade": 25.0, "shift": -30.0},
+		{"kind": kinds.COULOIR, "length": 420.0, "grade": 31.0, "half": 8.5, "wall": 19.0, "bend": 13.0},
+		{"kind": kinds.BENCH, "length": 60.0, "grade": 13.0},
+		{"kind": kinds.BOWL, "length": 230.0, "grade": 28.0, "foot": 19.0, "shift": 60.0, "lips": 2},
+		{"kind": kinds.BAND, "length": 180.0, "grade": 14.0, "shift": 130.0, "height": 22.0, "ramp": 31.0, "gap": 9.0},
+		{"kind": kinds.ICY_PITCH, "length": 100.0, "grade": 26.0},
+		{"kind": kinds.RUN, "length": 130.0, "grade": 18.0},
+		{"kind": kinds.GLACIER, "length": 200.0, "grade": 17.0, "shift": -40.0, "rows": 38.0, "weave": 7.0},
+		{"kind": kinds.COULOIR, "length": 280.0, "grade": 30.0, "shift": -30.0, "half": 7.8, "wall": 17.0, "bend": 12.0},
+		{"kind": kinds.BENCH, "length": 60.0, "grade": 13.0},
+		{"kind": kinds.FORK, "length": 300.0, "grade": 24.0, "out": -100.0, "height": 16.0},
+		{"kind": kinds.RUN_OUT, "length": 240.0, "grade": 19.0},
+	])
+	mountains["storm_peak"].stretches.assign([
+		{"kind": kinds.SUMMIT, "length": 60.0, "grade": 20.0},
+		{"kind": kinds.ICY_PITCH, "length": 110.0, "grade": 25.0},
+		{"kind": kinds.SHELF, "length": 140.0, "shift": 160.0, "height": 20.0, "ramp": 31.0, "gap": 10.0},
+		{"kind": kinds.BOWL, "length": 280.0, "grade": 29.0, "foot": 19.0, "shift": -40.0, "lips": 3},
+		{"kind": kinds.RUN, "length": 120.0, "grade": 14.0},
+		{"kind": kinds.GLACIER, "length": 420.0, "grade": 18.0, "shift": -120.0, "rows": 37.0, "weave": 7.0},
+		{"kind": kinds.BAND, "length": 190.0, "grade": 14.0, "shift": 130.0, "height": 23.0, "ramp": 31.0, "gap": 8.5},
+		{"kind": kinds.RUN, "length": 150.0, "grade": 24.0},
+		{"kind": kinds.FORK, "length": 330.0, "grade": 24.0, "shift": -40.0, "out": 110.0, "height": 18.0},
+		{"kind": kinds.ICY_PITCH, "length": 90.0, "grade": 25.0},
+		{"kind": kinds.RUN, "length": 140.0, "grade": 14.0},
+		{"kind": kinds.COULOIR, "length": 230.0, "grade": 30.5, "half": 8.5, "wall": 16.0, "bend": 12.0},
+		{"kind": kinds.BENCH, "length": 60.0, "grade": 13.0},
+		{"kind": kinds.GATES, "length": 260.0, "grade": 21.0, "shift": 50.0, "rows": 30.0, "weave": 5.5, "trees": false},
+		{"kind": kinds.RUN_OUT, "length": 250.0, "grade": 19.0},
+	])
+	mountains["long_way_down"].stretches.assign([
+		{"kind": kinds.SUMMIT, "length": 60.0, "grade": 20.0},
+		{"kind": kinds.SHELF, "length": 145.0, "shift": -165.0, "height": 22.0, "ramp": 31.0, "gap": 9.5},
+		{"kind": kinds.BOWL, "length": 300.0, "grade": 30.0, "foot": 20.0, "shift": 60.0, "lips": 4},
+		{"kind": kinds.RUN, "length": 90.0, "grade": 14.0},
+		{"kind": kinds.BAND, "length": 200.0, "grade": 14.0, "shift": 145.0, "height": 26.0, "ramp": 31.0, "gap": 8.0},
+		{"kind": kinds.RUN, "length": 140.0, "grade": 22.0},
+		{"kind": kinds.GLACIER, "length": 510.0, "grade": 18.0, "shift": -140.0, "rows": 36.0, "weave": 7.0},
+		{"kind": kinds.COULOIR, "length": 300.0, "grade": 31.0, "half": 7.6, "wall": 21.0, "bend": 13.0},
+		{"kind": kinds.RUN, "length": 120.0, "grade": 14.0},
+		{"kind": kinds.FORK, "length": 360.0, "grade": 24.0, "out": 118.0, "height": 20.0},
+		{"kind": kinds.ICY_PITCH, "length": 90.0, "grade": 26.0},
+		{"kind": kinds.SHELF, "length": 140.0, "shift": 145.0, "height": 19.0, "ramp": 31.0, "gap": 9.0},
+		{"kind": kinds.RUN, "length": 180.0, "grade": 20.0, "shift": -40.0},
+		{"kind": kinds.GATES, "length": 340.0, "grade": 21.0, "shift": -60.0, "rows": 28.0, "weave": 6.0, "trees": false},
+		{"kind": kinds.BAND, "length": 170.0, "grade": 14.0, "shift": 90.0, "height": 16.0, "ramp": 30.0, "gap": 9.0},
+		{"kind": kinds.RUN_OUT, "length": 290.0, "grade": 18.0},
+	])
 
 
 func _load_custom_mountains() -> void:

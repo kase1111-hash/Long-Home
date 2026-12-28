@@ -1,0 +1,143 @@
+extends "res://tests/smoke_ski.gd"
+## Headless test for the lips in the bowls (or with the splitboard: --board),
+## ridden in the running game on "The Knife Edge":
+##   1. every lip throws a rider who comes to it at 9 to 15 m/s into the air for
+##      0.5 to 1.1 seconds, who then comes down on skis and rides on
+##   2. slowly over its edge one keeps to the snow
+##   3. nothing else lets go of the skis on the line and beside it: no drift, no
+##      roll of snow
+##
+##   godot --headless --audio-driver Dummy --path . -s res://tests/smoke_lip.gd [-- --board]
+
+## ProceduralMountainGenerator.StretchKind.BOWL
+const BOWL := 3
+const RUN_UP := 22.0
+const AIR := Vector2(0.5, 1.1)
+
+
+func _run() -> void:
+	seed(31415)
+	_label = "smoke_lip"
+	_state_manager = root.get_node_or_null("/root/GameStateManager")
+	_enums = root.get_node_or_null("/root/GameEnums")
+	_locator = root.get_node_or_null("/root/ServiceLocator")
+	_event_bus = root.get_node_or_null("/root/EventBus")
+	_event_bus.incident_recorded.connect(func(kind: String, context: Dictionary) -> void:
+		if kind == "ski_crash":
+			_crashes += 1
+			print("[%s] a crash: %s" % [_label, str(context)])
+	)
+	if not await _boot_descent():
+		return
+	var player: Node3D = _locator.get_service("PlayerController") as Node3D
+	var terrain: Object = _locator.get_service("TerrainService")
+	var lips: Array[Vector2] = []
+	if terrain.procedural_result != null:
+		for stretch in terrain.procedural_result.stretches:
+			if stretch.kind == BOWL:
+				for lip in stretch.lips:
+					lips.append(lip)
+	if lips.is_empty():
+		_finish("no lips on this mountain")
+		return
+	# Which way is down: along the mountain, from the summit to base camp
+	var down := Vector3(0.0, 0.0, signf(terrain.goal_position.z - terrain.start_position.z))
+
+	Engine.physics_ticks_per_second = 240
+	Engine.time_scale = 4.0
+	player.posture.micro_slip_probability_scale = 0.0
+	# Trees and boulders are another matter: only the ground counts here
+	for body in get_nodes_in_group("scatter_obstacle"):
+		player.add_collision_exception_with(body)
+	_place(player, terrain, lips[0] - Vector2(down.x, down.z) * 40.0)
+	await _seconds(0.5)
+	await _tap("skis_toggle")
+	await _seconds(player.gear_action_duration + 0.5)
+	_expect(player.is_on_skis(), "on skis")
+
+	for lip in lips:
+		for speed: float in [9.0, 12.0, 15.0]:
+			var ride := await _ride(player, terrain, lip, down, speed)
+			print("[%s] lip at (%.0f, %.0f), %.1f m/s at its edge: %.2f s in the air, %.1f m high, comes down at %.1f m/s, then %s" % [
+				_label, lip.x, lip.y, ride["speed"], ride["air"], ride["high"], ride["blow"], _state_name(player.current_state)])
+			_expect(ride["air"] >= AIR.x and ride["air"] <= AIR.y, "a lip throws one into the air (%.2f s at %.1f m/s)" % [ride["air"], ride["speed"]])
+			_expect(ride["crashes"] == 0 and _state_name(player.current_state) == "SKIING", "and one comes down on one's skis")
+	var slow := await _ride(player, terrain, lips[0], down, 2.5)
+	_expect(slow["speed"] < 6.0 and slow["air"] < 0.35, "slowly over its edge one keeps to the snow (%.2f s at %.1f m/s)" % [slow["air"], slow["speed"]])
+	Engine.time_scale = 1.0
+	Engine.physics_ticks_per_second = 60
+	_check_open_snow(player, terrain, lips)
+	_finish("")
+
+
+func _place(player: Node3D, terrain: Object, at: Vector2) -> void:
+	var spot := Vector3(at.x, 0.0, at.y)
+	spot.y = terrain.get_height_at(spot) + 0.1
+	player.global_position = spot
+	player.jumped()
+
+
+## Straight down over a lip with a run-up. speed: how fast one sets out
+func _ride(player: Node3D, terrain: Object, lip: Vector2, down: Vector3, speed: float) -> Dictionary:
+	var from := lip - Vector2(down.x, down.z) * (RUN_UP if speed > 6.0 else 4.0)
+	_place(player, terrain, from)
+	var ahead: float = terrain.get_height_at(player.global_position + down * 3.0)
+	var along := (Vector3(0.0, ahead - terrain.get_height_at(player.global_position), 0.0) + down * 3.0).normalized()
+	player.velocity = along * speed
+	player.look_at(player.global_position + down, Vector3.UP)
+	player.change_state(_enums.PlayerMovementState["SKIING"])
+	player.ski.heading = down
+	player.set_stability(1.0)
+	var before := _crashes
+	var air := 0
+	var out := {"speed": 0.0, "air": 0.0, "high": 0.0, "blow": 0.0, "crashes": 0}
+	var landed := func(blow: float) -> void: out["blow"] = maxf(out["blow"], blow)
+	player.landed.connect(landed)
+	for _i in range(900):
+		await physics_frame
+		var past: float = (Vector2(player.global_position.x, player.global_position.z) - lip).dot(Vector2(down.x, down.z))
+		if past < -0.5:
+			out["speed"] = player.velocity.length()
+			air = 0
+		elif not player.is_on_floor():
+			air += 1
+			out["air"] = maxf(out["air"], float(air) / 60.0)
+			out["high"] = maxf(out["high"], player.get_height_above_terrain())
+		else:
+			air = 0
+		if past > 34.0:
+			break
+	player.landed.disconnect(landed)
+	out["crashes"] = _crashes - before
+	return out
+
+
+## Nothing but a lip is taken for one: not where the line goes and beside it, and
+## farther out only the edge of a crag here and there
+func _check_open_snow(player: Node3D, terrain: Object, lips: Array[Vector2]) -> void:
+	var tried := Vector2i.ZERO
+	var let_go := Vector2i.ZERO
+	var corridor: PackedVector2Array = terrain.procedural_result.corridor
+	for i in range(20, corridor.size() - 20, 2):
+		var along := (corridor[i + 4] - corridor[i - 4]).normalized()
+		for off in range(-24, 25, 3):
+			var at := corridor[i] + along.orthogonal() * float(off)
+			var near := false
+			for lip in lips:
+				near = near or lip.distance_to(at) < 20.0
+			if near:
+				continue
+			player.global_position = Vector3(at.x, 0.0, at.y)
+			player.velocity = Vector3(along.x, 0.0, along.y) * 12.0
+			player.current_cell = terrain.get_cell_at(player.global_position)
+			if player.current_cell == null or player.current_cell.slope_angle > 40.0:
+				continue
+			var lets_go: bool = player.is_at_a_lip()
+			if absi(off) <= 9:
+				tried.x += 1
+				let_go.x += int(lets_go)
+			else:
+				tried.y += 1
+				let_go.y += int(lets_go)
+	_expect(tried.x > 2000 and let_go.x == 0, "nothing else lets go of the skis on the line (%d of %d places)" % [let_go.x, tried.x])
+	_expect(tried.y > 2000 and float(let_go.y) < float(tried.y) * 0.01, "and only a crag's edge now and then beside it (%d of %d places)" % [let_go.y, tried.y])
