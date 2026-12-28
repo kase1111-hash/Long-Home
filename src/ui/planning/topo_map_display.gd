@@ -105,6 +105,9 @@ var summit_position: Vector2 = Vector2.ZERO
 ## Base/safety position (world)
 var base_position: Vector2 = Vector2.ZERO
 
+## High camp, where the way up of a full route begins (HighCamp)
+var camp_position: Vector2 = Vector2.ZERO
+
 ## Current cursor world position
 var cursor_world_pos: Vector2 = Vector2.ZERO
 
@@ -182,6 +185,8 @@ func _generate_map() -> void:
 	var goal_3d: Vector3 = terrain_service.goal_position
 	if goal_3d != Vector3.ZERO:
 		base_position = Vector2(goal_3d.x, goal_3d.z)
+	var camp_3d := HighCamp.place_on(terrain_service)
+	camp_position = Vector2(camp_3d.x, camp_3d.z) if camp_3d != Vector3.ZERO else base_position
 
 	# Map data and base image are generated once per terrain load and shared
 	# with the physical, pause and replay maps
@@ -336,6 +341,8 @@ func _update_route_overlay() -> void:
 	# Draw base marker
 	var base_img := _world_to_image(base_position)
 	_draw_endpoint(image, base_img, base_color, "B")
+	if full_route:
+		_draw_endpoint(image, _world_to_image(camp_position), base_color, "C")
 
 	route_overlay_texture = ImageTexture.create_from_image(image)
 	queue_redraw()
@@ -649,12 +656,12 @@ func _leg_waypoints(leg: int) -> Array[Vector2]:
 
 
 ## The planned line for a leg (default: the leg being edited). Ascent runs
-## base camp to summit, descent summit to base camp.
+## high camp to summit, descent summit to base camp.
 func get_planned_route(leg: int = -1) -> Array[Vector2]:
 	var resolved := active_leg if leg < 0 else leg
 	var route: Array[Vector2] = []
 	if resolved == GameEnums.RunPhase.ASCENT:
-		route.append(base_position)
+		route.append(camp_position)
 		route.append_array(_ascent_waypoints)
 		route.append(summit_position)
 	else:

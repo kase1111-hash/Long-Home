@@ -13,6 +13,7 @@ extends Node
 ##   var timer := ServiceLocator.get_service("SpeedrunTimer") as SpeedrunTimer
 ##   timer.get_elapsed_time()                       # seconds, this run
 ##   timer.get_personal_best(mountain_id, full)     # seconds, -1 when none
+##   timer.get_old_best(mountain_id, full)          # the same, on older ground
 ##   SpeedrunTimer.format_clock(754.0)              # "12:34"
 ##
 ## Splits are noted at fixed shares of the height between the summit and base
@@ -160,7 +161,7 @@ var category: Category = Category.ANY_PERCENT
 ## Current mountain
 var mountain_id: String = ""
 
-## The run being timed is a full route (base camp, summit, base camp)
+## The run being timed is a full route (high camp, summit, base camp)
 var full_route: bool = false
 
 ## The run still counts for its category (see _invalidate_run)
@@ -189,11 +190,11 @@ var current_splits: Array[Split] = []
 ## Last split time
 var last_split_time: float = 0.0
 
-## Personal bests by category and mountain
-var personal_bests: Dictionary = {}  # "mountain:category" -> RunData
+## Personal bests by mountain, route, category and ground (see _best_key)
+var personal_bests: Dictionary = {}  # -> RunData.to_dict()
 
-## Gold splits (best segments ever)
-var gold_splits: Dictionary = {}  # "mountain:split_name" -> float
+## Gold splits (best segments ever), by mountain, route, split and ground
+var gold_splits: Dictionary = {}  # -> float
 
 ## Has used rope this run (for No Rope category)
 var rope_used: bool = false
@@ -327,7 +328,7 @@ func record_split(split_id: String) -> void:
 
 	# Check for gold split
 	var gold := _get_gold_split(split_id)
-	if gold <= 0 or split.segment_time < gold:
+	if is_valid and (gold <= 0 or split.segment_time < gold):
 		split.is_gold = true
 		_save_gold_split(split_id, split.segment_time)
 		gold_split.emit(split.name, split.segment_time)
@@ -393,8 +394,8 @@ func _take_splits_from(run: RunContext) -> void:
 		last_split_time = time
 
 
-## Note the marks the climber has passed: a share of the height between the
-## summit and base camp, on the leg they are on
+## Note the marks the climber has passed: a share of the height of the leg they
+## are on. Up it is from the high camp to the summit, down to base camp.
 func _check_marks(position: Vector3) -> void:
 	var run := GameStateManager.current_run
 	var terrain := ServiceLocator.get_service("TerrainService") as TerrainService
@@ -404,11 +405,11 @@ func _check_marks(position: Vector3) -> void:
 	var bottom := terrain.goal_position.y
 	if top - bottom < 1.0:
 		return
-	var up_share := clampf((position.y - bottom) / (top - bottom), 0.0, 1.0)
+	var down_share := clampf((top - position.y) / (top - bottom), 0.0, 1.0)
 	for mark in SPLIT_MARKS.get(run.route_mode, []):
 		if int(mark["phase"]) != int(run.phase) or _has_split(mark["id"]):
 			continue
-		var share := up_share if int(mark["phase"]) == GameEnums.RunPhase.ASCENT else 1.0 - up_share
+		var share := HighCamp.share_climbed(run, terrain) if int(mark["phase"]) == GameEnums.RunPhase.ASCENT else down_share
 		if share >= float(mark["share"]):
 			record_split(mark["id"])
 
@@ -479,11 +480,32 @@ func get_personal_best(mount_id: String = "", full: bool = false, cat: Category 
 	return float(personal_bests.get(_best_key(mount_id, full, cat), {}).get("final_time", -1.0))
 
 
-## Where a best is filed. (Bests filed before this layout, under
-## "mountain:CATEGORY", counted any ended run, deaths included; they are not
-## read.)
+## Fastest return on a mountain on the shapes its ground had before, in seconds
+## (-1 when there is none). They stay where they were filed, to be looked at:
+## nothing is measured against them.
+func get_old_best(mount_id: String, full: bool = false, cat: Category = Category.ANY_PERCENT) -> float:
+	var key := _best_key(mount_id, full, cat)
+	var filed_under := "%s|%s|%s" % [mount_id, _mode_name(full), Category.keys()[cat]]
+	var best := -1.0
+	for other: String in personal_bests:
+		if other == key or (other != filed_under and not other.begins_with(filed_under + "|")):
+			continue
+		var time := float(personal_bests[other].get("final_time", -1.0))
+		if time > 0.0 and (best < 0.0 or time < best):
+			best = time
+	return best
+
+
+## Where a best is filed: by mountain, route and category, and by the shape of
+## the ground it was set on. (Filed without a number: on a shape before the
+## fourth. Bests filed under "mountain:CATEGORY" counted any ended run, deaths
+## included; they are not read.)
 static func _best_key(mount_id: String, full: bool, cat: Category) -> String:
-	return "%s|%s|%s" % [mount_id, "full" if full else "descent", Category.keys()[cat]]
+	return "%s|%s|%s|%d" % [mount_id, _mode_name(full), Category.keys()[cat], TerrainService.GROUND_SHAPE]
+
+
+static func _mode_name(full: bool) -> String:
+	return "full" if full else "descent"
 
 
 ## The splits of the best run on a mountain ([{"id", "name", "time", ...}];
@@ -523,7 +545,7 @@ func _save_gold_split(split_id: String, time: float) -> void:
 
 
 func _gold_key(split_id: String) -> String:
-	return "%s|%s|%s" % [mountain_id, "full" if full_route else "descent", split_id]
+	return "%s|%s|%s|%d" % [mountain_id, _mode_name(full_route), split_id, TerrainService.GROUND_SHAPE]
 
 
 # =============================================================================
@@ -576,6 +598,8 @@ func _on_run_started(run_context: RunContext) -> void:
 	if run_context != null:
 		elapsed_time = run_context.real_time_elapsed
 		_take_splits_from(run_context)
+		if not run_context.is_on_its_own_ground():
+			_invalidate_run("Began on the old map")
 
 
 func _on_run_suspended(_run_context: RunContext) -> void:
@@ -593,7 +617,9 @@ func _on_run_ended(run_context: RunContext, outcome: GameEnums.ResolutionType) -
 
 	if run_context != null:
 		elapsed_time = run_context.real_time_elapsed
-	stop_timer(outcome == GameEnums.ResolutionType.CLEAN_RETURN or outcome == GameEnums.ResolutionType.INJURED_RETURN)
+	# (whoever turned back is home, but not by the way that is timed)
+	var home := outcome == GameEnums.ResolutionType.CLEAN_RETURN or outcome == GameEnums.ResolutionType.INJURED_RETURN
+	stop_timer(home and (run_context == null or not run_context.has_turned_back()))
 
 
 func _on_game_state_changed(_old_state: GameEnums.GameState, new_state: GameEnums.GameState) -> void:

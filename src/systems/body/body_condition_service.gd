@@ -71,6 +71,10 @@ var has_collapsed: bool = false
 ## Seconds between samples of the player's activity/slope for the managers
 const SAMPLE_INTERVAL := 0.2
 
+## The speed (m/s) at which a climber is working as hard as they can: that of a
+## steady walk down a slope
+const FULL_EFFORT_SPEED := 1.7
+
 ## Timer for player sampling
 var _sample_timer: float = 0.0
 
@@ -172,7 +176,7 @@ func _physics_process(delta: float) -> void:
 	if player == null or not player.is_inside_tree():
 		return
 	var speed := Vector2(player.velocity.x, player.velocity.z).length()
-	set_activity_level(clampf(speed / 2.4, 0.0, 1.0))
+	set_activity_level(clampf(speed / FULL_EFFORT_SPEED, 0.0, 1.0))
 	if player.current_cell != null:
 		set_slope(player.current_cell.slope_angle)
 

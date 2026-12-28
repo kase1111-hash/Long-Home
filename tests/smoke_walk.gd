@@ -3,25 +3,36 @@ extends SceneTree
 ##
 ## Follows TerrainService.corridor (the guaranteed summit-to-base-camp line)
 ## by steering the camera toward the next corridor point and holding
-## move_forward, exactly as a player would. Passes when the run ends with a
-## return outcome at base camp; fails on a fatal event, incapacitation, a
-## stall, or running out of time. Prints progress every few simulated seconds.
+## move_forward, exactly as a player would. The top of the line is walked, then
+## the climber is set down near its foot and walks the rest, into base camp. What
+## the walk above cost, in time, strength and warmth, says whether the part
+## between can be walked too. Passes when the run ends with a return outcome at
+## base camp and the whole line is within a climber's means; fails on a fatal
+## event, incapacitation, a stall, or running out of time. Prints progress every
+## few simulated seconds.
 ##
-##   godot --headless --audio-driver Dummy --path . -s res://tests/smoke_walk.gd [-- --mountain=<id>]
+##   godot --headless --audio-driver Dummy --path . -s res://tests/smoke_walk.gd [-- --mountain=<id> --whole]
 ##
-## Runs the simulation at 4x (240 physics ticks/s, time_scale 4) so a full
-## descent takes about a minute of wall-clock time.
+## Runs the simulation at 4x (240 physics ticks/s, time_scale 4): a minute or so
+## of wall-clock time after the mountain is there. With --whole every metre is
+## walked: five to twelve minutes.
 ##
 ## Implementation note: a "-s" script is compiled before the autoloads exist,
 ## so autoloads and project classes are reached dynamically (see smoke_goal.gd).
 
 const SPEED_UP := 4.0
-const MAX_SIM_SECONDS := 900.0
+const MAX_SIM_SECONDS := 3600.0
+## Seconds of the walk from the summit, and metres of line left for the end
+const UPPER_SECONDS := 180.0
+const LAST_METRES := 60.0
+## What strength may be gone at base camp (BodyState.fatigue), by the reckoning
+const SPENT := 0.95
 const STALL_SECONDS := 20.0
 const WAYPOINT_RADIUS := 6.0
 const REPORT_EVERY := 15.0
 
 var mountain: String = "knife_edge"
+var _whole: bool = false
 var _state_manager: Node = null
 var _enums: Node = null
 var _locator: Node = null
@@ -36,6 +47,8 @@ func _init() -> void:
 		var text := str(arg)
 		if text.begins_with("--mountain="):
 			mountain = text.trim_prefix("--mountain=")
+		elif text == "--whole":
+			_whole = true
 	call_deferred("_run")
 
 
@@ -102,6 +115,11 @@ func _run() -> void:
 	var best_distance := _xz_distance(player.global_position, goal)
 	var max_slope := 0.0
 	var tick := 1.0 / Engine.physics_ticks_per_second * SPEED_UP
+	var body: Object = run.body_state
+	var tired_before: float = body.fatigue
+	var cold_before: float = body.cold_exposure
+	var line_before := _line_left(corridor, next_index)
+	var set_down := _whole
 
 	Input.action_press("move_forward")
 	while sim_time < MAX_SIM_SECONDS:
@@ -127,6 +145,18 @@ func _run() -> void:
 			var dir := to_target.normalized()
 			pivot.yaw = atan2(-dir.x, -dir.z)
 
+		if not set_down and sim_time >= UPPER_SECONDS:
+			set_down = true
+			_reckon(sim_time, line_before, _line_left(corridor, next_index), tired_before, cold_before, body)
+			while _line_left(corridor, next_index) > LAST_METRES:
+				next_index += 1
+			player.global_position = corridor[next_index] + Vector3.UP * 0.3
+			player.velocity = Vector3.ZERO
+			best_distance = _xz_distance(player.global_position, goal)
+			last_progress_time = sim_time
+			print("[smoke_walk] on to the last %.0f m of the line" % _line_left(corridor, next_index))
+			continue
+
 		var slope: float = terrain.get_slope_at(pos)
 		max_slope = maxf(max_slope, slope)
 
@@ -151,6 +181,7 @@ func _run() -> void:
 
 	var outcomes: Dictionary = _enums.ResolutionType
 	var outcome_names: Array = outcomes.keys()
+	print("[smoke_walk] strength gone %.2f (was %.2f), cold %.2f, injuries %d" % [body.fatigue, tired_before, body.cold_exposure, body.injuries.size()])
 	print("[smoke_walk] finished after %.0f s: state %d, outcome %s, elevation drop %.0f m, states seen %s, max slope %.1f deg" % [
 		sim_time, _state(), outcome_names[run.outcome] if run.is_complete else "(run still active)",
 		start_elev - player.global_position.y, str(_states_seen.keys()), max_slope])
@@ -161,6 +192,32 @@ func _run() -> void:
 		elif run.outcome != int(outcomes["CLEAN_RETURN"]) and run.outcome != int(outcomes["INJURED_RETURN"]):
 			_failures.append("run ended with %s instead of a return" % outcome_names[run.outcome])
 	_finish("")
+
+
+## Would the whole line be walked, at the pace and the cost of its first part?
+func _reckon(seconds: float, whole: float, left: float, tired: float, cold: float, body: Object) -> void:
+	var walked := whole - left
+	var pace := walked / seconds
+	var share := left / maxf(walked, 1.0)
+	# (whoever is more tired is slower, and is on the way for longer)
+	var tired_at_camp: float = body.fatigue + (body.fatigue - tired) * share * 1.25
+	var cold_at_camp: float = body.cold_exposure + maxf(body.cold_exposure - cold, 0.0) * share * 1.25
+	print("[smoke_walk] %.0f of %.0f m in %.0f s (%.2f m/s): strength gone %.2f, was %.2f; at base camp it would be %.2f after %.0f min, cold %.2f" % [
+		walked, whole, seconds, pace, body.fatigue, tired, tired_at_camp, whole / maxf(pace, 0.01) / 60.0, cold_at_camp])
+	if pace < 1.1:
+		_failures.append("%.2f m/s is no walking pace" % pace)
+	if tired_at_camp > SPENT:
+		_failures.append("a walk down the whole line is more than a climber has in them (%.2f)" % tired_at_camp)
+	if cold_at_camp > 0.6:
+		_failures.append("a walk down the whole line leaves a climber frozen (%.2f)" % cold_at_camp)
+
+
+## Metres of line from a point of it to its end
+func _line_left(corridor: PackedVector3Array, index: int) -> float:
+	var metres := 0.0
+	for i in range(index + 1, corridor.size()):
+		metres += corridor[i - 1].distance_to(corridor[i])
+	return metres
 
 
 func _nearest_corridor_index(corridor: PackedVector3Array, pos: Vector3) -> int:

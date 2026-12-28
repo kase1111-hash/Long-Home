@@ -7,6 +7,10 @@ extends RefCounted
 ## - Familiarity reduces the unknown
 ## - Past routes inform future planning
 ## - Knowledge is earned through experience
+##
+## Everything here is a place on the ground as it is now. What was remembered on
+## ground of another shape (TerrainService.GROUND_SHAPE) is not taken up: those
+## places are somewhere else on the mountain now, or not on it.
 
 # =============================================================================
 # CONFIGURATION
@@ -470,6 +474,7 @@ func to_dict() -> Dictionary:
 		safe_zones_data[mountain_id] = serialized
 
 	return {
+		"ground_shape": TerrainService.GROUND_SHAPE,
 		"routes": routes_data,
 		"hazards": hazards_data,
 		"safe_zones": safe_zones_data
@@ -478,6 +483,8 @@ func to_dict() -> Dictionary:
 
 static func from_dict(data: Dictionary) -> RouteMemory:
 	var memory := RouteMemory.new()
+	if int(data.get("ground_shape", 1)) != TerrainService.GROUND_SHAPE:
+		return memory
 
 	var routes_data: Dictionary = data.get("routes", {})
 	for mountain_id in routes_data:

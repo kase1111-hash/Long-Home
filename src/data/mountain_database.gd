@@ -27,6 +27,10 @@ const LOGBOOK_SIZE := 25
 const FINAL_MOUNTAIN := "long_way_down"
 ## The size of a mountain that does not say its own (MountainData.chunks)
 const DEFAULT_CHUNKS := Vector2i(10, 10)
+## Metres of line for a metre of descent on a mountain without stretches
+const PLAIN_LINE_PER_METRE := 2.7
+## Minutes of the mountain's clock that a kilometre of line takes on foot
+const WALK_MINUTES_PER_KM := 105.0
 
 class MountainData:
 	## Unique identifier
@@ -49,7 +53,8 @@ class MountainData:
 	var difficulty: int
 	## Technical sections count
 	var technical_sections: int
-	## Estimated descent time (minutes)
+	## Minutes of the mountain's clock the way down takes on foot (from its length,
+	## see _load_mountains)
 	var estimated_time: float
 
 	## Terrain characteristics
@@ -92,12 +97,16 @@ class MountainData:
 	var unlock_requirement: String  # empty = always available
 	var prerequisite_mountains: Array[String] = []
 
-	func get_vertical() -> float:
-		return summit_elevation - base_elevation
-
 	## Metres down from the summit to base camp on the mountain that is built
 	func get_built_descent() -> float:
 		return built_descent if built_descent > 0.0 else clampf(total_descent * 0.4, 200.0, 400.0)
+
+	## Metres of line from the summit to base camp on it
+	func get_line_length() -> float:
+		var length := 0.0
+		for stretch in stretches:
+			length += float(stretch["length"])
+		return length if length > 0.0 else get_built_descent() * PLAIN_LINE_PER_METRE
 
 	func get_difficulty_name() -> String:
 		match difficulty:
@@ -130,7 +139,8 @@ class MountainProgress:
 	var attempts: int = 0
 	## Number of clean returns
 	var clean_returns: int = 0
-	## Best time (minutes)
+	## Best time (minutes). This and the best scores, the routes and the hazards
+	## belong to the ground as it is now (TerrainService.GROUND_SHAPE)
 	var best_time: float = -1.0
 	## Knowledge level
 	var knowledge: GameEnums.KnowledgeLevel = GameEnums.KnowledgeLevel.UNKNOWN
@@ -141,14 +151,23 @@ class MountainProgress:
 	## Best route score, descent only and full route (0 = none yet)
 	var best_score: int = 0
 	var best_full_score: int = 0
-	## Logbook: the most recent scored runs (RouteScorer.RouteScore.to_dict())
+	## The bests from before the ground was last changed, kept to be looked at:
+	## nothing on the mountain as it is now can be measured against them
+	var old_best_time: float = -1.0
+	var old_best_score: int = 0
+	var old_best_full_score: int = 0
+	## Logbook: the most recent scored runs (RouteScorer.RouteScore.to_dict(),
+	## and "old_map": true for one on ground of another shape)
 	var logbook: Array[Dictionary] = []
 
-	## Record a scored run; returns true when it is a new best for its mode
+	## Record a scored run; returns true when it is a new best for its mode (one
+	## that began on the old map is only filed)
 	func record_score(entry: Dictionary) -> bool:
 		logbook.push_front(entry)
 		while logbook.size() > MountainDatabase.LOGBOOK_SIZE:
 			logbook.pop_back()
+		if entry.get("old_map", false):
+			return false
 		var total: int = entry.get("total", 0)
 		var is_full: bool = int(entry.get("mode", GameEnums.RouteMode.DESCENT)) == GameEnums.RouteMode.FULL_ROUTE
 		if is_full:
@@ -160,6 +179,8 @@ class MountainProgress:
 			return true
 		return false
 
+	## time: minutes taken (0: not a time to compare, the run began on ground of
+	## another shape)
 	func update_from_run(outcome: GameEnums.ResolutionType, time: float) -> void:
 		attempts += 1
 
@@ -168,7 +189,7 @@ class MountainProgress:
 
 		if outcome == GameEnums.ResolutionType.CLEAN_RETURN:
 			clean_returns += 1
-			if best_time < 0 or time < best_time:
+			if time > 0.0 and (best_time < 0 or time < best_time):
 				best_time = time
 
 		_update_knowledge()
@@ -185,8 +206,42 @@ class MountainProgress:
 		else:
 			knowledge = GameEnums.KnowledgeLevel.MASTERED
 
+	## The bests were set on ground that is not there any more: put them with the
+	## old map's, and start afresh. What the climber has done (attempts, returns,
+	## unlocks, the logbook) stays.
+	func _file_as_old_map() -> void:
+		if best_time > 0.0 and (old_best_time <= 0.0 or best_time < old_best_time):
+			old_best_time = best_time
+		old_best_score = maxi(old_best_score, best_score)
+		old_best_full_score = maxi(old_best_full_score, best_full_score)
+		best_time = -1.0
+		best_score = 0
+		best_full_score = 0
+		discovered_routes.clear()
+		discovered_hazards.clear()
+		for entry in logbook:
+			entry["old_map"] = true
+
+	## The old map's bests in a few words ("" when there are none):
+	## "15m, 210 pts, full route 480 pts"
+	func get_old_map_text() -> String:
+		var parts := PackedStringArray()
+		if old_best_time > 0.0:
+			parts.append(RoutePlanner.format_time(old_best_time))
+		if old_best_score > 0:
+			parts.append("%d pts" % old_best_score)
+		if old_best_full_score > 0:
+			parts.append("full route %d pts" % old_best_full_score)
+		return ", ".join(parts)
+
 	func to_dict() -> Dictionary:
 		return {
+			"ground_shape": TerrainService.GROUND_SHAPE,
+			"old_map": {
+				"best_time": old_best_time,
+				"best_score": old_best_score,
+				"best_full_score": old_best_full_score,
+			},
 			"best_outcome": best_outcome,
 			"attempts": attempts,
 			"clean_returns": clean_returns,
@@ -213,6 +268,14 @@ class MountainProgress:
 		for entry in data.get("logbook", []):
 			if entry is Dictionary:
 				progress.logbook.append(entry)
+		if data.get("old_map") is Dictionary:
+			var old_map: Dictionary = data["old_map"]
+			progress.old_best_time = float(old_map.get("best_time", -1.0))
+			progress.old_best_score = int(old_map.get("best_score", 0))
+			progress.old_best_full_score = int(old_map.get("best_full_score", 0))
+		# (what was filed before the ground had a number is of the first shape)
+		if int(data.get("ground_shape", 1)) != TerrainService.GROUND_SHAPE:
+			progress._file_as_old_map()
 		return progress
 
 
@@ -254,6 +317,8 @@ func _load_mountains() -> void:
 	# Create built-in mountains
 	_create_builtin_mountains()
 	_create_stretches()
+	for mountain: MountainData in mountains.values():
+		mountain.estimated_time = snappedf(mountain.get_line_length() / 1000.0 * WALK_MINUTES_PER_KM, 10.0)
 
 	# Load any custom mountains from files
 	_load_custom_mountains()
@@ -276,7 +341,6 @@ func _create_builtin_mountains() -> void:
 	knife_edge.built_descent = 600.0
 	knife_edge.difficulty = 1
 	knife_edge.technical_sections = 0
-	knife_edge.estimated_time = 60.0
 	knife_edge.primary_terrain = GameEnums.SurfaceType.SNOW_FIRM
 	knife_edge.has_mixed_terrain = false
 	knife_edge.cliff_exposure = 0.2
@@ -306,7 +370,6 @@ func _create_builtin_mountains() -> void:
 	north_face.built_descent = 780.0
 	north_face.difficulty = 2
 	north_face.technical_sections = 2
-	north_face.estimated_time = 120.0
 	north_face.primary_terrain = GameEnums.SurfaceType.SNOW_FIRM
 	north_face.has_mixed_terrain = true
 	north_face.cliff_exposure = 0.4
@@ -337,7 +400,6 @@ func _create_builtin_mountains() -> void:
 	couloir.built_descent = 950.0
 	couloir.difficulty = 3
 	couloir.technical_sections = 4
-	couloir.estimated_time = 180.0
 	couloir.primary_terrain = GameEnums.SurfaceType.ICE
 	couloir.has_mixed_terrain = true
 	couloir.cliff_exposure = 0.6
@@ -368,7 +430,6 @@ func _create_builtin_mountains() -> void:
 	storm_peak.built_descent = 1130.0
 	storm_peak.difficulty = 4
 	storm_peak.technical_sections = 6
-	storm_peak.estimated_time = 300.0
 	storm_peak.primary_terrain = GameEnums.SurfaceType.MIXED
 	storm_peak.has_mixed_terrain = true
 	storm_peak.cliff_exposure = 0.7
@@ -399,7 +460,6 @@ func _create_builtin_mountains() -> void:
 	long_way.built_descent = 1350.0
 	long_way.difficulty = 5
 	long_way.technical_sections = 10
-	long_way.estimated_time = 480.0
 	long_way.primary_terrain = GameEnums.SurfaceType.MIXED
 	long_way.has_mixed_terrain = true
 	long_way.cliff_exposure = 0.9
@@ -684,7 +744,7 @@ func get_selected_mountain() -> MountainData:
 # FULL ROUTE, SCORES, ROUTES CLIMBED
 # =============================================================================
 
-## The full route (base camp to summit and back) unlocks once the final
+## The full route (up to the summit and all the way down) unlocks once the final
 ## mountain has been come down alive
 func is_full_route_unlocked() -> bool:
 	return full_route_override or _has_completed(FINAL_MOUNTAIN)

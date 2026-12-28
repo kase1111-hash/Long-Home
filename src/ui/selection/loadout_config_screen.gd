@@ -191,7 +191,7 @@ func _create_left_panel(parent: Control) -> void:
 		var stats := Label.new()
 		stats.text = "%s | %dm descent | %s" % [
 			mountain.region,
-			int(mountain.total_descent),
+			int(mountain.get_built_descent()),
 			mountain.get_difficulty_name()
 		]
 		stats.add_theme_font_size_override("font_size", 12)

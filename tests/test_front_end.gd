@@ -88,6 +88,7 @@ func _run() -> void:
 	await _test_controls()
 	_test_day_options()
 	_test_run_timer_rules()
+	_test_records_from_the_old_map()
 	if not await _plan_the_day_and_start():
 		_finish("could not start a descent")
 		return
@@ -688,12 +689,17 @@ func _test_run_timer_rules() -> void:
 	var outcomes: Dictionary = _enums.ResolutionType
 	var conditions_script: GDScript = load("res://src/core/data/start_conditions.gd") as GDScript
 	var context_script: GDScript = load("res://src/core/data/run_context.gd") as GDScript
-	# halfway: seconds on the clock at the halfway split (0: the run notes none)
-	var finish := func(seconds: float, outcome: String, full: bool, halfway: float = 0.0) -> void:
+	# halfway: seconds on the clock at the halfway split (0: the run notes none).
+	# shape: the ground it began on (0: this one). A full route goes to the
+	# summit, unless it turns back.
+	var finish := func(seconds: float, outcome: String, full: bool, halfway: float = 0.0, shape: int = 0, turns_back: bool = false) -> void:
 		var conditions: Object = conditions_script.create_moderate()
 		if full:
 			conditions.apply_route_mode(int(_enums.RouteMode["FULL_ROUTE"]))
 		var run: Object = context_script.create_new_run(peak, conditions)
+		if shape > 0:
+			run.ground_shape = shape
+		run.summit_reached = full and not turns_back
 		timer._on_run_started(run)
 		if halfway > 0.0:
 			timer.elapsed_time = halfway
@@ -716,6 +722,10 @@ func _test_run_timer_rules() -> void:
 	finish.call(1500.0, "CLEAN_RETURN", true)
 	_expect(is_equal_approx(timer.get_personal_best(peak, true), 1500.0) and is_equal_approx(timer.get_personal_best(peak, false), 540.0),
 		"the full route keeps a best of its own")
+	finish.call(60.0, "CLEAN_RETURN", true, 0.0, 0, true)
+	_expect(is_equal_approx(timer.get_personal_best(peak, true), 1500.0), "whoever turns back after a minute has not come down it in one")
+	finish.call(300.0, "CLEAN_RETURN", false, 0.0, 3)
+	_expect(is_equal_approx(timer.get_personal_best(peak, false), 540.0) and not timer.last_was_best, "nor is a run that began on the old map a time for this one")
 
 	# Splits: each is compared with the same split of the best run so far
 	_expect(timer.format_delta(-14.2) == "-0:14" and timer.format_delta(65.0) == "+1:05", "a difference reads with its sign (%s, %s)" % [timer.format_delta(-14.2), timer.format_delta(65.0)])
@@ -744,10 +754,64 @@ func _test_run_timer_rules() -> void:
 	var kept_bests: Dictionary = timer.personal_bests.duplicate(true)
 	timer.personal_bests = {"%s:ANY_PERCENT" % peak: {"final_time": 12.0}}
 	_expect(timer.get_personal_best(peak, false) < 0.0, "a best filed the old way (any ended run counted) is not believed")
+	# Bests on the ground as it was: out of the running, still to be seen
+	timer.personal_bests = {"%s|descent|ANY_PERCENT" % peak: {"final_time": 312.0}, "%s|descent|ANY_PERCENT|3" % peak: {"final_time": 290.0}}
+	_expect(timer.get_personal_best(peak, false) < 0.0 and is_equal_approx(timer.get_old_best(peak, false), 290.0) and timer.get_old_best(peak, true) < 0.0,
+		"a best from the old map is kept as that, and nothing here is measured against it (%.0f s)" % timer.get_old_best(peak, false))
+	finish.call(1700.0, "CLEAN_RETURN", false)
+	_expect(is_equal_approx(timer.get_personal_best(peak, false), 1700.0) and timer.last_was_best and is_equal_approx(timer.get_old_best(peak, false), 290.0),
+		"the first return on the new one is the fastest there, however long it took")
+	timer.personal_bests = kept_bests
+	timer._save_data()
 	timer.personal_bests = {}
 	timer._load_data()
 	_expect(is_equal_approx(timer.get_personal_best(peak, false), 500.0) and timer.personal_bests.size() == kept_bests.size(), "bests are read back from disk")
 	timer.reset_timer()
+
+
+## What files from before the ground was as it is hold: records are kept as the
+## old map's, new ones start afresh, and places are not looked for on ground
+## that is not there any more
+func _test_records_from_the_old_map() -> void:
+	var shape: int = (load("res://src/systems/terrain/terrain_service.gd") as GDScript).get_script_constant_map()["GROUND_SHAPE"]
+	var classes: Dictionary = (load("res://src/data/mountain_database.gd") as GDScript).get_script_constant_map()
+	var old := {"best_outcome": 0, "attempts": 9, "clean_returns": 4, "best_time": 15.0, "knowledge": 3, "routes": ["normal", "direct"],
+		"hazards": [[10.0, 5.0]], "best_score": 210, "best_full_score": 480, "logbook": [{"total": 210, "grade": "AD", "route_name": "The West Rib"}]}
+	var progress: Object = classes["MountainProgress"].from_dict(old)
+	_expect(progress.best_time < 0.0 and progress.best_score == 0 and progress.best_full_score == 0, "a mountain's bests start afresh on new ground")
+	_expect(progress.get_old_map_text() == "15m, 210 pts, full route 480 pts", "the old ones are kept as the old map's (%s)" % progress.get_old_map_text())
+	_expect(progress.attempts == 9 and progress.clean_returns == 4 and int(progress.knowledge) == 3 and progress.logbook.size() == 1 and bool(progress.logbook[0]["old_map"]),
+		"what the climber has done there stays theirs, the logbook too")
+	_expect(progress.discovered_routes.is_empty() and progress.discovered_hazards.is_empty(), "lines and dangers of ground that is gone are not")
+	_expect(progress.record_score({"total": 90, "mode": 0}) and progress.best_score == 90, "any score on the new ground beats none")
+	_expect(not progress.record_score({"total": 500, "mode": 0, "old_map": true}) and progress.best_score == 90, "but not one of a run that began on the old map")
+	progress.update_from_run(int(_enums.ResolutionType["CLEAN_RETURN"]), 0.0)
+	_expect(progress.best_time < 0.0 and progress.clean_returns == 5, "whose return counts, and whose time does not")
+	var again: Object = classes["MountainProgress"].from_dict(JSON.parse_string(JSON.stringify(progress.to_dict())))
+	_expect(again.best_score == 90 and again.get_old_map_text() == progress.get_old_map_text() and not again.logbook[0].is_empty(), "written and read again nothing has changed places")
+
+	var profile: Object = (load("res://src/systems/save/player_profile.gd") as GDScript).from_dict({"best_times": {"knife_edge": 7.5}, "total_runs": 3})
+	_expect(profile.best_times.is_empty() and is_equal_approx(profile.old_best_times["knife_edge"], 7.5) and profile.total_runs == 3, "the player's best times go the same way")
+	profile = profile.get_script().from_dict(JSON.parse_string(JSON.stringify(profile.to_dict())))
+	_expect(is_equal_approx(profile.old_best_times["knife_edge"], 7.5), "and stay there")
+
+	var history_script: GDScript = load("res://src/systems/save/run_history.gd")
+	var entry: Object = history_script.get_script_constant_map()["HistoryEntry"].from_dict({"mountain_id": "knife_edge", "outcome": 0, "duration": 300.0})
+	_expect(entry.ground_shape == 1, "a run in the history without a word of the ground was on the first")
+	var history: Object = history_script.new()
+	history.entries.append(entry)
+	history.by_mountain["knife_edge"] = [entry]
+	_expect(history.get_best_time("knife_edge") < 0.0 and history.get_peak_performance("knife_edge") == null and history.get_attempt_count("knife_edge") == 1,
+		"it is still in the history, but no time to beat")
+
+	var memory_script: GDScript = load("res://src/systems/save/route_memory.gd")
+	var memory: Object = memory_script.new()
+	memory.store_route("knife_edge", PackedVector3Array([Vector3.ZERO, Vector3(0.0, -50.0, 100.0), Vector3(0.0, -90.0, 200.0)]), 0)
+	var written: Dictionary = memory.to_dict()
+	_expect(int(written["ground_shape"]) == shape and not memory_script.from_dict(written).get_routes_for_mountain("knife_edge").is_empty(), "routes walked here are remembered")
+	written.erase("ground_shape")
+	_expect(memory_script.from_dict(written).get_routes_for_mountain("knife_edge").is_empty() and memory_script.from_dict(written).get_known_hazards("knife_edge").is_empty(),
+		"those of the old map are not taken for them")
 
 
 ## The worst weather (rung of WeatherService.WEATHER_LADDER) in the first

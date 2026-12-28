@@ -39,6 +39,9 @@ const CHASE_FOLLOW := 5.0
 const WIDE_FOLLOW := 1.2
 ## No camera sits closer to the ground than this (metres)
 const GROUND_CLEARANCE := 1.4
+## The chase camera sees the climber so far above any rise of the ground in
+## between (metres)
+const SIGHT_CLEARANCE := 0.25
 ## The chase camera stays so far in front of a block behind the climber (metres)
 const BLOCK_CLEARANCE := 0.4
 ## Further than this from one shown moment to the next is a cut, not a move
@@ -94,7 +97,7 @@ func begin(recording: RecordingService.RecordingData, run: RunContext) -> bool:
 	_terrain = ServiceLocator.get_service("TerrainService") as TerrainService
 	_time = ServiceLocator.get_service("TimeService") as TimeService
 	_weather = ServiceLocator.get_service("WeatherService") as WeatherService
-	if not is_instance_valid(player) or _terrain == null or recording == null or recording.frames.is_empty():
+	if not is_instance_valid(player) or _terrain == null or recording == null or recording.frame_count() == 0:
 		return false
 	_animation = player.get_node_or_null("AnimationController") as PlayerAnimationController
 	_effects = player.get_node_or_null("SurfaceEffects") as PlayerSurfaceEffects
@@ -379,7 +382,7 @@ func _chase_view() -> Transform3D:
 	var forward := Vector3(-sin(shown_yaw), 0.0, -cos(shown_yaw))
 	var eye := _above_ground(shown_position - forward * CHASE_BACK + Vector3.UP * CHASE_UP)
 	var climber := shown_position + Vector3.UP * 1.3
-	return _looking(_before_blocks(climber, eye), climber)
+	return _looking(_before_blocks(climber, _over_the_ground(climber, eye)), climber)
 
 
 func _wide_view() -> Transform3D:
@@ -397,6 +400,18 @@ func _wide_view() -> Transform3D:
 func _above_ground(eye: Vector3) -> Vector3:
 	if _terrain != null:
 		eye.y = maxf(eye.y, _terrain.get_height_at(eye) + GROUND_CLEARANCE)
+	return eye
+
+
+## Straight up from there, as far as it takes to look over a bank that rises
+## behind the climber
+func _over_the_ground(climber: Vector3, eye: Vector3) -> Vector3:
+	if _terrain == null:
+		return eye
+	for i in range(1, 8):
+		var part := i / 8.0
+		var ground := _terrain.get_height_at(climber.lerp(eye, part)) + SIGHT_CLEARANCE
+		eye.y = maxf(eye.y, climber.y + (ground - climber.y) / part)
 	return eye
 
 

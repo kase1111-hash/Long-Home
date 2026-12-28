@@ -396,13 +396,13 @@ func _check_recording() -> void:
 	var again: Object = (classes["RecordedFrame"] as GDScript).call("from_dict", frame.call("to_dict"))
 	_expect(again.get("body") == body, "a recorded frame keeps what the body was doing")
 	var recording: Object = (classes["RecordingData"] as GDScript).new()
-	(recording.get("frames") as Array).append(frame)
+	recording.call("add_frame", frame)
 	var restored: Object = (classes["RecordingData"] as GDScript).call("from_save", recording.call("to_save"))
-	_expect(restored != null and (restored.get("frames") as Array)[0].get("body") == body, "and so does a suspended run's recording")
+	_expect(restored != null and (restored.call("get_frame", 0) as Object).get("body") == body, "and so does a suspended run's recording")
 	var old: Dictionary = recording.call("to_save")
 	old.erase("bodies")
 	restored = (classes["RecordingData"] as GDScript).call("from_save", old)
-	_expect(restored != null and (restored.get("frames") as Array)[0].get("body") == Vector3i.ZERO, "one from before it was kept still loads")
+	_expect(restored != null and (restored.call("get_frame", 0) as Object).get("body") == Vector3i.ZERO, "one from before it was kept still loads")
 
 	_stand_on(50.0)
 	_player.set("gear_state", _gear_script.call("create_heavy_loadout"))
@@ -432,9 +432,9 @@ func _check_condition() -> void:
 	frame.set("condition", condition)
 	var again: Object = (classes["RecordedFrame"] as GDScript).call("from_dict", frame.call("to_dict"))
 	var recording: Object = (classes["RecordingData"] as GDScript).new()
-	(recording.get("frames") as Array).append(frame)
+	recording.call("add_frame", frame)
 	var restored: Object = (classes["RecordingData"] as GDScript).call("from_save", recording.call("to_save"))
-	_expect(again.get("condition") == condition and (restored.get("frames") as Array)[0].get("condition") == condition,
+	_expect(again.get("condition") == condition and (restored.call("get_frame", 0) as Object).get("condition") == condition,
 		"a recording keeps how the climber was")
 	_sense.call("reset")
 	_sense.set("recorded_condition", condition)

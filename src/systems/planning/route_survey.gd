@@ -81,10 +81,9 @@ class GuideRoute:
 	var description: String = ""
 	var color: Color = Color.BLACK
 
+	## The part of it a full route climbs: from the high camp to the summit
 	func get_ascent_line() -> PackedVector3Array:
-		var reversed := line.duplicate()
-		reversed.reverse()
-		return reversed
+		return HighCamp.climb_along(line, HighCamp.place_on(ServiceLocator.get_service("TerrainService") as TerrainService))
 
 	func get_ascent_metrics(terrain: TerrainService) -> RouteMetrics.Result:
 		if ascent_metrics == null and terrain != null:

@@ -173,6 +173,8 @@ func _create_mountains(content: Control) -> void:
 			best = "full route %d pts" % progress.best_full_score
 		elif progress.best_score > 0:
 			best = "best %d pts" % progress.best_score
+		if not progress.get_old_map_text().is_empty():
+			best += " (old map: %s)" % progress.get_old_map_text()
 		_add_stat_row(content, mountain.name, "%s, %s" % [attempts, best])
 
 

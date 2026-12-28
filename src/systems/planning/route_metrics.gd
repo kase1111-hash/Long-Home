@@ -37,7 +37,7 @@ const SUSTAINED_WINDOW := 10
 ## Sustainable pace as a fraction of flat-out (stops, route finding, breathing)
 const PACE := 0.85
 ## Walking speed on the flat (m/s real time, PlayerController.base_walk_speed)
-const BASE_WALK_SPEED := 2.4
+const BASE_WALK_SPEED := 3.2
 ## Pace on a glacier: route finding round crevasses, probing ahead
 const GLACIER_PACE := 0.85
 ## Average of the downclimbing placement pulse (0.3 + 0.7 * mean sin^2)

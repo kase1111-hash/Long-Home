@@ -21,8 +21,9 @@ extends RefCounted
 
 const GRAVITY := 9.8
 
-## Extra friction a moving stance needs per m/s (braking each step downhill)
-const SPEED_GRIP_DEMAND := 0.04
+## Extra friction a moving stance needs per m/s (braking each step downhill).
+## About a tenth at a full walk on the flat (PlayerController.base_walk_speed)
+const SPEED_GRIP_DEMAND := 0.03
 
 ## Air and snow drag on a sliding body (1/m): v_terminal = sqrt(a / drag)
 const BODY_DRAG := 0.008
@@ -351,7 +352,7 @@ static func walk_surface_speed(surface: GameEnums.SurfaceType, footwear: GameEnu
 	var crampons := footwear == GameEnums.Footwear.CRAMPONS
 	match surface:
 		GameEnums.SurfaceType.SNOW_SOFT:
-			return 0.75
+			return 0.9
 		GameEnums.SurfaceType.SNOW_POWDER:
 			return 0.6
 		GameEnums.SurfaceType.ICE:
