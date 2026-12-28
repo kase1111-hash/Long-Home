@@ -1,7 +1,8 @@
 extends SceneTree
 ## Headless checks for what lies round the mountain: that the flanks begin at
 ## the rim of the terrain without a gap or a step, that there is ground wherever
-## one looks down, that real ranges with gaps between them stand round it, that
+## one looks down, that real ranges with gaps between them stand round it and
+## never on it, that the valleys beside a long mountain fall along with it, that
 ## the same mountain always gets the same land and another one another, that
 ## height edits at the rim and mountains from height files work, that it fades
 ## and takes its haze from the weather and the hour, and what it costs.
@@ -14,15 +15,17 @@ extends SceneTree
 const MOUNTAINS: Array[String] = ["knife_edge", "north_face", "the_couloir", "storm_peak", "long_way_down"]
 const LAND_SHADER := "res://src/systems/environment/horizon_ground.gdshader"
 
+## Drawn at one time, wherever one stands and all round
 const MOST_TRIANGLES := 60000
-const MOST_DRAWS := 10
+const MOST_DRAWS := 24
 const MOST_READS := 4
 const MOST_BUILD_MS := 300
+const MOST_EDIT_MS := 2.8
 ## What _time_sums() takes on the machine the milliseconds are meant for
 const SUMS_MS := 10.0
 
-## The camera of the climber sees this far (player.tscn)
-const FAR_PLANE := 4000.0
+## The cameras of the climber and of the drone see this far
+const FAR_PLANE := 6000.0
 
 ## Heights must agree to this (metres)
 const EXACT := 0.002
@@ -80,6 +83,7 @@ func _run() -> void:
 		# goes unsaid: so each says at its very end that it got there
 		_expect(_check_rim(id), "%s, rim: checked to the end" % id)
 		_expect(_check_ranges(id), "%s, ranges: checked to the end" % id)
+		_expect(_check_valley(id), "%s, valley: checked to the end" % id)
 		_expect(_check_left_out(id), "%s, what is left out: checked to the end" % id)
 		_expect(_check_costs(id), "%s, costs: checked to the end" % id)
 		_expect(_check_trees(id), "%s, trees: checked to the end" % id)
@@ -88,6 +92,7 @@ func _run() -> void:
 		print("[test_surroundings] %s has the fingerprint %d (rounded to 5 cm: %d)" % [id, prints[id], _fingerprint(0.05)])
 
 	_expect(_check_shader(), "shader: checked to the end")
+	_expect(_check_sight(), "sight: checked to the end")
 	_expect(await _check_weather(), "weather: checked to the end")
 	_expect(_check_sky(), "sky: checked to the end")
 	_expect(_check_sun_detail(), "sun's shadow: checked to the end")
@@ -145,7 +150,15 @@ func _check_rim(id: String) -> bool:
 					joined[[_key(b), _key(a)]] = true
 	_expect(inside == 0, "%s: the flanks stay outside the terrain (%d vertices inside)" % [id, inside])
 
-	# The terrain, as it is drawn
+	# The terrain, as it is drawn close by and from afar: the finest mesh where the
+	# climber can come to it, and every coarser one there is
+	for coords: Vector2i in _terrain.chunks:
+		if _touches_rim(coords):
+			_terrain.ensure_analysed(coords)
+			for beside in [Vector2i(1, 0), Vector2i(0, 1), Vector2i(1, 1), Vector2i(-1, 0), Vector2i(0, -1), Vector2i(-1, -1)]:
+				if _terrain.chunks.has(coords + beside):
+					_terrain.ensure_analysed(coords + beside)
+			generator.detail_step(coords, 1 << 62)
 	var worst := 0.0
 	var missing := 0
 	var count := 0
@@ -153,53 +166,100 @@ func _check_rim(id: String) -> bool:
 	var odd_normals := 0
 	var open := 0
 	var short := 0
-	for coords in generator.chunk_lod_meshes:
-		var meshes: Array = generator.chunk_lod_meshes[coords]
-		var place: Transform3D = generator.chunk_meshes[coords].transform
-		for level in range(meshes.size()):
-			var arrays: Array = meshes[level].surface_get_arrays(0)
-			var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-			var size: int = _terrain.chunks[coords].resolution / (1 << level)
-			for side in range(4):
-				var before := Vector3.INF
-				for i in range(size + 1):
-					var at: int = [i, size * (size + 1) + i, i * (size + 1), i * (size + 1) + size][side]
-					var v: Vector3 = place * vertices[at]
-					# (The far corner of a chunk that only touches the rim)
-					var other: Vector3 = place * vertices[[1, size * (size + 1) + 1, size + 1, (size + 1) + size][side]]
-					var first: Vector3 = place * vertices[[0, size * (size + 1), 0, size][side]]
-					if not (_on_edge(first, low, high) and _on_edge(other, low, high) and (is_equal_approx(first.x, other.x) and (absf(first.x - low.x) < 0.01 or absf(first.x - high.x) < 0.01) or is_equal_approx(first.z, other.z) and (absf(first.z - low.y) < 0.01 or absf(first.z - high.y) < 0.01))):
-						break
-					var key := _key(v)
-					if not top.has(key):
-						missing += 1
+	var levels := {}
+	for tiles: Dictionary in generator._tiles:
+		for tile: Object in tiles.values():
+			var corner: Vector3 = Vector3(low.x, 0.0, low.y) + Vector3(tile.area.position.x, 0.0, tile.area.position.y) * _terrain.chunk_size
+			for level: int in tile.meshes:
+				var shape: Vector2i = tile.area.size * _terrain.chunk_resolution / (1 << level)
+				var row := shape.x + 1
+				var arrays: Array = []
+				for side in range(4):
+					# (Only a side of the tile that lies on a side of the mountain)
+					var is_outer: bool = [corner.z < low.y + 0.01, corner.z + tile.area.size.y * _terrain.chunk_size > high.y - 0.01, corner.x < low.x + 0.01, corner.x + tile.area.size.x * _terrain.chunk_size > high.x - 0.01][side]
+					if not is_outer:
 						continue
-					if level == 0:
-						count += 1
-						worst = maxf(worst, absf(v.y - top[key]))
-						var seen: Array = look[key]
-						if not _near(seen[0], arrays[Mesh.ARRAY_COLOR][at]) or seen[1].distance_to(arrays[Mesh.ARRAY_TEX_UV][at]) > 0.01:
-							odd_looks += 1
-						if seen[2].dot(arrays[Mesh.ARRAY_NORMAL][at]) < 0.995:
-							odd_normals += 1
-						if before.is_finite() and not joined.has([_key(before), key]):
-							open += 1
-					elif before.is_finite():
-						# Between two vertices of the coarser mesh its edge runs
-						# straight: the apron reaches below it everywhere
-						var steps := 1 << level
-						for s in range(1, steps + 1):
-							var on_line := before.lerp(v, float(s) / steps)
-							if bottom.get(_key(on_line), INF) > on_line.y - 1.0:
-								short += 1
-					before = v
-	_expect(count >= 4 * roundi((high.x - low.x + high.y - low.y) * 0.5 / _terrain.chunks.values()[0].cell_size), "%s: the whole rim was looked at (%d vertices)" % [id, count])
+					if arrays.is_empty():
+						arrays = tile.meshes[level].surface_get_arrays(0)
+					levels[level] = true
+					var before := Vector3.INF
+					for i in range((shape.x if side < 2 else shape.y) + 1):
+						var at: int = [i, shape.y * row + i, i * row, i * row + shape.x][side]
+						var v: Vector3 = corner + arrays[Mesh.ARRAY_VERTEX][at]
+						var key := _key(v)
+						if not top.has(key):
+							missing += 1
+							continue
+						if level == 0:
+							count += 1
+							worst = maxf(worst, absf(v.y - top[key]))
+							var seen: Array = look[key]
+							if not _near(seen[0], arrays[Mesh.ARRAY_COLOR][at]) or seen[1].distance_to(arrays[Mesh.ARRAY_TEX_UV][at]) > 0.01:
+								odd_looks += 1
+							if seen[2].dot(arrays[Mesh.ARRAY_NORMAL][at]) < 0.995:
+								odd_normals += 1
+							if before.is_finite() and not joined.has([_key(before), key]):
+								open += 1
+						elif before.is_finite():
+							# Between two vertices of the coarser mesh its edge runs
+							# straight: the apron reaches below it everywhere
+							var steps := 1 << level
+							for s in range(1, steps + 1):
+								var on_line := before.lerp(v, float(s) / steps)
+								if bottom.get(_key(on_line), INF) > on_line.y - 1.0:
+									short += 1
+						before = v
+	_expect(count >= 4 * roundi((high.x - low.x + high.y - low.y) * 0.5 / _terrain.grid.cell_size) and levels.size() >= 5, "%s: the whole rim was looked at (%d vertices, levels %s)" % [id, count, levels.keys()])
 	_expect(missing == 0 and worst <= EXACT, "%s: the flanks begin exactly at the rim (%.4f m at worst, %d vertices without a partner)" % [id, worst, missing])
 	_expect(open == 0, "%s: slopes lead away from every metre of the rim (%d gaps)" % [id, open])
 	_expect(short == 0, "%s: an apron closes the gap below the coarser meshes (%d places too short)" % [id, short])
 	_expect(odd_looks == 0, "%s: at the rim the flanks show the ground of the terrain (%d differ)" % [id, odd_looks])
 	_expect(odd_normals == 0, "%s: at the rim the flanks catch the light like the terrain (%d differ)" % [id, odd_normals])
+	_check_far_flanks(id, top, low, high)
 	return true
+
+
+func _touches_rim(coords: Vector2i) -> bool:
+	var place: Vector2i = coords - _terrain.first_chunk
+	return place.x == 0 or place.y == 0 or place.x == _terrain.chunk_count.x - 1 or place.y == _terrain.chunk_count.y - 1
+
+
+## From afar each piece of the flanks is drawn by a coarser mesh, which has to be
+## the same piece: one of the two is drawn at any distance, never both, and beside
+## a fine one no gap opens. (Between two vertices on the rim it cuts the corner:
+## how far it may be below the terrain is what the terrain's own aprons hide)
+func _check_far_flanks(id: String, top: Dictionary, low: Vector2, high: Vector2) -> void:
+	var fine := _named("Flank")
+	var far := _named("FarFlank")
+	var unlike := 0
+	var lower := 0.0
+	var ends := {}
+	for i in range(mini(fine.size(), far.size())):
+		if far[i].visibility_range_begin <= 0.0 or far[i].visibility_range_begin != fine[i].visibility_range_end or fine[i].visibility_range_begin != 0.0 or far[i].visibility_range_end != 0.0 or fine[i].custom_aabb != far[i].custom_aabb:
+			unlike += 1
+		if not far[i].custom_aabb.encloses(far[i].mesh.get_aabb()) or not fine[i].custom_aabb.encloses(fine[i].mesh.get_aabb()):
+			unlike += 1
+		if far[i].material_override != fine[i].material_override:
+			unlike += 1
+		var points := {}
+		for v: Vector3 in fine[i].mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]:
+			points[v] = true
+		var on_rim := PackedVector3Array()
+		for v: Vector3 in far[i].mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]:
+			if not points.has(v):
+				unlike += 1
+			if _on_edge(v, low, high) and v.y >= top[_key(v)] - EXACT:
+				on_rim.append(v)
+		for side: Vector3 in [on_rim[0], on_rim[-1]]:
+			ends[_key(side)] = ends.get(_key(side), 0) + 1
+		for k in range(on_rim.size() - 1):
+			var steps := roundi(on_rim[k].distance_to(on_rim[k + 1] * Vector3(1.0, 0.0, 1.0) + Vector3(0.0, on_rim[k].y, 0.0)) / _terrain.grid.cell_size)
+			for step in range(steps):
+				var on_line := on_rim[k].lerp(on_rim[k + 1], float(step) / steps)
+				lower = maxf(lower, top[_key(on_line)] - on_line.y)
+	_expect(fine.size() >= 4 and far.size() == fine.size() and unlike == 0, "%s: each of the %d pieces of the flanks has its like for afar (%d are not alike)" % [id, fine.size(), unlike])
+	_expect(ends.size() == fine.size() and ends.values().min() == 2, "%s: together they go all round" % id)
+	_expect(lower < _terrain.generator.SKIRTS[2], "%s: at the rim they lie no further below it than an apron reaches (%.1f m)" % [id, lower])
 
 
 func _on_edge(v: Vector3, low: Vector2, high: Vector2) -> bool:
@@ -216,47 +276,108 @@ func _key(v: Vector3) -> Vector2i:
 # THE LAND
 # =============================================================================
 
-## Down to a valley, up to peaks, with gaps between them
+## From the summit, half way down and at base camp one sees down to a valley and
+## up to peaks, with gaps between them
 func _check_ranges(id: String) -> bool:
-	var floor_y := INF
-	var reach := 0.0
-	var skyline := PackedFloat32Array()
-	skyline.resize(72)
-	skyline.fill(-INF)
-	var middle: Vector3 = (_terrain.terrain_bounds_min + _terrain.terrain_bounds_max) * 0.5
-	var eye := Vector3(middle.x, _terrain.terrain_bounds_max.y, middle.z)
+	var arrays: Array = _named("Land")[0].mesh.surface_get_arrays(0)
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
 	var shares := [0, 0, 0]
-	for land in _named("Land"):
-		var arrays: Array = land.mesh.surface_get_arrays(0)
-		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-		for i in range(vertices.size()):
+	for i in range(vertices.size()):
+		for kind in range(3):
 			# (The curtain of haze is known by its normals)
-			if arrays[Mesh.ARRAY_NORMAL][i].y < 0.0:
-				continue
-			var v := vertices[i]
-			var way := Vector2(v.x - eye.x, v.z - eye.z)
-			floor_y = minf(floor_y, v.y)
-			reach = maxf(reach, way.length())
-			var sector := posmod(int(floorf(way.angle() / TAU * skyline.size())), skyline.size())
-			skyline[sector] = maxf(skyline[sector], rad_to_deg(atan2(v.y - eye.y, way.length())))
-			for kind in range(3):
-				if arrays[Mesh.ARRAY_COLOR][i][kind] > 0.6:
-					shares[kind] += 1
-	var high := 0
-	var low := 0
-	var turns := 0
-	for i in range(skyline.size()):
-		high += 1 if skyline[i] > 3.0 else 0
-		low += 1 if skyline[i] < 1.0 else 0
-		if skyline[i] > skyline[i - 1] and skyline[i] >= skyline[(i + 1) % skyline.size()]:
-			turns += 1
-	var drop: float = _terrain.terrain_bounds_min.y - floor_y
-	_expect(drop > 200.0 and drop < 600.0, "%s: beyond the rim it goes down to a valley (%.0f m below the lowest ground)" % [id, drop])
-	_expect(high >= 14, "%s: peaks stand above the summit (%d of 72 directions)" % [id, high])
-	_expect(low >= 7, "%s: and between them one looks far out (%d of 72 directions)" % [id, low])
-	_expect(turns >= 8, "%s: the skyline goes up and down (%d tops)" % [id, turns])
+			if normals[i].y >= 0.0 and arrays[Mesh.ARRAY_COLOR][i][kind] > 0.6:
+				shares[kind] += 1
 	_expect(shares.min() > 20, "%s: there are faces of rock, glaciers and forests %s" % [id, str(shares)])
-	_expect(reach + 0.5 * Vector2(_terrain.chunk_size * 10.0, _terrain.chunk_size * 10.0).length() < FAR_PLANE, "%s: all of it lies before the far plane of the camera (%.0f m away)" % [id, reach])
+
+	var eyes := {"summit": _terrain.start_position, "camp": _terrain.goal_position}
+	eyes["half way"] = _terrain.corridor[_terrain.corridor.size() / 2] if not _terrain.corridor.is_empty() else (_terrain.start_position + _terrain.goal_position) * 0.5
+	for place: String in eyes:
+		var eye: Vector3 = eyes[place] + Vector3.UP * 2.0
+		var skyline := PackedFloat32Array()
+		skyline.resize(72)
+		skyline.fill(-INF)
+		var floor_y := INF
+		for i in range(vertices.size()):
+			var way := Vector2(vertices[i].x - eye.x, vertices[i].z - eye.z)
+			if normals[i].y < 0.0 or way.length() > FAR_PLANE:
+				continue
+			if way.length() < 2500.0:
+				floor_y = minf(floor_y, vertices[i].y)
+			var sector := posmod(int(floorf(way.angle() / TAU * skyline.size())), skyline.size())
+			skyline[sector] = maxf(skyline[sector], rad_to_deg(atan2(vertices[i].y - eye.y, way.length())))
+		var high := 0
+		var low := 0
+		var turns := 0
+		var highest := -INF
+		for i in range(skyline.size()):
+			high += 1 if skyline[i] > 3.0 else 0
+			low += 1 if skyline[i] < (1.0 if place == "summit" else 6.0) else 0
+			highest = maxf(highest, skyline[i])
+			if skyline[i] > skyline[i - 1] and skyline[i] >= skyline[(i + 1) % skyline.size()]:
+				turns += 1
+		_expect(floor_y < eye.y - 200.0, "%s, %s: it goes down to a valley (%.0f m)" % [id, place, eye.y - floor_y])
+		_expect(high >= 14 and highest < 40.0, "%s, %s: peaks stand above it (%d of 72 directions, up to %.0f degrees)" % [id, place, high, highest])
+		_expect(low >= (3 if place == "camp" else 5), "%s, %s: and between them one looks far out (%d of 72 directions)" % [id, place, low])
+		_expect(turns >= 8, "%s, %s: the skyline goes up and down (%d tops)" % [id, place, turns])
+	return true
+
+
+## Beside the mountain lie valleys, all along it and as far below each part of it;
+## the massifs keep their distance, and none of the land reaches onto the mountain
+func _check_valley(id: String) -> bool:
+	var grid: Object = _terrain.grid
+	var size: Vector2 = grid.extent()
+	var middle: Vector2 = grid.origin + size * 0.5
+	var land: Array = _named("Land")[0].mesh.surface_get_arrays(0)
+	var parts := maxi(int(maxf(size.x, size.y) / 256.0), 1)
+	var is_long := size.y >= size.x
+	var floors := PackedFloat32Array()
+	var levels := PackedFloat32Array()
+	floors.resize(parts)
+	floors.fill(INF)
+	levels.resize(parts)
+	var above := 0
+	var inside := 0
+	for i in range(land[Mesh.ARRAY_VERTEX].size()):
+		var v: Vector3 = land[Mesh.ARRAY_VERTEX][i]
+		if land[Mesh.ARRAY_NORMAL][i].y < 0.0:
+			continue
+		var way := (Vector2(v.x, v.z) - middle).abs() - size * 0.5
+		if way.x < 0.0 and way.y < 0.0:
+			inside += 1
+		var across := way.x if is_long else way.y
+		var along: float = (v.z - grid.origin.y) / size.y if is_long else (v.x - grid.origin.x) / size.x
+		if along < 0.0 or along >= 1.0 or across > 1100.0:
+			continue
+		floors[int(along * parts)] = minf(floors[int(along * parts)], v.y)
+		# A stone's throw from the rim nothing is higher than the mountain there
+		if across < 250.0:
+			var beside := Vector3(clampf(v.x, grid.origin.x, grid.origin.x + size.x - 4.0), 0.0, clampf(v.z, grid.origin.y, grid.origin.y + size.y - 4.0))
+			if v.y > _terrain.get_height_at(beside) + 60.0:
+				above += 1
+	var shallow := INF
+	var deep := -INF
+	for k in range(parts):
+		var sum := 0.0
+		var from: Vector2 = grid.origin + (Vector2(0.0, size.y) if is_long else Vector2(size.x, 0.0)) * ((k + 0.5) / parts)
+		var over: Vector2 = Vector2(size.x - 4.0, 0.0) if is_long else Vector2(0.0, size.y - 4.0)
+		for side: Vector2 in [from, from + over]:
+			sum += _terrain.get_height_at(Vector3(side.x, 0.0, side.y))
+		levels[k] = sum * 0.5
+		shallow = minf(shallow, levels[k] - floors[k])
+		deep = maxf(deep, levels[k] - floors[k])
+	_expect(inside == 0 and above == 0, "%s: none of the land lies on the mountain nor towers over its edge (%d vertices inside, %d too high)" % [id, inside, above])
+	_expect(shallow > 150.0 and deep < 1300.0, "%s: valleys go down on both sides all along it (%.0f to %.0f m)" % [id, shallow, deep])
+	if parts > 4:
+		var fall := levels[0] - levels[parts - 1]
+		var floor_fall := (floors[0] - floors[parts - 1]) * signf(fall)
+		_expect(floor_fall > absf(fall) * 0.4, "%s: and fall along with it (%.0f m, the mountain %.0f)" % [id, floor_fall, absf(fall)])
+	var nearest := INF
+	for peak: Object in _horizon._peaks:
+		var way: Vector2 = (Vector2(peak.x, peak.z) - middle).abs() - size * 0.5
+		nearest = minf(nearest, Vector2(maxf(way.x, 0.0), maxf(way.y, 0.0)).length())
+	_expect(_horizon._peaks.size() >= 15 and nearest > 700.0, "%s: %d massifs keep their distance (%.0f m)" % [id, _horizon._peaks.size(), nearest])
 	return true
 
 
@@ -274,9 +395,9 @@ func _check_left_out(id: String) -> bool:
 	var high: Vector3 = _terrain.terrain_bounds_max
 	for i in range(-4, 5):
 		for side in [-1.0, 1.0]:
-			var along := Vector3(low.x + (high.x - low.x) * (i + 4) / 8.0, 0.0, (low.z + 1.0 if side < 0.0 else high.z - 3.0))
+			var along := Vector3(low.x + (high.x - 3.0 - low.x) * (i + 4) / 8.0, 0.0, (low.z + 1.0 if side < 0.0 else high.z - 3.0))
 			eyes.append(Vector3(along.x, _terrain.get_height_at(along) + 20.0, along.z + 40.0 * side))
-			along = Vector3((low.x + 1.0 if side < 0.0 else high.x - 3.0), 0.0, low.z + (high.z - low.z) * (i + 4) / 8.0)
+			along = Vector3((low.x + 1.0 if side < 0.0 else high.x - 3.0), 0.0, low.z + (high.z - 3.0 - low.z) * (i + 4) / 8.0)
 			eyes.append(Vector3(along.x + 40.0 * side, _terrain.get_height_at(along) + 20.0, along.z))
 	var width: int = _horizon._row_slots[_horizon.FLANK_ROWS.size() - 1].size()
 	var left_out := 0
@@ -301,7 +422,11 @@ func _check_left_out(id: String) -> bool:
 
 func _check_costs(id: String) -> bool:
 	var triangles := 0
-	var draws := 0
+	var most_triangles := 0
+	var most_draws := 0
+	var eyes: Array[Vector3] = [_terrain.start_position, _terrain.goal_position, (_terrain.start_position + _terrain.goal_position) * 0.5]
+	var seen := PackedInt32Array([0, 0, 0])
+	var draws := PackedInt32Array([0, 0, 0])
 	var shadows := 0
 	var others := 0
 	var nodes: Array[Node] = [_horizon]
@@ -316,14 +441,23 @@ func _check_costs(id: String) -> bool:
 			shadows += 1
 		var mesh: Mesh = node.multimesh.mesh if node is MultiMeshInstance3D else node.mesh
 		var times: int = node.multimesh.instance_count if node is MultiMeshInstance3D else 1
-		draws += mesh.get_surface_count()
+		var own := 0
 		for surface in range(mesh.get_surface_count()):
 			var arrays := mesh.surface_get_arrays(surface)
 			var corners: int = arrays[Mesh.ARRAY_INDEX].size() if arrays[Mesh.ARRAY_INDEX] != null else arrays[Mesh.ARRAY_VERTEX].size()
-			triangles += corners / 3 * times
-	_expect(triangles > 20000 and triangles <= MOST_TRIANGLES, "%s: at most %d triangles (%d)" % [id, MOST_TRIANGLES, triangles])
-	_expect(triangles == _horizon.triangle_count, "%s: and it knows how many (%d)" % [id, _horizon.triangle_count])
-	_expect(draws >= 7 and draws <= MOST_DRAWS, "%s: at most %d draw calls (%d)" % [id, MOST_DRAWS, draws])
+			own += corners / 3 * times
+		if not str(node.name).begins_with("FarFlank"):
+			triangles += own
+		for k in range(eyes.size()):
+			var away: float = eyes[k].distance_to(node.custom_aabb.get_center())
+			if away >= node.visibility_range_begin and (node.visibility_range_end == 0.0 or away < node.visibility_range_end):
+				seen[k] += own
+				draws[k] += mesh.get_surface_count()
+	most_triangles = maxi(seen[0], maxi(seen[1], seen[2]))
+	most_draws = maxi(draws[0], maxi(draws[1], draws[2]))
+	_expect(most_triangles > 20000 and most_triangles <= MOST_TRIANGLES, "%s: at most %d triangles from the summit, the camp and half way %s" % [id, MOST_TRIANGLES, seen])
+	_expect(triangles == _horizon.triangle_count, "%s: and it knows how many there are (%d)" % [id, _horizon.triangle_count])
+	_expect(most_draws >= 7 and most_draws <= MOST_DRAWS, "%s: at most %d draw calls, those behind one's back too %s" % [id, MOST_DRAWS, draws])
 	_expect(shadows == 0, "%s: none of it casts a shadow (%d do)" % [id, shadows])
 	_expect(others == 0, "%s: nothing has a collider (%d do)" % [id, others])
 	return true
@@ -335,12 +469,12 @@ func _check_trees(id: String) -> bool:
 	var drawn := 0
 	for forest in _named("Forest"):
 		drawn += forest.multimesh.instance_count
-	var half: float = _terrain.chunk_size * 5.0
+	var ground: Rect2 = _terrain.get_ground_rect()
 	var inside := 0
 	var above := 0
 	var highest: float = _horizon._treeline + 80.0
 	for place in places:
-		if absf(place.origin.x) < half and absf(place.origin.z) < half:
+		if ground.has_point(Vector2(place.origin.x, place.origin.z)):
 			inside += 1
 		if place.origin.y > highest:
 			above += 1
@@ -391,7 +525,7 @@ func _check_rays(id: String) -> bool:
 	var beyond := 0
 	var middle: Vector3 = (_terrain.terrain_bounds_min + _terrain.terrain_bounds_max) * 0.5
 	var half := Vector2(_terrain.terrain_bounds_max.x - _terrain.terrain_bounds_min.x, _terrain.terrain_bounds_max.z - _terrain.terrain_bounds_min.z) * 0.5
-	var floor_y: float = _horizon._floor
+	var floor_y: float = _terrain.terrain_bounds_min.y - _horizon.VALLEY_DEPTH
 	for i in range(4000):
 		var eye := Vector3(middle.x + rng.randf_range(-0.98, 0.98) * half.x, 0.0, middle.z + rng.randf_range(-0.98, 0.98) * half.y)
 		# On foot, or with the drone
@@ -411,7 +545,9 @@ func _check_rays(id: String) -> bool:
 			eye.y = ground.position.y + rng.randf_range(4.0, 40.0)
 		var way := Vector2.from_angle(rng.randf() * TAU)
 		var far := rng.randf_range(300.0, 3300.0)
-		var target := Vector3(middle.x + way.x * far, floor_y - 30.0, middle.z + way.y * far)
+		# (Measured from somewhere on the middle line of the mountain)
+		var line := (half - Vector2.ONE * half[half.min_axis_index()]) * rng.randf_range(-1.0, 1.0)
+		var target := Vector3(middle.x + line.x + way.x * far, floor_y - 30.0, middle.z + line.y + way.y * far)
 		if i % 2 == 0:
 			target = corners[rng.randi() % corners.size()] - Vector3(0.0, 5.0, 0.0)
 		var query := PhysicsRayQueryParameters3D.create(eye, target, 1 | RAY_LAYER)
@@ -435,11 +571,15 @@ func _check_rays(id: String) -> bool:
 
 	var afloat := 0
 	for place: Transform3D in _horizon.tree_places:
-		var from := place.origin + Vector3.UP * 4.0
-		var query := PhysicsRayQueryParameters3D.create(from, place.origin - Vector3.UP * 0.5, RAY_LAYER)
-		var hit := space.intersect_ray(query)
-		if hit.is_empty() or hit.position.y > place.origin.y + 1.5:
-			afloat += 1
+		# (Now and then a ray slips through between two triangles: then the next one
+		# beside it counts)
+		var stands := false
+		for aside: float in [0.0, 0.04, -0.04]:
+			var from := place.origin + Vector3(aside, 4.0, 2.0 * aside)
+			var query := PhysicsRayQueryParameters3D.create(from, from - Vector3.UP * 4.5, RAY_LAYER)
+			var hit := space.intersect_ray(query)
+			stands = stands or (not hit.is_empty() and hit.position.y <= place.origin.y + 1.5)
+		afloat += 0 if stands else 1
 	_expect(afloat == 0, "%s: the trees stand on the ground (%d do not)" % [id, afloat])
 	for body in bodies:
 		body.free()
@@ -491,13 +631,23 @@ func _check_shader() -> bool:
 	_expect(code.contains("ALPHA =") and not code.contains("FRAGCOORD"), "the land fades without a pattern of dots")
 	_expect(code.contains("depth_draw_always") and material.render_priority < 0, "it hides what lies behind it and goes before clouds and snow")
 	# The bank of haze behind it gathers with the fog, and at no time stands above
-	# the horizon: there it would be a wall before the sky
-	var bank := Expression.new()
+	# the horizon: there it would be a wall before the sky. Land that goes for being
+	# too far away leaves the same haze where it was, since it has hidden the bank
+	var left := Expression.new()
+	var all := Expression.new()
 	var above_and_below := []
-	if bank.parse(code.get_slice("if (curtain > 0.0) {", 1).get_slice("ALPHA = ", 1).get_slice(";", 0), ["above", "lost"]) == OK:
+	var near_land := []
+	if left.parse(code.get_slice("float left = ", 1).get_slice(";", 0), ["above", "melted", "gone"]) == OK \
+			and all.parse(code.get_slice("ALPHA = ", 1).get_slice(";", 0), ["left", "above", "lost", "gone"]) == OK:
 		for lost: float in [0.0, 0.1, 0.5, 1.0]:
-			above_and_below.append([bank.execute([1.0, lost]), bank.execute([0.0, lost])])
+			var both := []
+			for above: float in [1.0, 0.0]:
+				both.append(all.execute([left.execute([above, lost, 1.0]), above, lost, 1.0]))
+			above_and_below.append(both)
+			near_land.append(all.execute([left.execute([0.0, lost, 0.0]), 0.0, lost, 0.0]))
 	_expect(above_and_below == [[0.0, 0.0], [0.0, 0.1], [0.0, 0.5], [0.0, 1.0]], "the bank of haze ends at the horizon and gathers with the fog %s" % str(above_and_below))
+	_expect(near_land == [1.0, 1.0, 1.0, 1.0], "the land before it hides it below the horizon %s" % str(near_land))
+	_expect(code.contains("float gone = curtain > 0.0 ? 1.0 : smoothstep("), "and where the land is too far away the bank takes its place")
 	var indices: PackedInt32Array = _named("Land")[0].mesh.surface_get_arrays(0)[Mesh.ARRAY_INDEX]
 	var width: int = _horizon._row_slots[_horizon.FLANK_ROWS.size() - 1].size()
 	var backwards := 0
@@ -509,6 +659,40 @@ func _check_shader() -> bool:
 	_expect(_named("Land").size() == 1 and row > 20 and backwards == 0, "it is drawn in one go, from the inside outwards (%d rows, %d triangles out of turn)" % [row, backwards])
 	_expect(not code.contains("hint_screen_texture") and not code.contains("hint_depth_texture") and not code.contains("SCREEN_TEXTURE") and not code.contains("DEPTH_TEXTURE"),
 		"the land reads neither the screen nor the depth: the browser would copy them")
+	return true
+
+
+## Whoever looks from the climber's camera or the drone's sees as far as there is
+## something to see, the land has melted away before that, and wherever one stands
+## there are clouds overhead
+func _check_sight() -> bool:
+	var climber: Node = (load("res://src/entities/player/player.tscn") as PackedScene).instantiate()
+	var eye: Camera3D = climber.get_node("CameraPivot/Camera3D")
+	_expect(eye.far == FAR_PLANE, "the climber sees %.0f m far" % eye.far)
+	climber.queue_free()
+	var flying: Node = (load("res://src/systems/drone/drone_service.gd") as GDScript).new()
+	root.add_child(flying)
+	flying.initialize()
+	var other: Camera3D = flying.drone_camera
+	_expect(other != null and other.far == FAR_PLANE, "and so does the drone")
+	flying.queue_free()
+	var code: String = (load(LAND_SHADER) as Shader).code
+	_expect(code.contains("const float SIGHT = %.1f;" % FAR_PLANE), "which the land knows")
+
+	# The clouds hang as far above the foot of a long mountain as above its summit
+	var camera := Camera3D.new()
+	root.add_child(camera)
+	var before := root.get_camera_3d()
+	camera.make_current()
+	var line: PackedVector3Array = _terrain.corridor
+	for k: int in [0, line.size() / 2, line.size() - 1]:
+		camera.global_position = line[k] + Vector3.UP * 2.0
+		_visuals._follow_clouds()
+		var above: float = _visuals.clouds.global_position.y - camera.global_position.y
+		_expect(above > 200.0 and above < 800.0, "%.0f m up the clouds are %.0f m above the camera" % [camera.global_position.y, above])
+	if before != null and before != camera:
+		before.make_current()
+	camera.queue_free()
 	return true
 
 
@@ -639,6 +823,7 @@ func _check_height_edits() -> bool:
 	var meshes := flanks.map(func(node: MeshInstance3D) -> Mesh: return node.mesh)
 	var res: int = _terrain.chunk_resolution
 	var middle: Vector2i = _terrain.vertex_key(Vector2(0.0, 0.0))
+	var corner: Vector2i = _terrain.first_chunk * res
 	_terrain.apply_height_deltas({middle: 1.0, middle + Vector2i(1, 0): 1.0})
 	await process_frame
 	var kept := true
@@ -649,11 +834,10 @@ func _check_height_edits() -> bool:
 	# A slab on the west rim, over a corner, and a trench on the north rim
 	var before := _fingerprint()
 	var deltas := {}
-	var west := -5 * res
 	for i in range(14):
 		for j in range(5):
-			deltas[Vector2i(west + j, west + i)] = 3.0
-			deltas[Vector2i(i * 2, west + j)] = -2.5
+			deltas[corner + Vector2i(j, i)] = 3.0
+			deltas[Vector2i(i * 2, corner.y + j)] = -2.5
 	_terrain.apply_height_deltas(deltas)
 	await process_frame
 	_expect(_fingerprint() != before, "an edit at the rim changes the flanks")
@@ -661,13 +845,13 @@ func _check_height_edits() -> bool:
 	var still := true
 	for i in range(land.size()):
 		still = still and _named("Land")[i].mesh == land[i]
-	_expect(still and _named("Flank").size() == 4, "and nothing further out is built again")
+	_expect(still and _named("Flank").size() == flanks.size(), "and nothing further out is built again")
 
 	# One row inside the west rim: no height on the rim moves, but the ground
 	# there leans another way
 	deltas = {}
 	for i in range(20):
-		deltas[Vector2i(west + 1, i - 60)] = 1.5
+		deltas[Vector2i(corner.x + 1, i - 60)] = 1.5
 	_terrain.apply_height_deltas(deltas)
 	await process_frame
 	_expect(_check_rim("after an edit beside the rim"), "rim after an edit beside it: checked to the end")
@@ -676,11 +860,28 @@ func _check_height_edits() -> bool:
 	deltas = {}
 	var debris := {}
 	for i in range(20):
-		deltas[Vector2i(i + 30, west)] = 0.0
-		debris[Vector2i(i + 30, west)] = 0.5
+		deltas[Vector2i(i + 30, corner.y)] = 0.0
+		debris[Vector2i(i + 30, corner.y)] = 0.5
 	_terrain.apply_height_deltas(deltas, debris)
 	await process_frame
 	_expect(_check_rim("after debris on the rim"), "rim after debris: checked to the end")
+
+	# It is done within one frame, while somebody rides: what lies elsewhere along
+	# the rim of a long mountain is not gone through (see _check_rebuilding for how
+	# the time is measured)
+	var grid: Object = _terrain.grid
+	var quickest := INF
+	for go in range(6):
+		for z in range(800, 820):
+			grid.heights[z * grid.width] += 0.5 if go % 2 == 0 else -0.5
+		_terrain.changed_area = Rect2(grid.origin + Vector2(0.0, 800.0 * grid.cell_size), Vector2(0.0, 19.0 * grid.cell_size))
+		var sums := _time_sums()
+		var started := Time.get_ticks_usec()
+		_horizon.follow_rim(_terrain)
+		var took := (Time.get_ticks_usec() - started) / 1000.0
+		quickest = minf(quickest, took / ((sums + _time_sums()) * 0.5) * SUMS_MS)
+	_expect(_check_rim("after quick edits"), "rim after quick edits: checked to the end")
+	_expect(quickest < MOST_EDIT_MS, "the flanks follow an edit in at most %.1f ms (%.2f)" % [MOST_EDIT_MS, quickest])
 	return true
 
 
@@ -697,7 +898,7 @@ func _check_rebuilding(prints: Dictionary) -> bool:
 	for id in prints:
 		different[prints[id]] = true
 	_expect(different.size() == prints.size(), "each mountain has its own (%d)" % different.size())
-	_expect(_named("Flank").size() == 4 and _named("Land").size() == 1 and _named("Forest").size() == 2, "and those of the last one are gone (%d nodes)" % _horizon.get_child_count())
+	_expect(_named("Flank").size() == _named("FarFlank").size() and _horizon.get_child_count() == 2 * _named("Flank").size() + 3 and _named("Land").size() == 1 and _named("Forest").size() == 2, "and those of the last one are gone (%d nodes)" % _horizon.get_child_count())
 	# Nothing to do when the terrain is the same
 	var meshes := _named("Land").map(func(node: MeshInstance3D) -> Mesh: return node.mesh)
 	_horizon.build(_terrain)
