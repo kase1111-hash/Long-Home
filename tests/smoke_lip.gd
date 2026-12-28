@@ -49,9 +49,6 @@ func _run() -> void:
 	Engine.physics_ticks_per_second = 240
 	Engine.time_scale = 4.0
 	player.posture.micro_slip_probability_scale = 0.0
-	# Trees and boulders are another matter: only the ground counts here
-	for body in get_nodes_in_group("scatter_obstacle"):
-		player.add_collision_exception_with(body)
 	_place(player, terrain, lips[0] - Vector2(down.x, down.z) * 40.0)
 	await _seconds(0.5)
 	await _tap("skis_toggle")

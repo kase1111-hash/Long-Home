@@ -28,6 +28,15 @@ const float EYE_ROOM = 0.02;
 // Where the climber is whom the camera follows (w: 1 while it is close behind)
 uniform vec4 climber = vec4(0.0);
 
+// Which of the things that a ring holds are drawn, in metres from where the rings
+// are laid round (ScatterRings): between its edges, and only as far off as
+// something of that size is worth drawing
+uniform vec3 view_from = vec3(0.0);
+uniform float drawn_from = 0.0;
+uniform float drawn_to = 1000000.0;
+uniform float gone_at = 1000000.0;
+uniform float gone_per_metre = 1000000.0;
+
 varying flat vec3 tint;
 varying flat vec3 up_view;
 varying flat float roof;
@@ -36,6 +45,14 @@ varying vec2 grain_uv;
 // See scatter_rock.gdshader
 vec3 as_light(vec3 color, bool on_screen) {
 	return on_screen ? color : color * (color * (color * 0.305306 + 0.682171) + 0.012523);
+}
+
+// How much of a thing is drawn: all of it, or none; it shrinks away where it is
+// gone. (The same distance for every look of it: each is drawn exactly once)
+float shown(vec3 origin, float size) {
+	float away = distance(view_from, origin);
+	float gone = min(gone_at, gone_per_metre * size);
+	return step(drawn_from, away) * (1.0 - step(drawn_to, away)) * (1.0 - smoothstep(gone * 0.85, gone, away));
 }
 
 void vertex() {
@@ -85,6 +102,7 @@ void vertex() {
 		}
 	}
 	VERTEX.xz *= UV.x > 0.5 ? 1.0 : spread;
+	VERTEX *= shown(origin, size);
 
 	// Lighter or darker, and a little towards yellow or blue
 	float pale = fract(sin(dot(floor(origin.xz * 4.0), vec2(12.9898, 78.233))) * 43758.5453) - 0.5;

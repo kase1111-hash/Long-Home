@@ -143,6 +143,16 @@ func _run() -> void:
 	var ahead: Array = _locator.get_service("AvalancheSystem").get_drawn_later()
 	var missing := ahead.filter(func(one: GeometryInstance3D) -> bool: return not _is_drawn_ahead(root.get_camera_3d(), one))
 	_expect(ahead.size() == 4 and missing.is_empty(), "with what an avalanche will show, before the first one comes (%d of %d missing)" % [missing.size(), ahead.size()])
+	var programs := {}
+	var not_ahead := 0
+	for draw_set in _locator.get_service("TerrainService").scatter.rings.draw_sets:
+		for ring in draw_set.rings:
+			programs[[ring.material.shader, ring.shadow]] = true
+	for program: Array in programs:
+		if not root.get_camera_3d().get_children().any(func(child: Node) -> bool:
+				return child is MultiMeshInstance3D and child.material_override is ShaderMaterial and child.material_override.shader == program[0] and child.cast_shadow == program[1]):
+			not_ahead += 1
+	_expect(programs.size() >= 4 and not_ahead == 0, "and what stands and lies further down, trees, rock and their shadows (%d of %d missing)" % [not_ahead, programs.size()])
 	var drawn_in: Array[int] = []
 	for i in 16:
 		if root.msaa_3d not in drawn_in:
