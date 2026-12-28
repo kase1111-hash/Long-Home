@@ -710,6 +710,7 @@ func _check_weather() -> bool:
 	var fades := {}
 	var hazes := {}
 	var clear := {}
+	var shades := {}
 	for hour: float in [12.0, 18.0, 0.0]:
 		for state: String in states:
 			clock.current_time = hour
@@ -721,6 +722,7 @@ func _check_weather() -> bool:
 			hazes[name] = Color(material.get_shader_parameter("haze_color"))
 			# What the fog leaves of a mountain 2 km away
 			clear[name] = exp(-2000.0 * _visuals.environment.fog_density)
+			shades[name] = _visuals.environment.ambient_light_color
 	var told := ""
 	for state: String in states:
 		told += " %s %.2f" % [state, fades["%s 12" % state]]
@@ -742,6 +744,8 @@ func _check_weather() -> bool:
 	var night: Color = hazes["CLEAR 0"]
 	_expect(night.get_luminance() < 0.15 * noon.get_luminance(), "at night the haze is dark (%.3f, %.3f at noon)" % [night.get_luminance(), noon.get_luminance()])
 	_expect(dusk.r / dusk.b > 1.4 * noon.r / noon.b, "at dusk it is warm (red to blue %.2f, %.2f at noon)" % [dusk.r / dusk.b, noon.r / noon.b])
+	var shade: Color = shades["CLEAR 18"]
+	_expect(shade.b > 1.15 * shade.r, "but the shade is blue: snow in it does not look like earth (red %.2f, blue %.2f)" % [shade.r, shade.b])
 	# The fog itself takes the same colour, but for the blue of clear air
 	weather.reset_for_run(states["STORM"])
 	clock.current_time = 12.0
