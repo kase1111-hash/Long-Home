@@ -4,9 +4,12 @@ extends Camera3D
 ## Provides documentary-style footage with imperfections
 ##
 ## Design Philosophy:
-## - Camera has character - it's not a perfect tracking shot
+## - The camera hangs in a heavy gimbal: it turns slowly, starts and stops softly and
+##   never trembles. The motors do not show in the picture, and of a storm there is
+##   only a slow lean
+## - Camera has character - it's not a perfect tracking shot: it responds late now and
+##   then, and frames a little off
 ## - Signal degradation affects visual quality
-## - Wind causes shake, cold affects exposure
 ## - Different shot intents change camera behavior
 ##
 ## It flies with the drone, which moves with the physics ticks, and turns with the
@@ -33,24 +36,26 @@ signal exposure_changed(exposure: float)
 ## Tight/close shot FOV. Still a wide lens: "wide lenses only, no sniper zoom"
 ## (SPEC-SHEET, camera language rules). It was 35, a telephoto.
 @export var tight_fov: float = 55.0
-## FOV transition speed
-@export var fov_lerp_speed: float = 2.0
+## How soon the lens is at a new width (1/s, see EasedMotion)
+@export var zoom_rate: float = 0.9
 
 @export_group("Movement")
-## Smoothing for camera rotation
-@export var rotation_smoothing: float = 3.0
-## Smoothing for position
-@export var position_smoothing: float = 5.0
-## Look-ahead when tracking movement
+## How soon the view comes round to the subject (1/s, see EasedMotion). Each shot has
+## its own
+@export var turn_rate: float = 1.4
+## The same when the subject is about to leave the picture
+@export var hurried_turn_rate: float = 5.0
+## Look-ahead when tracking movement (seconds of the subject's way)
 @export var look_ahead_factor: float = 0.5
+## and the most of it, as a share of the distance to them: they stay in the middle
+## part of the picture
+@export var look_ahead_limit: float = 0.1
 
-@export_group("Shake")
-## Base shake from drone motors
-@export var base_shake: float = 0.005
-## Wind shake multiplier
-@export var wind_shake_multiplier: float = 0.02
-## Movement shake multiplier
-@export var movement_shake_multiplier: float = 0.01
+@export_group("Wind")
+## How far the picture leans in the strongest wind, blowing across the view (degrees)
+@export var wind_lean: float = 1.0
+## How soon it does (1/s): over many seconds, so that gusts do not show
+@export var lean_rate: float = 0.25
 
 @export_group("Signal Effects")
 ## Enable signal degradation effects
@@ -73,11 +78,31 @@ var shot_intent: GameEnums.ShotIntent = GameEnums.ShotIntent.CONTEXT
 ## Target FOV based on intent
 var target_fov: float = 60.0
 
-## Current shake offset
-var shake_offset: Vector3 = Vector3.ZERO
+## Which way the camera looks (radians: pitch, yaw), the lean of the picture (roll)
+## and the lens (degrees, in x), each on its way to where it should be
+var _view := EasedMotion.new()
+var _lean := EasedMotion.new()
+var _lens := EasedMotion.new()
 
-## Shake time accumulator
-var shake_time: float = 0.0
+## Seconds for which the operator is slow to respond (see hesitate)
+var _slow_for: float = 0.0
+
+## How far off the subject the picture is framed (radians: pitch, yaw), and for how long
+var _framing := Vector3.ZERO
+var _framing_for: float = 0.0
+
+## Metres above the subject's feet the camera looks at
+const AIM_HEIGHT := 1.0
+## Where in the picture (0 the middle, 1 the edge) the subject starts to be about to
+## leave it, and where they are as good as gone
+const HURRY_FROM := 0.35
+const HURRY_FULLY := 0.9
+## What is left of the turn rate while the operator is slow
+const SLOW_SHARE := 0.4
+## The steepest the camera looks up or down (radians): straight down there is no "up"
+const STEEPEST := 1.48
+## Seconds a framing that is a little off is kept
+const FRAMING_HOLD := 3.0
 
 ## Is subject currently in frame
 var subject_in_frame: bool = true
@@ -97,15 +122,6 @@ var wind_strength: float = 0.0
 ## Parent drone entity
 var drone: DroneEntity
 
-## Target rotation (for smoothing)
-var target_rotation: Quaternion = Quaternion.IDENTITY
-
-## Look-ahead position offset
-var look_ahead_offset: Vector3 = Vector3.ZERO
-
-## Last subject velocity (for prediction)
-var last_subject_velocity: Vector3 = Vector3.ZERO
-
 
 # =============================================================================
 # INITIALIZATION
@@ -115,6 +131,8 @@ func _ready() -> void:
 	DrawnMotion.moves_with_pictures(self)
 	fov = default_fov
 	target_fov = default_fov
+	_lens.put(Vector3(fov, 0.0, 0.0))
+	_take_view_from(global_transform.basis)
 
 	# Get parent drone
 	var parent := get_parent()
@@ -127,70 +145,67 @@ func _ready() -> void:
 # =============================================================================
 
 func _process(delta: float) -> void:
-	_update_shake(delta)
-	_update_tracking(delta)
+	_update_view(delta)
 	_update_fov(delta)
 	_update_signal_effects(delta)
 
 
-func _update_shake(delta: float) -> void:
-	shake_time += delta
+## Turn the view a step further. It depends on the time that passed only, not on
+## how many pictures that made.
+func _update_view(delta: float) -> void:
+	_slow_for = maxf(_slow_for - delta, 0.0)
+	_framing_for = maxf(_framing_for - delta, 0.0)
+	if is_instance_valid(target):
+		_turn_to_target(delta)
+	else:
+		# Nobody to look at: the view comes to rest where it is
+		_view.coast(turn_rate, delta)
 
-	# Base motor vibration
-	var shake_intensity := base_shake
+	# The wind from one side, as a lean to the other
+	var across := 0.0
+	if drone != null and drone.wind_effect.length_squared() > 0.01:
+		across = drone.wind_effect.normalized().dot(global_transform.basis.x)
+	_lean.toward(Vector3(-deg_to_rad(wind_lean) * wind_strength * across, 0.0, 0.0), lean_rate, delta)
 
-	# Wind adds shake
-	shake_intensity += wind_strength * wind_shake_multiplier
-
-	# Movement adds shake
-	if drone:
-		var speed := drone.velocity.length()
-		shake_intensity += speed * movement_shake_multiplier * 0.01
-
-	# Calculate shake offset
-	shake_offset = Vector3(
-		sin(shake_time * 23.0) * shake_intensity,
-		sin(shake_time * 17.0) * shake_intensity * 0.7,
-		sin(shake_time * 31.0) * shake_intensity * 0.3
-	)
-
-	# Apply as rotation offset (subtle). It adds up, so by the time that passed:
-	# many pictures do not shake it more. Few of them do not make up for it with
-	# a longer jerk from one to the next either
-	var share := minf(delta * 60.0, 1.0)
-	rotation.x += shake_offset.x * share
-	rotation.y += shake_offset.y * share
-
-
-func _update_tracking(delta: float) -> void:
-	if target == null:
-		return
-
-	# Predict subject position
-	var target_pos := DrawnMotion.transform_of(target).origin
-
-	# Add look-ahead based on velocity
-	if target is CharacterBody3D:
-		var body := target as CharacterBody3D
-		look_ahead_offset = look_ahead_offset.lerp(
-			body.velocity * look_ahead_factor,
-			1.0 - exp(-2.0 * delta)
-		)
-		target_pos += look_ahead_offset
-
-	# Calculate target rotation
-	var here := DrawnMotion.transform_of(drone) * position if drone != null else global_position
-	var direction := (target_pos - here).normalized()
-	if direction.length() > 0.01:
-		target_rotation = Quaternion(Basis.looking_at(direction, _safe_up(direction)))
-
-	# Smooth rotation
-	var current_quat := Quaternion(global_transform.basis)
-	var new_quat := current_quat.slerp(target_rotation, 1.0 - exp(-rotation_smoothing * delta))
-	global_transform.basis = Basis(new_quat)
-
-	# Check if subject is in frame
+	global_transform.basis = Basis.from_euler(Vector3(_view.at.x, _view.at.y, _lean.at.x))
 	_check_framing()
+
+
+func _turn_to_target(delta: float) -> void:
+	var here := DrawnMotion.transform_of(drone) * position if drone != null else global_position
+	var there := DrawnMotion.transform_of(target).origin + Vector3.UP * AIM_HEIGHT
+
+	# How near the edge of the picture they are, and so how much of a hurry it is
+	var off := _angles_to(there - here) - _view.at
+	var half := deg_to_rad(fov) * 0.5
+	var out := maxf(absf(off.x), absf(off.y) * cos(_view.at.x)) / maxf(half, 0.01)
+	var calm := turn_rate * (SLOW_SHARE if _slow_for > 0.0 else 1.0)
+	var rate := lerpf(calm, hurried_turn_rate, smoothstep(HURRY_FROM, HURRY_FULLY, out))
+
+	# Look a little ahead of them, along the way they go once its bumps are evened out
+	if drone != null and drone.controller != null and target == drone.subject:
+		there += (drone.controller.get_subject_velocity() * look_ahead_factor) \
+			.limit_length(here.distance_to(there) * look_ahead_limit)
+	var goal := _angles_to(there - here)
+	if _framing_for > 0.0:
+		goal += _framing
+	goal.x = clampf(goal.x, -STEEPEST, STEEPEST)
+	_view.toward(goal, rate, delta)
+
+
+## A direction as pitch and yaw, the yaw on the same turn as the view's
+func _angles_to(direction: Vector3) -> Vector3:
+	var flat := Vector2(direction.x, direction.z).length()
+	if flat < 0.01:
+		return Vector3(signf(direction.y) * STEEPEST, _view.at.y, 0.0)
+	var yaw := atan2(-direction.x, -direction.z)
+	return Vector3(atan2(direction.y, flat), _view.at.y + wrapf(yaw - _view.at.y, -PI, PI), 0.0)
+
+
+## Look where a basis does, at rest
+func _take_view_from(basis_now: Basis) -> void:
+	_view.put(Vector3.ZERO)
+	_view.put(_angles_to(-basis_now.z))
 
 
 func _check_framing() -> void:
@@ -215,7 +230,7 @@ func _check_framing() -> void:
 
 
 func _update_fov(delta: float) -> void:
-	fov = lerpf(fov, target_fov, fov_lerp_speed * delta)
+	fov = _lens.toward(Vector3(target_fov, 0.0, 0.0), zoom_rate, delta).x
 
 
 func _update_signal_effects(delta: float) -> void:
@@ -250,27 +265,27 @@ func set_shot_intent(intent: GameEnums.ShotIntent) -> void:
 		GameEnums.ShotIntent.CONTEXT:
 			# Wide shot, show environment
 			target_fov = wide_fov
-			rotation_smoothing = 2.0  # Slower, more stable
+			turn_rate = 1.0  # Slower, more stable
 
 		GameEnums.ShotIntent.TENSION:
 			# Medium shot, stay close
 			target_fov = default_fov
-			rotation_smoothing = 3.0
+			turn_rate = 1.4
 
 		GameEnums.ShotIntent.COMMITMENT:
 			# Close, forward-tracking
 			target_fov = tight_fov
-			rotation_smoothing = 4.0  # Tighter tracking
+			turn_rate = 1.8  # Tighter tracking
 
 		GameEnums.ShotIntent.CONSEQUENCE:
 			# Hold shot, let it play out
 			target_fov = default_fov
-			rotation_smoothing = 1.5  # Slower response
+			turn_rate = 1.0  # Slower response
 
 		GameEnums.ShotIntent.RELEASE:
 			# Pull back, breathe
 			target_fov = wide_fov
-			rotation_smoothing = 1.0  # Very slow
+			turn_rate = 0.8  # Very slow
 
 	EventBus.shot_intent_changed.emit(old_intent, intent)
 
@@ -301,19 +316,19 @@ func set_target(new_target: Node3D) -> void:
 	target = new_target
 
 
-## Look at a specific position
+## Look at a specific position, at one stroke and at rest: for a drone that was put
+## somewhere, not for one in the middle of a shot
 func look_at_position(pos: Vector3) -> void:
-	var direction := (pos - global_position).normalized()
-	if direction.length() > 0.01:
-		look_at(pos, _safe_up(direction))
+	if pos.distance_to(global_position) < 0.01:
+		return
+	_view.put(_angles_to(pos - global_position))
+	global_transform.basis = Basis.from_euler(Vector3(_view.at.x, _view.at.y, _lean.at.x))
 
 
-## Up vector that is never parallel to the view direction (looking straight
-## down at the subject is common for a hovering drone)
-func _safe_up(direction: Vector3) -> Vector3:
-	if absf(direction.dot(Vector3.UP)) > 0.995:
-		return Vector3.FORWARD
-	return Vector3.UP
+## Stay as it is: whatever was still turning comes to rest
+func hold_view() -> void:
+	target = null
+	_framing_for = 0.0
 
 
 ## Set signal strength (affects visual quality)
@@ -321,7 +336,7 @@ func set_signal_strength(strength: float) -> void:
 	signal_strength = clampf(strength, 0.0, 1.0)
 
 
-## Set wind strength (affects shake)
+## Set wind strength (0-1: how far the picture leans)
 func set_wind_strength(strength: float) -> void:
 	wind_strength = clampf(strength, 0.0, 1.0)
 
@@ -330,27 +345,10 @@ func set_wind_strength(strength: float) -> void:
 # CINEMATIC HELPERS
 # =============================================================================
 
-## Anticipate subject movement (look where they're going)
-func anticipate_movement(velocity: Vector3, anticipation_time: float = 0.5) -> void:
-	if target == null:
-		return
-
-	var anticipated_pos := target.global_position + velocity * anticipation_time
-	look_at_position(anticipated_pos)
-
-
 ## Execute a slow reveal (gradual FOV change)
 func slow_reveal(target_fov_value: float, duration: float) -> void:
 	var tween := create_tween()
 	tween.tween_property(self, "target_fov", target_fov_value, duration)
-
-
-## Execute a quick zoom
-func quick_zoom(zoom_fov: float, duration: float = 0.3) -> void:
-	var original_fov := target_fov
-	var tween := create_tween()
-	tween.tween_property(self, "fov", zoom_fov, duration * 0.3)
-	tween.tween_property(self, "fov", original_fov, duration * 0.7)
 
 
 # =============================================================================
@@ -359,27 +357,18 @@ func quick_zoom(zoom_fov: float, duration: float = 0.3) -> void:
 
 ## Miss a shot (intentionally lag behind subject)
 func miss_shot(duration: float = 0.5) -> void:
-	# Temporarily slow rotation smoothing
-	var original_smooth := rotation_smoothing
-	rotation_smoothing = 0.5
-
-	await get_tree().create_timer(duration).timeout
-	rotation_smoothing = original_smooth
+	hesitate(duration * 2.0)
 
 
 ## Arrive late to a moment
-func arrive_late(target_pos: Vector3, delay: float = 0.3) -> void:
-	await get_tree().create_timer(delay).timeout
-	look_at_position(target_pos)
+func arrive_late(delay: float = 0.3) -> void:
+	hesitate(delay * 2.0)
 
 
-## Hesitate (brief pause in tracking)
+## Hesitate: for a moment the view follows the subject more slowly. It does not stop,
+## and somebody about to leave the picture is still kept in it
 func hesitate(duration: float = 0.2) -> void:
-	var original_smooth := rotation_smoothing
-	rotation_smoothing = 0.1
-
-	await get_tree().create_timer(duration).timeout
-	rotation_smoothing = original_smooth
+	_slow_for = maxf(_slow_for, duration)
 
 
 # =============================================================================
@@ -392,15 +381,14 @@ func is_subject_framed() -> bool:
 
 ## Stop tracking subject (for fatal events)
 func lose_subject() -> void:
-	target = null
+	hold_view()
 	subject_in_frame = false
 
 
-## Add a temporary framing offset
+## Frame the subject a little off for a while. The view drifts there and back
 func add_framing_offset(offset: Vector2) -> void:
-	# Apply offset to camera rotation for imperfect framing
-	var offset_rotation := Vector3(offset.y * 5.0, offset.x * 5.0, 0.0)
-	rotation_degrees += offset_rotation
+	_framing = Vector3(deg_to_rad(offset.y * 5.0), deg_to_rad(offset.x * 5.0), 0.0)
+	_framing_for = FRAMING_HOLD
 
 
 ## Frame using rule of thirds
@@ -426,5 +414,5 @@ func get_summary() -> Dictionary:
 		"subject_in_frame": subject_in_frame,
 		"signal_strength": signal_strength,
 		"in_dropout": in_dropout,
-		"shake": shake_offset.length()
+		"lean": rad_to_deg(_lean.at.x)
 	}

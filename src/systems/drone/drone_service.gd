@@ -399,8 +399,8 @@ func miss_shot(duration: float = 0.5) -> void:
 
 ## Make the camera arrive late
 func arrive_late(delay: float = 0.3) -> void:
-	if drone_camera and filming_subject:
-		drone_camera.arrive_late(filming_subject.global_position, delay)
+	if drone_camera:
+		drone_camera.arrive_late(delay)
 
 
 ## Make the camera hesitate

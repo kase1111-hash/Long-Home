@@ -23,19 +23,23 @@ signal drone_grounded(reason: String)
 # =============================================================================
 
 @export_group("Movement")
-## Maximum flight speed (m/s)
+## Flight speed on its own account (m/s): all a scout drone has
 @export var max_speed: float = 15.0
-## Acceleration (m/s²)
-@export var acceleration: float = 8.0
-## Deceleration when stopping
+## What the film crew's drone can do to stay with a climber on skis (m/s), against
+## the wind as well
+@export var chase_speed: float = 40.0
+## Acceleration (m/s²). Low: a heavy machine gathers speed over seconds
+@export var acceleration: float = 2.5
+## Deceleration when it is to stop, or to go somewhere else than with its subject
 @export var deceleration: float = 12.0
+## How soon it flies as it is told to (1/s). Four times the controller's approach
+## rate brings it to its station without going past
+@export var response: float = 1.8
 ## Vertical climb rate (m/s)
-@export var climb_rate: float = 5.0
+@export var climb_rate: float = 8.0
 ## Vertical descent rate (m/s): dropping costs nothing, and a sliding climber
 ## loses height fast
-@export var descent_rate: float = 14.0
-## Rotation speed (rad/s)
-@export var rotation_speed: float = 3.0
+@export var descent_rate: float = 22.0
 
 @export_group("Constraints")
 ## Minimum altitude above terrain (m)
@@ -85,8 +89,10 @@ var altitude_above_terrain: float = 0.0
 ## Distance to subject
 var subject_distance: float = 0.0
 
-## Current wind effect on drone
+## Current wind effect on drone. It is a heavy machine: it feels the weight of the
+## wind, not each of its gusts
 var wind_effect: Vector3 = Vector3.ZERO
+var _wind := EasedMotion.new()
 
 ## Is drone fighting constraints
 var is_constrained: bool = false
@@ -104,8 +110,10 @@ var let_subject_go: bool = false
 ## Current target position
 var target_position: Vector3 = Vector3.ZERO
 
-## Current target velocity
-var target_velocity: Vector3 = Vector3.ZERO
+## What the drone does of its own accord, over and above being taken along with
+## its subject (m/s)
+var _own_velocity: Vector3 = Vector3.ZERO
+var _was_carried: bool = false
 
 ## Where the drone takes off from, relative to its subject (slope frame:
 ## see DroneController.follow_offset)
@@ -114,6 +122,12 @@ const TAKE_OFF_OFFSET := Vector3(5.0, 8.0, 10.0)
 const REACQUIRE_FACTOR := 2.0
 ## The most the wind can take of the spectator drone's speed
 const SPECTATOR_WIND_SHARE := 0.6
+## How soon the drone feels a change in the wind (1/s)
+const WIND_RATE := 0.4
+## How firmly it keeps off the ground and off its subject (1/s for each metre it is
+## too near), and draws in on one it has lost touch with
+const KEEP_CLEAR_RATE := 2.0
+const REJOIN_RATE := 0.5
 
 ## Terrain service reference
 var terrain_service: TerrainService
@@ -242,7 +256,7 @@ func _update_wind_effect(delta: float) -> void:
 		wind_effect = Vector3.ZERO
 		return
 
-	var wind := weather_service.get_wind_vector()
+	var wind := _wind.toward(weather_service.get_wind_vector(), WIND_RATE, delta)
 	var wind_strength := wind.length()
 
 	# Wind is stronger clear of the ground. (This ran from x0.5 to x2: a drone
@@ -254,8 +268,8 @@ func _update_wind_effect(delta: float) -> void:
 	# does about it)
 	wind_effect = wind * wind_resistance * altitude_factor
 	# The film crew's drone is flown by people whose job is to stay with the
-	# climber: in a storm it is thrown about but still makes headway. The
-	# climber's own scout drone has no such help.
+	# climber: it makes headway in a storm. The climber's own scout drone has no
+	# such help.
 	if mode != GameEnums.DroneMode.SCOUT:
 		wind_effect = wind_effect.limit_length(max_speed * SPECTATOR_WIND_SHARE)
 
@@ -297,26 +311,19 @@ func _update_subject_distance() -> void:
 func _check_constraints() -> void:
 	is_constrained = false
 
-	# Altitude constraints
+	# (_apply_movement does something about them)
 	if altitude_above_terrain < min_altitude:
-		_apply_altitude_correction(min_altitude - altitude_above_terrain)
 		is_constrained = true
 		constraint_hit.emit("min_altitude")
-
 	elif altitude_above_terrain > max_altitude:
-		_apply_altitude_correction(max_altitude - altitude_above_terrain)
 		is_constrained = true
 		constraint_hit.emit("max_altitude")
 
-	# Subject distance constraints
 	if subject and not let_subject_go:
 		if subject_distance > max_subject_distance:
-			_apply_distance_correction(true)
 			is_constrained = true
 			constraint_hit.emit("max_distance")
-
 		elif subject_distance < min_subject_distance:
-			_apply_distance_correction(false)
 			is_constrained = true
 			constraint_hit.emit("min_distance")
 
@@ -329,52 +336,58 @@ func _check_constraints() -> void:
 		deactivate("battery_dead")
 
 
-func _apply_altitude_correction(correction: float) -> void:
-	velocity.y += correction * 2.0
-
-
-func _apply_distance_correction(too_far: bool) -> void:
-	if subject == null:
-		return
-
-	var direction := (subject.global_position - global_position).normalized()
-	if not too_far:
-		direction = -direction
-
-	velocity += direction * acceleration * 0.5
-
-
 func _apply_movement(delta: float) -> void:
-	# Get input from controller
-	var input_velocity := controller.get_movement_input()
+	# Taken along with a subject it follows, the drone has only the difference to
+	# fly. Told to go somewhere else, or to stop, it has all its speed itself.
+	var carried := controller.get_carried_velocity()
+	var is_carried := controller.is_following or controller.is_orbiting
+	if is_carried != _was_carried:
+		_was_carried = is_carried
+		_own_velocity = velocity - carried
+
+	var wanted := controller.get_movement_input() * speed_scale
+	# (what it takes to come to rest on its station grows with its speed)
+	var most := maxf(acceleration, _own_velocity.length() * response * 0.3)
+	if not is_carried and wanted.length() < _own_velocity.length():
+		most = deceleration
+	_own_velocity += ((wanted - _own_velocity) * (1.0 - exp(-response * delta))).limit_length(most * delta)
+	var asked := carried + _own_velocity
+	asked += _keep_clear(asked)
 
 	# The drone flies through moving air. To make the ground speed it wants it
 	# has to fly that minus the wind, and it can only fly so fast: wind it can
 	# out-fly costs it nothing but effort, and anything stronger carries it
-	# off. (The wind used to be added on top of whatever the drone asked for,
-	# so a moderate breeze blew it steadily away from its subject.)
-	var airspeed := input_velocity * max_speed * speed_scale - wind_effect
-	if airspeed.length() > max_speed:
-		airspeed = airspeed.normalized() * max_speed
-	var target_vel := airspeed + wind_effect
-
-	# Accelerate/decelerate
-	if target_vel.length() > 0.1:
-		velocity = velocity.move_toward(target_vel, acceleration * delta)
-	else:
-		velocity = velocity.move_toward(Vector3.ZERO, deceleration * delta)
+	# off.
+	var top := max_speed if mode == GameEnums.DroneMode.SCOUT else chase_speed
+	velocity = (asked - wind_effect).limit_length(top) + wind_effect
 
 	# Clamp speed
-	var horizontal_vel := Vector3(velocity.x, 0, velocity.z)
-	if horizontal_vel.length() > max_speed:
-		horizontal_vel = horizontal_vel.normalized() * max_speed
-		velocity.x = horizontal_vel.x
-		velocity.z = horizontal_vel.z
-
-	velocity.y = clampf(velocity.y, -descent_rate, climb_rate)
+	var over_ground := Vector2(velocity.x, velocity.z).limit_length(top)
+	velocity = Vector3(over_ground.x, clampf(velocity.y, -descent_rate, climb_rate), over_ground.y)
 
 	# Move
 	move_and_slide()
+
+
+## What it takes to stay off the ground, here and where the drone is going, and
+## neither on top of its subject nor out of touch with them. Nothing at the edge
+## and more the further beyond it: no jolt where one of these begins.
+func _keep_clear(asked: Vector3) -> Vector3:
+	var push := Vector3.ZERO
+	if terrain_service != null:
+		var short := 0.0
+		for ahead: float in [0.0, 0.5, 1.0]:
+			var there := global_position + asked * ahead
+			if terrain_service.has_terrain_at(there):
+				short = maxf(short, terrain_service.get_height_at(there) + min_altitude - there.y)
+		push.y += short * KEEP_CLEAR_RATE
+	if altitude_above_terrain > max_altitude:
+		push.y -= (altitude_above_terrain - max_altitude) * REJOIN_RATE
+	if subject != null and not let_subject_go and subject_distance > 0.1:
+		var away := (global_position - subject.global_position) / subject_distance
+		push += away * maxf(min_subject_distance - subject_distance, 0.0) * KEEP_CLEAR_RATE
+		push -= away * minf(maxf(subject_distance - max_subject_distance, 0.0) * REJOIN_RATE, max_speed)
+	return push
 
 
 # =============================================================================
@@ -405,13 +418,16 @@ func _set_battery_for_mode() -> void:
 		battery.set_level(1.0)
 
 
-## Put the drone beside its subject, at a station clear of the ground,
-## stopped and looking at them
+## Put the drone beside its subject, at a station clear of the ground, going along
+## with them and looking at them
 func reposition_to_subject(offset: Vector3 = TAKE_OFF_OFFSET) -> void:
 	if not is_instance_valid(subject) or controller == null:
 		return
-	global_position = controller.station_for(offset)
-	velocity = Vector3.ZERO
+	controller.start_afresh()
+	# (in the middle of a shot, where that shot is taken from)
+	global_position = controller.station_for(controller.follow_offset if controller.is_following else offset)
+	velocity = controller.get_carried_velocity()
+	_own_velocity = Vector3.ZERO
 	subject_distance = global_position.distance_to(subject.global_position)
 	if subject_distance > 0.1:
 		look_at(subject.global_position, Vector3.UP)
