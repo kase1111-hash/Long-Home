@@ -57,6 +57,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and getting home after dark fit the bigger mountains.
 - A recording holds two hours. A longer day loses every other picture of its older half, never its
   end.
+- **Rock shows its shape in the shade.** Boulders and cliffs are lit by the snow round them, the wind
+  has blown the edges of the snow on them bare, and snow lies along the ledges of a wall. Blocks as big
+  as a house are split into bigger plates. Ice that hangs on steep rock is pale and runs down in
+  runnels; ice you can stand on is clear and blue.
+- **With the sun low the shade is blue** and the glow stays over the horizon, in the evening and in the
+  morning. It is as bright as before.
 - The mountain page says how far down it goes, how long the line is and about how long it takes on
   foot.
 - In the browser the page stays alive while a mountain is made ready, and the note says how far it
@@ -65,6 +71,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed (bigger, harder mountains)
 
+- The high camp stands clear of boulders on every mountain, and its platform of snow goes down to the
+  slope.
+- Snow at the foot of a cliff no longer reaches up the rock in white points.
 - The replay's camera no longer gets stuck behind a snow bank that rises behind the climber.
 - In a run that was set aside, edges cut out of the snow are still snow when you come back.
 - Trees and boulders far from the climber go down with the ground too when an avalanche takes it.
