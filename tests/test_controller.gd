@@ -18,6 +18,8 @@ extends SceneTree
 ##   - a press goes to one place only: B on the plan goes back one screen, A
 ##     twice on Resume does not pause again, B to leave the menu or fold the
 ##     map does not take the crampons off
+##   - Pause put on A, the D-pad or a shoulder button by the player leaves the
+##     menus usable
 ##   - pages turned with LB and RB take the focus along; a control that waits
 ##     for its new button can be left alone with the stick
 ##   - a waypoint is drawn on the planning map, both replays are wound with the
@@ -294,6 +296,28 @@ func _test_pause_menu() -> void:
 					_state_manager.exit_map_check()
 				await _wait(0.4)
 
+	# Pause can be put on a button the menus use: in them it goes on doing what
+	# it always does there
+	var settings: Node = _locator.get_service("GameSettings") as Node
+	for button: int in [JOY_BUTTON_A, JOY_BUTTON_DPAD_DOWN, JOY_BUTTON_RIGHT_SHOULDER]:
+		settings.set_binding("pause", 1, button)
+		await _go_to(menu.settings_button)
+		await _press(JOY_BUTTON_A)
+		var screen: Control = _main.get("settings_screen")
+		# (they open on Back, which A would press: up to the last slider first)
+		var tabs: TabContainer = screen.get("tabs")
+		for page in tabs.get_tab_count():
+			if tabs.current_tab != 0:
+				await _press(JOY_BUTTON_RIGHT_SHOULDER)
+		await _press(JOY_BUTTON_DPAD_UP)
+		await _press(button)
+		_expect(screen.visible and paused, "with Pause on button %d, that button still works in the settings" % button)
+		if screen.visible:
+			await _press(JOY_BUTTON_B)
+		if not paused:
+			await _press(JOY_BUTTON_START)
+		settings.reset_bindings()
+
 
 ## Returns whether the run was abandoned
 func _test_abandoning() -> bool:
@@ -427,6 +451,10 @@ func _test_second_day() -> void:
 	await _go_to(_main.get("planning_screen").confirm_button)
 	await _press(JOY_BUTTON_A, 1.5)
 	_state_is("DESCENT", "a second day is reached the same way")
+	# (a run is only set aside once the climber stands on the snow)
+	var until := Time.get_ticks_msec() + 20000
+	while not (_main.get_suspend_block_reason() as String).is_empty() and Time.get_ticks_msec() < until:
+		await process_frame
 	await _press(JOY_BUTTON_START)
 	await _go_to((_main.get("pause_menu") as Control).save_quit_button)
 	await _press(JOY_BUTTON_A, 0.6)

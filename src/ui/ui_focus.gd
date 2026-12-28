@@ -66,9 +66,14 @@ static func leave(screen: Control) -> void:
 
 
 ## Whether an input event leaves a screen that was opened from the pause menu:
-## Esc or B, and the pause control itself (Start), as on the menu
+## Esc or B, and the pause control itself (Start), as on the menu. A player may
+## have put Pause on A, the D-pad or a shoulder button: in the menus those keep
+## their own meaning.
 static func is_back(event: InputEvent) -> bool:
-	return event.is_action_pressed("ui_cancel") or event.is_action_pressed("pause")
+	if event.is_action_pressed("ui_cancel"):
+		return true
+	return event.is_action_pressed("pause") \
+		and not (event.is_action("ui_accept") or is_direction(event) or page_step(event) != 0)
 
 
 ## Whether an input event is one that moves the focus (arrows, D-pad, left stick)
