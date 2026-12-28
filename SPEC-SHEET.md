@@ -263,10 +263,11 @@ the analysed terrain cells: 9,000-13,000 things on each.
 
 ### Beyond the Edge of the Map (implemented)
 
-The mountains are 640 m squares. `HorizonRange` carries the land on from the rim, vertex by
-vertex, out to about 3.5 km: the mountain's own flanks and ridges, a valley 330 m below the lowest
-ground with forests, meadows and a frozen lake, and 23-25 massifs of the range in three depths.
-It is only to look at: at most 60,000 triangles and 10 draw calls, no colliders and no shadows.
+The mountains are 768 m wide and 1.8 to 3.6 km long. `HorizonRange` carries the land on from the rim,
+vertex by vertex: the mountain's own flanks and ridges, a valley 330 m below the lowest ground, rising
+beside the mountain by 0.65 of its height, with forests, meadows and a frozen lake, and 24-32 massifs
+of the range in three depths. It is only to look at: at most 60,000 triangles from any one place and 24
+draw calls all round, no colliders and no shadows.
 
 - **Weather.** On a clear day the air is clear for kilometres. Haze takes the colour of the sky,
   and snowfall, storm and whiteout swallow the ranges.
