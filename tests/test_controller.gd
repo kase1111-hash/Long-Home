@@ -352,6 +352,14 @@ func _test_abandoning() -> bool:
 		_expect(question.visible and _focus() != null and question.is_ancestor_of(_focus()), "asked again at once, it is there to be answered")
 		await _press(JOY_BUTTON_B)
 		if time == "the first time":
+			# B twice within one frame, as in a slow moment
+			await _press(JOY_BUTTON_A)
+			for i in 2:
+				_send_button(JOY_BUTTON_B, true)
+				_send_button(JOY_BUTTON_B, false)
+			await _wait(0.0)
+			_expect(_in_state("DESCENT") and _focus() == null, "B twice at once goes on, with no focus left in the menu (%s)" % _name(_focus()))
+			await _press(JOY_BUTTON_START)
 			await _press(JOY_BUTTON_START)
 			_state_is("DESCENT", "Start")
 			await _wait(0.3)
@@ -485,11 +493,15 @@ func _send(event: InputEvent) -> void:
 ## Press a button and let it go, then wait a while (seconds)
 func _press(button: int, then: float = 0.05) -> void:
 	for down in [true, false]:
-		var event := InputEventJoypadButton.new()
-		event.button_index = button as JoyButton
-		event.pressed = down
-		_send(event)
+		_send_button(button, down)
 		await _wait(0.05 if down else then)
+
+
+func _send_button(button: int, down: bool) -> void:
+	var event := InputEventJoypadButton.new()
+	event.button_index = button as JoyButton
+	event.pressed = down
+	_send(event)
 
 
 func _type(key: int) -> void:

@@ -19,14 +19,18 @@ extends RefCounted
 ## Text has nothing to put the focus on: the right stick scrolls it (StickScroll,
 ## which Main puts beside the screens).
 
+## What take() was last asked to give the focus to
+static var _wanted: Control
+
 
 ## Give a control the focus once it is on screen (after this frame, so that a
 ## screen being shown has been laid out and made visible first)
 static func take(control: Control) -> void:
 	if control == null or control.focus_mode == Control.FOCUS_NONE:
 		return
+	_wanted = control
 	(func() -> void:
-		if is_instance_valid(control) and control.is_visible_in_tree() and control.is_inside_tree():
+		if is_instance_valid(control) and control == _wanted and control.is_visible_in_tree() and control.is_inside_tree():
 			control.grab_focus()).call_deferred()
 
 
@@ -58,8 +62,11 @@ static func ask(question: Control, first: Button) -> void:
 
 
 ## A screen is on its way out (it may still be fading): nothing on it answers
-## to another press of the button that closed it
+## to another press of the button that closed it, and nothing on it gets the
+## focus any more that was still to have it after this frame
 static func leave(screen: Control) -> void:
+	if is_instance_valid(_wanted) and (_wanted == screen or screen.is_ancestor_of(_wanted)):
+		_wanted = null
 	var focused: Control = screen.get_viewport().gui_get_focus_owner() if screen.is_inside_tree() else null
 	if focused != null and (focused == screen or screen.is_ancestor_of(focused)):
 		focused.release_focus()
