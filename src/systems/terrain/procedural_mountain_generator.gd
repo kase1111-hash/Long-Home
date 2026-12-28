@@ -15,9 +15,11 @@ extends RefCounted
 ## than the way through it.
 ##
 ## The work is shared out: MountainPlan says what lies where, MountainFace lays
-## the bare ground, MountainIce the glacier, MountainRocks the ribs, crags,
-## outcrops and drifts. They work in the mountain's own frame (summit up, camp
-## down); the last thing done is to turn the result to where it looks.
+## the bare ground, MountainIce the glacier, MountainLandforms the ribs, crags,
+## gullies and knolls, MountainOutcrops the rock, stones and drifts beside the
+## line, MountainCover the snow and ice. They work in the mountain's own frame
+## (summit up, camp down, MountainGround holds it); the last thing done is to turn
+## the result to where it looks.
 ##
 ## begin() and then step() until it says so builds a mountain a few milliseconds
 ## at a time. The pieces are the same however long a step may take, and so is the
