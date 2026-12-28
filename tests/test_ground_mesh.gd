@@ -942,6 +942,19 @@ func _ground_round(center: Vector2, radius: float) -> Dictionary:
 ## The mountain in small slices is the mountain made in one go, no slice is long,
 ## and rebuild_all makes everything there is
 func _check_slices() -> bool:
+	# (Nor is it one to begin when there is a long mountain to be let go of)
+	_terrain.load_terrain(MOUNTAIN)
+	var begun := INF
+	for _i in range(5):
+		var before := _time_sums()
+		var started := Time.get_ticks_usec()
+		_generator.start_mountain()
+		var took := Time.get_ticks_usec() - started
+		begun = minf(begun, took * SUMS_USEC / ((before + _time_sums()) * 0.5))
+		while not _generator.mountain_step(NEVER):
+			pass
+	_expect(begun < LONGEST_PIECE, "to begin with a mountain takes no longer than a slice (%d us)" % begun)
+	_expect(_generator.collider_parent.get_child_count() == _terrain.chunks.size(), "nothing is left of the one before (%d colliders)" % _generator.collider_parent.get_child_count())
 	_terrain.load_terrain(SMALL)
 	_expect(_terrain.chunks.size() == 100 and _generator.chunk_colliders.size() == 100, "a small mountain is there (%d chunks)" % _terrain.chunks.size())
 	# (Once more: near the start the surfaces have been worked out exactly since)

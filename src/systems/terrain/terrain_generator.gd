@@ -178,6 +178,8 @@ var _next_size: int = 0
 var _next_place: Vector2i = Vector2i.ZERO
 var _loading_sheet: Sheet = null
 var _loading_usec: int = 0
+## What is left of the mountain before: its colliders and its tiles
+var _leaving: Array = []
 
 ## Fine meshes in the making (chunk_coords -> Sheet)
 var _detail_sheets: Dictionary = {}
@@ -519,8 +521,8 @@ static func _pack_texture(images: Array[Image], channels: Array[int]) -> ImageTe
 # THE WHOLE MOUNTAIN
 # =============================================================================
 
-## Begin with the mountain that TerrainService has now; what stood on the one
-## from before goes
+## Begin with the mountain that TerrainService has now. The one from before goes
+## with the first steps.
 func start_mountain() -> void:
 	if terrain_service == null:
 		return
@@ -539,15 +541,18 @@ func start_mountain() -> void:
 		_tiles.append({})
 
 
-## Go on with it for about so long: the colliders of all chunks, then the tiles,
-## from the smallest up. True when the whole mountain is there, if only coarsely.
+## Go on with it for about so long: first the old mountain goes, then come the
+## colliders of all chunks, then the tiles, from the smallest up. True when the
+## whole mountain is there, if only coarsely.
 func mountain_step(budget_us: int) -> bool:
 	if _next_size >= _tiles.size() and _loading_sheet == null:
 		return true
 	var started := Time.get_ticks_usec()
 	var until := NEVER if budget_us >= NEVER else started + budget_us
 	while true:
-		if _loading_sheet != null:
+		if not _leaving.is_empty():
+			_let_go_of(_leaving.pop_back())
+		elif _loading_sheet != null:
 			if _add_rows(_loading_sheet, until):
 				_keep(_loading_sheet)
 				_loading_sheet = null
@@ -587,14 +592,11 @@ func rebuild_all() -> void:
 
 func _clear() -> void:
 	for tiles: Dictionary in _tiles:
-		for tile: Tile in tiles.values():
-			_let_go_of_node(tile)
+		_leaving.append_array(tiles.values())
 	_tiles = []
 	_roots = []
 	chunk_meshes.clear()
-	for collider: Node in chunk_colliders.values():
-		collider_parent.remove_child(collider)
-		collider.queue_free()
+	_leaving.append_array(chunk_colliders.values())
 	chunk_colliders.clear()
 	_detail_sheets.clear()
 	_orders.clear()
@@ -968,20 +970,24 @@ func _make_node(tile: Tile) -> void:
 
 ## A chunk without detail that is not drawn needs neither node nor mesh
 func _forget_node(tile: Tile) -> void:
-	_let_go_of_node(tile)
+	_let_go_of(tile)
 	tile.meshes.erase(CHUNK_LEVEL)
 	chunk_meshes.erase(tile.area.position + terrain_service.first_chunk)
 
 
-func _let_go_of_node(tile: Tile) -> void:
-	if tile.node == null:
+## The node of a tile, or a collider, goes
+static func _let_go_of(what: Object) -> void:
+	var tile := what as Tile
+	var node: Node = tile.node if tile != null else what as Node
+	if node == null:
 		return
-	# Unbind before freeing so the renderer never sees an instance whose
-	# mesh RID was released first (the headless dummy renderer complains)
-	tile.node.mesh = null
-	mesh_parent.remove_child(tile.node)
-	tile.node.queue_free()
-	tile.node = null
+	if tile != null:
+		# Unbind before freeing so the renderer never sees an instance whose
+		# mesh RID was released first (the headless dummy renderer complains)
+		tile.node.mesh = null
+		tile.node = null
+	node.get_parent().remove_child(node)
+	node.queue_free()
 
 
 # =============================================================================
