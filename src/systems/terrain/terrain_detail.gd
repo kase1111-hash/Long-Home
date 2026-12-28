@@ -59,6 +59,8 @@ var _place: Vector2 = Vector2.INF
 var _ahead: Vector2 = Vector2.INF
 var _speed: float = 0.0
 var _followed_until: int = 0
+## Nobody has set out on this mountain yet (wait_at)
+var _is_waiting: bool = false
 
 ## Chunks to be made, nearest first, and to be known about only; how far down
 ## the list all is done; and where the climber was going when it was made
@@ -96,6 +98,16 @@ func forget() -> void:
 func set_focus(position: Vector3, velocity: Vector3) -> void:
 	_followed_until = Time.get_ticks_msec() + int(FOLLOW * 1000.0)
 	_look_at(position, velocity)
+
+
+## A fresh mountain, on which somebody will set out from here before long: get
+## this place ready, without haste. (The climber of the last run is still about,
+## asleep where that ended, on this mountain or another one: it is not for them.)
+func wait_at(position: Vector3) -> void:
+	_place = Vector2(position.x, position.z)
+	_ahead = _place
+	_speed = 0.0
+	_is_waiting = true
 
 
 func _look_at(position: Vector3, velocity: Vector3) -> void:
@@ -153,8 +165,9 @@ func _follow_climber() -> void:
 	if Time.get_ticks_msec() < _followed_until:
 		return
 	var climber := ServiceLocator.get_service("PlayerController") as Node3D
-	if climber == null or not climber.is_inside_tree():
+	if climber == null or not climber.is_inside_tree() or (_is_waiting and not climber.can_process()):
 		return
+	_is_waiting = false
 	var body := climber as CharacterBody3D
 	_look_at(climber.global_position, body.velocity if body != null else Vector3.ZERO)
 

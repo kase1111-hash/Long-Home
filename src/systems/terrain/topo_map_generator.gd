@@ -114,11 +114,11 @@ class HeightGrid:
 # =============================================================================
 
 ## Map data for the currently loaded terrain; generated on the first call after
-## each load_terrain() and reused by every display until the next load
+## each load_terrain() and reused by every display until the next load, or a new day
 func get_terrain_map(terrain_service: TerrainService) -> TopoMapData:
 	var key := "%d:%s#%d@%d/%.2f/%.2f" % [
 		terrain_service.get_instance_id(), terrain_service.current_mountain,
-		terrain_service.load_serial, detail_step,
+		terrain_service.fresh_serial, detail_step,
 		minor_contour_interval, major_contour_interval
 	]
 	if _cached_map != null and _cache_key == key:

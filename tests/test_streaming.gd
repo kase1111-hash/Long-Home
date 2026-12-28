@@ -179,14 +179,17 @@ func _run() -> void:
 	var terrain: Object = _locator.get_service("TerrainService")
 	_expect(_check_slices(terrain), "loading in slices: checked to the end")
 	_expect(_check_undo(terrain), "a new day: checked to the end")
+	_expect(_check_printed(terrain), "maps of a new day: checked to the end")
 
 	# From here on with builders that only keep book
 	var alone: Object = _with_stand_ins()
 	_expect(_check_far_and_near(alone), "far and near: checked to the end")
 	_expect(_check_made_again(alone), "made again: checked to the end")
 	_expect(_check_edits(alone), "edits far and near: checked to the end")
+	_expect(_check_bridge(alone), "a bridge underfoot: checked to the end")
 	_expect(_check_ride(alone), "a ride: checked to the end")
 	_expect(_check_jump(alone), "a jump: checked to the end")
+	_expect(_check_waiting(alone), "before a run: checked to the end")
 	_expect(_check_missing_chunk(alone), "a mountain with a gap: checked to the end")
 	alone.queue_free()
 	await process_frame
@@ -385,6 +388,32 @@ func _check_undo(terrain: Object) -> bool:
 	return true
 
 
+## The guidebook and the printed map are worked out once and kept. A run that was
+## picked up again asks for them on ground that has changed: a new day has to
+## have its own, those of the fresh mountain
+func _check_printed(terrain: Object) -> bool:
+	var survey: GDScript = load("res://src/systems/planning/route_survey.gd")
+	# (one nobody else has asked for: the plan has its own printed at each loading)
+	var maps: Object = load("res://src/systems/terrain/topo_map_generator.gd").new()
+	maps.minor_contour_interval = 7.0
+	var printed := func() -> Array:
+		return [
+			hash(survey.survey(terrain).map(func(route: Object) -> PackedVector3Array: return route.line)),
+			hash(maps.get_terrain_image(terrain, Vector2i(200, 200)).get_data()),
+		]
+	terrain.load_terrain(MOUNTAIN)
+	var at: Vector3 = terrain.corridor[int(terrain.corridor.size() * 0.4)]
+	terrain.edit_heights(Vector2(at.x, at.z), 30.0, func(p: Vector2) -> float: return -25.0 if posmod(int(p.x), 4) == 0 else 0.0, "Test")
+	var changed: Array = printed.call()
+	terrain.undo_changes()
+	var after: Array = printed.call()
+	terrain.load_terrain(MOUNTAIN)
+	var fresh: Array = printed.call()
+	_expect(changed[0] != fresh[0] and changed[1] != fresh[1], "deep trenches show in the guidebook and on the map")
+	_expect(after == fresh, "and are in neither of them on a new day (%s, %s)" % [after, fresh])
+	return true
+
+
 ## The same change to ground nobody has been to and to ground that is known in
 ## every detail, at once and bit by bit, and put back from a save
 func _check_edits(terrain: Object) -> bool:
@@ -435,6 +464,28 @@ func _check_edits(terrain: Object) -> bool:
 		if sample.surface != terrain.get_surface_at(at) or not is_equal_approx(sample.height, terrain.get_height_at(at)):
 			astray += 1
 	_expect(astray == 0, "ground that is far away shows what has come down on it (%d astray)" % astray)
+	return true
+
+
+## A bridge gives way under somebody: the ground is another one at once, but how
+## far the cliffs are from all that lies round it is not worked out in that frame
+func _check_bridge(terrain: Object) -> bool:
+	terrain.load_terrain(MOUNTAIN)
+	for coords in terrain.chunks:
+		terrain.ensure_analysed(coords)
+	_expect(_open_a_crevasse(terrain), "a snow bridge falls in")
+	var middle: Vector2 = terrain.changed_area.get_center()
+	var at := Vector3(middle.x, 0.0, middle.y)
+	var known: Array = terrain.chunks.keys().filter(func(coords: Vector2i) -> bool: return terrain.is_analysed(coords))
+	var left: int = terrain.chunks.size() - known.size()
+	_expect(left >= 4 and not terrain.has_pending_meshes(), "the ground is open at once, and the cliffs round it are left for later (%d chunks)" % left)
+	var cell: Object = terrain.get_cell_at(at)
+	_expect(cell != null and cell.elevation == terrain.grid.heights[terrain.grid.index_at(at)] and terrain.is_analysed(terrain.chunk_coords_at(at)), "whoever asks is told how it is now")
+	for _i in range(400):
+		terrain.set_focus(at, Vector3.ZERO)
+		terrain._process(1.0 / FRAMES)
+	known = terrain.chunks.keys().filter(func(coords: Vector2i) -> bool: return terrain.is_analysed(coords))
+	_expect(known.size() == terrain.chunks.size(), "and what was left is done while they are there (%d of %d chunks)" % [known.size(), terrain.chunks.size()])
 	return true
 
 
@@ -641,6 +692,39 @@ func _check_jump(terrain: Object) -> bool:
 		terrain._process(1.0 / FRAMES)
 	_expect(not terrain.has_detail(terrain.chunk_coords_at(there)), "and what is left behind goes")
 	_expect(_changes == 0, "none of which is a change of the ground")
+	return true
+
+
+## Before a run the start is got ready, not the place where the climber of the
+## last run was left; once they are up again it is them that the detail follows
+func _check_waiting(terrain: Object) -> bool:
+	var climber: Node3D = _main.PlayerScene.instantiate()
+	climber.process_mode = Node.PROCESS_MODE_DISABLED
+	_main.world.add_child(climber)
+	var wait := func(frames: int) -> void:
+		terrain._detail._followed_until = 0
+		for _i in range(frames):
+			terrain._process(1.0 / FRAMES)
+	var is_ready := func(place: Vector3) -> bool:
+		return terrain.chunks.keys().all(func(coords: Vector2i) -> bool:
+			return terrain.chunks[coords].distance_from_above(place) > 150.0 or terrain.has_detail(coords))
+
+	terrain.load_terrain(MOUNTAIN)
+	climber.global_position = terrain.goal_position
+	_expect(not is_ready.call(terrain.start_position), "just loaded, there is detail only close to the start")
+	wait.call(400)
+	_expect(is_ready.call(terrain.start_position), "while somebody plans, the ground round the start is got ready")
+	climber.process_mode = Node.PROCESS_MODE_INHERIT
+	wait.call(400)
+	_expect(is_ready.call(terrain.goal_position) and not is_ready.call(terrain.start_position), "a climber who is up has it round them")
+	climber.process_mode = Node.PROCESS_MODE_DISABLED
+	wait.call(20)
+	_expect(is_ready.call(terrain.goal_position), "and keeps it where the run has ended")
+	terrain.undo_changes()
+	wait.call(400)
+	_expect(is_ready.call(terrain.start_position), "until the next day begins at the start")
+	_locator.unregister_service("PlayerController")
+	climber.queue_free()
 	return true
 
 

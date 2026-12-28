@@ -82,6 +82,12 @@ var is_loading: bool = false
 ## rebuilds, and others know what they have worked out about this one
 var load_serial: int = 0
 
+## Goes up whenever the mountain stands as it was made: with every one that is
+## loaded, and when what has changed on it is taken back. For whoever works
+## something out about it once and keeps that (the guidebook, the printed map):
+## it may have been worked out on ground that had changed by then
+var fresh_serial: int = 0
+
 ## Corridor polyline from summit to base camp (world positions, procedural terrain only)
 var corridor: PackedVector3Array = PackedVector3Array()
 
@@ -377,6 +383,7 @@ func _take_over(_until: int) -> bool:
 	_forget_cells()
 	_detail.forget()
 	load_serial += 1
+	fresh_serial += 1
 
 	# (Before a frame goes by: what they have built stands on the old mountain)
 	for builder: Object in [generator, scatter]:
@@ -414,7 +421,7 @@ func _build_start(until: int) -> bool:
 
 
 func _finish_loading() -> void:
-	_detail.set_focus(start_position, Vector3.ZERO)
+	_detail.wait_at(start_position)
 	print("[TerrainService] Terrain ready in %d ms" % (_load_usec / 1000))
 	_print_terrain_stats()
 
@@ -672,6 +679,7 @@ func undo_changes() -> void:
 func start_undoing() -> void:
 	if grid == null or is_loading:
 		return
+	_detail.wait_at(start_position)
 	if not modified:
 		_close_crevasses()
 		return
@@ -709,6 +717,7 @@ func _undo_ground(_until: int) -> bool:
 	for coords: Vector2i in touched:
 		_look_over_again(touched[coords], coords)
 	modified = false
+	fresh_serial += 1
 	_changed(vertices)
 	for coords in _chunks_drawn_round(vertices):
 		_pending_meshes[coords] = true
@@ -886,8 +895,8 @@ func _climber_place() -> Vector2:
 
 ## Vertices have other heights than before: work out anew what follows from
 ## that, for them and what lies round them. defer_meshes: queue the meshes that
-## are not underfoot, and leave the cliff distances to those who ask or to the
-## detail. seen: see _mark_cut_snow (null: which snow was cut is known already)
+## are not underfoot. seen: see _mark_cut_snow (null: which snow was cut is known
+## already)
 func _work_out(vertices: Array[Vector2i], defer_meshes: bool, seen: Variant) -> void:
 	var touched := _chunks_round(vertices)
 
@@ -910,11 +919,10 @@ func _work_out(vertices: Array[Vector2i], defer_meshes: bool, seen: Variant) -> 
 		_look_over_again(touched[coords], coords)
 	_read_surfaces_of(runs)
 
-	var again: Array[Vector2i] = []
+	# Cliff distances are left to those who ask, and to the detail: all of them at
+	# once would hold up the picture
 	for coords in _chunks_near(cliffs_moved):
 		var chunk: TerrainChunk = chunks[coords]
-		if chunk.stage == TerrainChunk.Stage.ALL:
-			again.append(coords)
 		chunk.go_back_to(mini(chunk.stage, TerrainChunk.Stage.SURFACES))
 	for coords: Vector2i in touched:
 		var chunk: TerrainChunk = chunks[coords]
@@ -923,9 +931,6 @@ func _work_out(vertices: Array[Vector2i], defer_meshes: bool, seen: Variant) -> 
 		else:
 			# (one that was being measured begins again)
 			chunk.go_back_to(mini(chunk.stage, TerrainChunk.Stage.SURFACES))
-	if not defer_meshes:
-		for coords in again:
-			ensure_analysed(coords)
 
 	for coords in _chunks_drawn_round(vertices):
 		if defer_meshes and not _is_chunk_underfoot(coords):

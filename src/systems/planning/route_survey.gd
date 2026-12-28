@@ -127,12 +127,12 @@ static var _cache: Dictionary = {}
 # PUBLIC API
 # =============================================================================
 
-## The guidebook for the loaded terrain (cached until the next terrain load)
+## The guidebook for the loaded terrain (cached until the next one, or a new day on it)
 static func survey(terrain: TerrainService) -> Array[GuideRoute]:
 	var routes: Array[GuideRoute] = []
 	if terrain == null or terrain.chunks.is_empty():
 		return routes
-	var key := "%s:%d" % [terrain.current_mountain, terrain.load_serial]
+	var key := "%s:%d" % [terrain.current_mountain, terrain.fresh_serial]
 	if _cache.has(key):
 		routes.assign(_cache[key])
 		return routes
