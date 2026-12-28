@@ -272,6 +272,8 @@ func _create_builtin_mountains() -> void:
 	knife_edge.summit_elevation = 3200.0
 	knife_edge.base_elevation = 2400.0
 	knife_edge.total_descent = 800.0
+	knife_edge.chunks = Vector2i(12, 28)
+	knife_edge.built_descent = 600.0
 	knife_edge.difficulty = 1
 	knife_edge.technical_sections = 0
 	knife_edge.estimated_time = 60.0
@@ -300,6 +302,8 @@ func _create_builtin_mountains() -> void:
 	north_face.summit_elevation = 4100.0
 	north_face.base_elevation = 2800.0
 	north_face.total_descent = 1300.0
+	north_face.chunks = Vector2i(12, 34)
+	north_face.built_descent = 780.0
 	north_face.difficulty = 2
 	north_face.technical_sections = 2
 	north_face.estimated_time = 120.0
@@ -329,6 +333,8 @@ func _create_builtin_mountains() -> void:
 	couloir.summit_elevation = 4500.0
 	couloir.base_elevation = 3000.0
 	couloir.total_descent = 1500.0
+	couloir.chunks = Vector2i(12, 38)
+	couloir.built_descent = 950.0
 	couloir.difficulty = 3
 	couloir.technical_sections = 4
 	couloir.estimated_time = 180.0
@@ -358,6 +364,8 @@ func _create_builtin_mountains() -> void:
 	storm_peak.summit_elevation = 5200.0
 	storm_peak.base_elevation = 3200.0
 	storm_peak.total_descent = 2000.0
+	storm_peak.chunks = Vector2i(12, 46)
+	storm_peak.built_descent = 1130.0
 	storm_peak.difficulty = 4
 	storm_peak.technical_sections = 6
 	storm_peak.estimated_time = 300.0
@@ -387,6 +395,8 @@ func _create_builtin_mountains() -> void:
 	long_way.summit_elevation = 6100.0
 	long_way.base_elevation = 3400.0
 	long_way.total_descent = 2700.0
+	long_way.chunks = Vector2i(12, 56)
+	long_way.built_descent = 1350.0
 	long_way.difficulty = 5
 	long_way.technical_sections = 10
 	long_way.estimated_time = 480.0
