@@ -169,11 +169,14 @@ func _save_phase(saves: Node) -> void:
 			if start_cell >= 0:
 				flow = avalanches.release(start_cell, true)
 		_expect(flow != null, "a slope releases")
+		# (wherever that was, it passes the climber by)
+		player.held_by = _main
 		_expect(_main.get_suspend_block_reason() != "", "the run cannot be saved while the snow is moving")
 		var waited_frames := 0
 		while not avalanches.flows.is_empty() and waited_frames < 60 * 180:
 			await physics_frame
 			waited_frames += 1
+		player.held_by = null
 		_expect(avalanches.flows.is_empty() and avalanches._settled.size() == recents + 1,
 			"the avalanche comes to rest (after %d frames; %d on the mountain with the earlier ones)" % [waited_frames, avalanches._settled.size()])
 		mountain_expect["settled"] = avalanches._settled.size()
