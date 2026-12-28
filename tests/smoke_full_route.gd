@@ -67,6 +67,8 @@ func _run() -> void:
 	planning.refresh()
 	await _wait(1)
 	_expect(planning.route_mode == _enums.RouteMode["FULL_ROUTE"], "planning knows it is a full route")
+	_expect(planning.climb_picker.disabled and not planning.climb_picker.text.contains("on top"),
+		"and names no time on top but the plan's own (%s)" % planning.climb_picker.text)
 	_expect(planning.leg_bar != null and planning.leg_bar.visible, "the ascent/descent legs are shown")
 	_expect(planning.get_active_leg() == phases["ASCENT"], "planning starts on the way up")
 	_expect(planning.guide_routes.size() >= 1, "the guidebook lists lines (%d)" % planning.guide_routes.size())

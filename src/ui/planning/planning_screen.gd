@@ -388,10 +388,10 @@ func _refresh_day() -> void:
 				climb_picker.add_item(str(option["name"]))
 		for i in range(StartConditions.CLIMBS.size()):
 			var on_top := _clock(StartConditions.arrival_hour(StartConditions.CLIMBS[i], _mountain()))
-			climb_picker.set_item_text(i, "%s · on top %s" % [StartConditions.CLIMBS[i]["name"], on_top])
+			# (on a full route no climb is behind them yet, and the plan says when they are on top)
+			climb_picker.set_item_text(i, "Still to do" if full else "%s · on top %s" % [StartConditions.CLIMBS[i]["name"], on_top])
 			if StartConditions.CLIMBS[i]["id"] == climb_id:
 				climb_picker.select(i)
-		# On a full route the climb is still to do
 		climb_picker.disabled = full
 	if climb_note != null:
 		if full:
