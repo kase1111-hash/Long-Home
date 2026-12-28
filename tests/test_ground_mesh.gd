@@ -593,8 +593,11 @@ func _check_fine_meshes() -> bool:
 	return true
 
 
-## Whether the ground goes up or down steeply to one side of this vertex, off the ice
+## Whether the ground goes up or down steeply to one side of this vertex, off the
+## ice and inside the rim of the mountain
 func _is_by_a_wall(at: Vector2i) -> bool:
+	if at.x <= 0 or at.y <= 0 or at.x >= _terrain.grid.width - 1 or at.y >= _terrain.grid.depth - 1:
+		return false
 	var heights: PackedFloat32Array = _terrain.grid.heights
 	var cell: float = _terrain.grid.cell_size
 	var here := heights[_vertex(at)]
@@ -1049,7 +1052,10 @@ func _check_undoing() -> bool:
 	var wrong := 0
 	var ground := _ground_round(middle, 40.0)
 	for vertex: int in ground:
-		if ground[vertex][1] != _strongest(_generator.shares_of(ground[vertex][0])):
+		var surface: int = ground[vertex][0]
+		var width: int = _terrain.grid.width
+		var by_a_wall: bool = surface <= _terrain.surface_classifier.SNOW_LAST and _is_by_a_wall(Vector2i(vertex % width, vertex / width))
+		if ground[vertex][1] != _strongest(_generator.SNOW_BY_A_WALL if by_a_wall else _generator.shares_of(surface)):
 			wrong += 1
 	_expect(ground.size() > 1000 and wrong == 0, "with the debris gone the ground looks like what it is (%d of %d vertices do not)" % [wrong, ground.size()])
 	_terrain.scatter.queue_free()

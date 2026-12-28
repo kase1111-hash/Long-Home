@@ -1074,7 +1074,7 @@ func _add_rows(sheet: Sheet, until: int) -> bool:
 				shares[at] = share_of[kind]
 				if kind <= SurfaceClassifier.SNOW_LAST and dx * dx + dz * dz > MAY_BE_BY_A_WALL:
 					var beside := maxf(maxf(absf(here[x - 1] - height), absf(here[x + 1] - height)), maxf(absf(north[x] - height), absf(south[x] - height)))
-					if beside > BY_A_WALL * spacing and not _is_wall_of_snow(from + x, z):
+					if beside > BY_A_WALL * spacing and not _stays_white(from + x, z):
 						shares[at] = SNOW_BY_A_WALL
 				traits[at] = traits_below[kind] if height < snow_line else traits_of[kind]
 				at += 1
@@ -1127,11 +1127,14 @@ func _add_rows(sheet: Sheet, until: int) -> bool:
 	return sheet.next_row > sheet.rows
 
 
-## Whether a wall at vertex (x, z) of the grid would be of snow and ice: beside a
-## crevasse, or where an avalanche broke away
-func _is_wall_of_snow(x: int, z: int) -> bool:
-	var vertex := mini(z, _grid.depth - 1) * _grid.width + mini(x, _grid.width - 1)
-	return terrain_service.surface_classifier.is_glacier(vertex) or _grid.cut_snow.has(vertex)
+## Whether snow at vertex (x, z) of the grid is to look like snow although it lies by
+## a wall: beside a crevasse, where an avalanche broke away or came to rest, and at
+## the rim of the mountain, where the land beyond goes on with the same ground
+func _stays_white(x: int, z: int) -> bool:
+	if x <= 0 or z <= 0 or x >= _grid.width - 1 or z >= _grid.depth - 1:
+		return true
+	var vertex := z * _grid.width + x
+	return terrain_service.surface_classifier.is_glacier(vertex) or _grid.cut_snow.has(vertex) or _grid.debris.has(vertex)
 
 
 ## So many samples of the grid in a row, from vertex (from, z) to the east. Off the
