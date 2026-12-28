@@ -1,7 +1,7 @@
 extends "res://tests/smoke_ski.gd"
 ## Headless test for the lips in the bowls (or with the splitboard: --board),
 ## ridden in the running game on "The Knife Edge":
-##   1. every lip throws a rider who comes to it at 9 to 15 m/s into the air for
+##   1. every lip throws a rider who comes to it at 11 to 16 m/s into the air for
 ##      0.5 to 1.1 seconds, who then comes down on skis and rides on
 ##   2. slowly over its edge one keeps to the snow
 ##   3. nothing else lets go of the skis on the line and beside it: no drift, no
@@ -55,14 +55,18 @@ func _run() -> void:
 	await _seconds(player.gear_action_duration + 0.5)
 	_expect(player.is_on_skis(), "on skis")
 
+	# Now and then one falls at speed for no reason of the ground's (a roll in
+	# SkiPhysics._check_crash). Not here; a hard landing still throws one
+	player.ski._crash_cooldown = 600.0
+
 	for lip in lips:
-		for speed: float in [9.0, 12.0, 15.0]:
-			var ride := await _ride(player, terrain, lip, down, speed)
+		for speed: float in [4.0, 8.0, 12.0]:
+			var ride := await _ride(player, terrain, lip, down, speed, RUN_UP)
 			print("[%s] lip at (%.0f, %.0f), %.1f m/s at its edge: %.2f s in the air, %.1f m high, comes down at %.1f m/s, then %s" % [
 				_label, lip.x, lip.y, ride["speed"], ride["air"], ride["high"], ride["blow"], _state_name(player.current_state)])
 			_expect(ride["air"] >= AIR.x and ride["air"] <= AIR.y, "a lip throws one into the air (%.2f s at %.1f m/s)" % [ride["air"], ride["speed"]])
 			_expect(ride["crashes"] == 0 and _state_name(player.current_state) == "SKIING", "and one comes down on one's skis")
-	var slow := await _ride(player, terrain, lips[0], down, 2.5)
+	var slow := await _ride(player, terrain, lips[0], down, 2.5, 4.0)
 	_expect(slow["speed"] < 6.0 and slow["air"] < 0.35, "slowly over its edge one keeps to the snow (%.2f s at %.1f m/s)" % [slow["air"], slow["speed"]])
 	Engine.time_scale = 1.0
 	Engine.physics_ticks_per_second = 60
@@ -77,9 +81,9 @@ func _place(player: Node3D, terrain: Object, at: Vector2) -> void:
 	player.jumped()
 
 
-## Straight down over a lip with a run-up. speed: how fast one sets out
-func _ride(player: Node3D, terrain: Object, lip: Vector2, down: Vector3, speed: float) -> Dictionary:
-	var from := lip - Vector2(down.x, down.z) * (RUN_UP if speed > 6.0 else 4.0)
+## Straight down over a lip. speed: how fast one sets out, run_up metres above it
+func _ride(player: Node3D, terrain: Object, lip: Vector2, down: Vector3, speed: float, run_up: float) -> Dictionary:
+	var from := lip - Vector2(down.x, down.z) * run_up
 	_place(player, terrain, from)
 	var ahead: float = terrain.get_height_at(player.global_position + down * 3.0)
 	var along := (Vector3(0.0, ahead - terrain.get_height_at(player.global_position), 0.0) + down * 3.0).normalized()

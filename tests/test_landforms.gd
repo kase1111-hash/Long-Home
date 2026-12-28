@@ -512,7 +512,8 @@ func _check_outcrops(id: String, with: Object, plain: Object, distances: PackedF
 	_expect(steadiest < 0.75, "%s: nor in time with any beat (%.2f at %.1f m)" % [id, steadiest, beat])
 
 
-## Close to the route one can step over everything that was built
+## Close to the route one can step over everything that was built (not counting
+## where a tooth of the bare face was taken off, which makes the step smaller)
 func _check_steps(id: String, with: Object, without: Object, distances: PackedFloat32Array) -> void:
 	var grid: int = with.grid_width
 	var deep: int = with.grid_depth
@@ -526,6 +527,8 @@ func _check_steps(id: String, with: Object, without: Object, distances: PackedFl
 			if minf(distances[i], distances[other]) > LOW:
 				continue
 			var step := absf((with.heights[i] - without.heights[i]) - (with.heights[other] - without.heights[other]))
+			if absf(with.heights[i] - with.heights[other]) < absf(without.heights[i] - without.heights[other]) and step > 0.5:
+				continue
 			highest = maxf(highest, step)
 			if step > 0.5:
 				steps += 1
@@ -728,8 +731,9 @@ func _check_view(id: String, terrain: Object, distances: PackedFloat32Array) -> 
 	var share := float(clear) / float(seen)
 	_expect(share >= 0.25 and share <= 0.55, "%s: %.0f%% of the ground within %d m of the route is not snow" % [id, share * 100.0, int(RING_TO)])
 
-	# Either side of every 40 m, but for bowls and the glacier, which are open, and
-	# couloirs, whose walls are rock from end to end
+	# Either side of every 40 m, but for bowls and the glacier, which are open,
+	# couloirs, whose walls are rock from end to end, and the second way down of a
+	# fork, which is snow as well
 	var corridor: PackedVector2Array = result.corridor
 	var barest := INF
 	var where := 0
@@ -740,6 +744,10 @@ func _check_view(id: String, terrain: Object, distances: PackedFloat32Array) -> 
 		var ahead := (corridor[to] - corridor[from]).normalized()
 		var length := corridor[from].distance_to(corridor[to])
 		var counts := [0, 0, 0, 0]
+		var direct := PackedVector2Array()
+		for stretch in result.stretches:
+			if to >= stretch.from_index and from <= stretch.to_index and not stretch.direct_line.is_empty():
+				direct = stretch.direct_line
 		var middle: Vector2 = (corridor[from] + corridor[to]) * 0.5
 		var reach := int((length * 0.5 + RING_TO) / result.cell_size) + 1
 		var centre: Vector2 = (middle - result.world_min) / result.cell_size
@@ -748,6 +756,8 @@ func _check_view(id: String, terrain: Object, distances: PackedFloat32Array) -> 
 				var i := z * grid + x
 				var out: Vector2 = result.world_min + Vector2(x, z) * result.cell_size - corridor[from]
 				if kind[i] == 3 or distances[i] > RING_TO or out.dot(ahead) < 0.0 or out.dot(ahead) > length:
+					continue
+				if not direct.is_empty() and Geometry2D.get_closest_point_to_segment(corridor[from] + out, direct[0], direct[-1]).distance_to(corridor[from] + out) < 10.0:
 					continue
 				var side := 0 if ahead.cross(out) > 0.0 else 2
 				counts[side] += 1
