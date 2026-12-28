@@ -760,6 +760,8 @@ func _crack_pieces(system: Object) -> PackedVector3Array:
 func _check_trauma(terrain: Object, system: Object, run: Object, climber: Vector3) -> void:
 	var tree: Object = null
 	var stone: Object = null
+	# (small boulders are known where the ground has its detail)
+	terrain.ensure_area(climber, 120.0)
 	for obj in terrain.scatter.get_objects_near(climber, 250.0):
 		var alone := true
 		for other in terrain.scatter.get_objects_near(obj.position, 6.0):
@@ -906,6 +908,19 @@ func _check_small_steps(terrain: Object, system: Object) -> void:
 		system._step_flows(1.0 / 60.0)
 	_expect(waits and system.flows.is_empty() and system._settled.size() == settled + 1, "nor does the snow that has just come to rest hold up the picture")
 	terrain.flush_pending_meshes()
+
+	# What the climber could set off is known before anything further down the mountain
+	var known: Object = system.field
+	system.field = known.get_script().begin(terrain, system.conditions)
+	system._recent_places = PackedVector2Array([Vector2(terrain.goal_position.x, terrain.goal_position.z)])
+	while system._recent_dice == null and not system._recent_places.is_empty():
+		system._physics_process(1.0 / 60.0)
+	_expect(system._was_at.is_finite() and system.field._next_tile(system._was_at, system.NEAR_REACH) < 0, "the snow round the climber is read first")
+	system._recent_places.clear()
+	system._recent_dice = null
+	system._recent_start = -1
+	system._recent_flow = null
+	system.field = known
 
 	# A run that ends while one is being looked for
 	system._recent_places = PackedVector2Array([Vector2(terrain.start_position.x, terrain.start_position.z)])
