@@ -135,6 +135,9 @@ func _check_survey(id: String) -> void:
 	_expect(normal.metrics.sustained_slope <= WALKABLE_PIECE and normal.metrics.median_slope <= WALKABLE_ROUTE,
 		"%s: the normal route stays walkable (%.1f deg sustained, %.1f in the middle)" % [id, normal.metrics.sustained_slope, normal.metrics.median_slope])
 
+	var climbed = _survey.match_climb(normal.get_ascent_line(), routes)
+	_expect(climbed == normal, "%s: a climb up the normal route is called that (%s)" % [id, climbed.name if climbed != null else "none"])
+
 	# What a plan begins with
 	var proposed: PackedVector3Array = _survey.normal_waypoints(terrain)
 	var apart := 0.0

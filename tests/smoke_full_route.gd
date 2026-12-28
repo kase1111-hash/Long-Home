@@ -75,8 +75,8 @@ func _run() -> void:
 	var on_plan: Object = planning.map_display
 	var way_up: PackedVector3Array = planning.get_planned_route(phases["ASCENT"])
 	var way_down: PackedVector3Array = planning.get_planned_route(phases["DESCENT"])
-	_expect(on_plan.is_proposed(phases["ASCENT"]) and way_up.size() > 2 and way_up[0].y < way_up[-1].y
-		and on_plan.is_proposed(phases["DESCENT"]) and way_down.size() > way_up.size(),
+	_expect(on_plan.is_copied(phases["ASCENT"]) and way_up.size() > 2 and way_up[0].y < way_up[-1].y
+		and on_plan.is_copied(phases["DESCENT"]) and way_down.size() > way_up.size(),
 		"the plan begins with the normal route, up from the high camp (%d points) and down to base camp (%d)" % [way_up.size(), way_down.size()])
 
 	planning._on_guide_pressed(0)
@@ -84,7 +84,6 @@ func _run() -> void:
 	planning._on_follow_pressed()
 	var map: Object = planning.map_display
 	_expect(map.get_planned_route(phases["ASCENT"]).size() > 2, "following the line pencils the way up")
-	_expect(not map.is_proposed(phases["ASCENT"]), "as one's own choice")
 	planning._on_leg_pressed(phases["DESCENT"])
 	planning._on_follow_pressed()
 	_expect(map.get_planned_route(phases["DESCENT"]).size() > 2, "and the way down")

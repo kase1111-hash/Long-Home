@@ -51,7 +51,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The guidebook is drawn while you choose your day, so neither the start nor the end of a run waits
   for it. The day plan says when the book has you home after dark.
 - A plan begins with the normal route already on the map, with its times and its grade. Your first
-  mark starts a line of your own.
+  mark starts a line of your own, and Backspace or `X` on a gamepad takes the last mark back.
 - Long routes are scored fairly: height counts up to 1500 m, and a few small slips cost less on a way
   of several kilometres.
 - The weather changes at a pace that fits the longer way down, on the longer mountains you reach the

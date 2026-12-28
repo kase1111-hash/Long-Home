@@ -450,7 +450,7 @@ func _propose_the_normal_route() -> void:
 			continue
 		if leg == GameEnums.RunPhase.ASCENT:
 			points = HighCamp.climb_along(points, HighCamp.place_on(terrain_service))
-		map_display.propose(points, leg)
+		map_display.copy_line(points, leg)
 		followed_guide[leg] = RouteSurvey.STYLE_IDS[RouteSurvey.Style.NORMAL]
 
 
@@ -605,6 +605,14 @@ func _show_guide_card() -> void:
 			follow_button.text = "No way up this line on foot"
 
 
+## The guidebook line a leg's plan was copied from, as the text calls it
+func _followed_name(leg: int) -> String:
+	for route in guide_routes:
+		if route.id == followed_guide.get(leg) and route.style != RouteSurvey.Style.NORMAL:
+			return route.name
+	return "the normal route"
+
+
 ## Copy the line being read onto the plan for the leg being edited
 func _on_follow_pressed() -> void:
 	if selected_guide < 0 or selected_guide >= guide_routes.size() or map_display == null:
@@ -614,7 +622,7 @@ func _on_follow_pressed() -> void:
 	var points := route.waypoints
 	if leg == GameEnums.RunPhase.ASCENT:
 		points = HighCamp.climb_along(route.waypoints, HighCamp.place_on(terrain_service))
-	map_display.set_waypoints(points, leg)
+	map_display.copy_line(points, leg)
 	followed_guide[leg] = route.id
 	_analyze_current_route()
 
@@ -791,8 +799,8 @@ func _update_route_info() -> void:
 
 	# Recommendations
 	var notes: Array[String] = []
-	if map_display != null and map_display.is_proposed(leg):
-		notes.append("This is the normal route, as in the guidebook. For a line of your own double-click the map, or take the pencil with Draw Route.")
+	if map_display != null and map_display.is_copied(leg):
+		notes.append("This is %s from the guidebook. For a line of your own double-click the map, or take the pencil with Draw Route." % _followed_name(leg))
 	else:
 		if map_display != null and map_display.get_planned_route(leg).size() <= 2:
 			notes.append("Nothing is drawn: this is the straight way, over whatever lies on it.")
@@ -1025,6 +1033,17 @@ func _input(event: InputEvent) -> void:
 	elif step != 0 and pages != null:
 		UIFocus.turn_page(pages, step)
 		get_viewport().set_input_as_handled()
+	elif map_display != null and _is_erase(event):
+		map_display.take_back()
+		get_viewport().set_input_as_handled()
+
+
+## Backspace, or X on a pad: rub out the last waypoint
+static func _is_erase(event: InputEvent) -> bool:
+	var key := event as InputEventKey
+	var button := event as InputEventJoypadButton
+	return key != null and key.pressed and key.keycode == KEY_BACKSPACE \
+		or button != null and button.pressed and button.button_index == JOY_BUTTON_X
 
 
 # =============================================================================

@@ -349,8 +349,8 @@ count by the longest single stretch). `BASE_WALK_SPEED` must equal `PlayerContro
 `RouteSurveyor` prints the map and draws the guidebook a little in every frame, from the moment a
 mountain is loaded: the game reads `RouteSurvey.lines(terrain)` (what is there so far) and
 `is_drawn(terrain)`; `survey(terrain)` does it all at once and is for tests and tools. A plan begins
-with the normal route as a proposal (`RouteSurvey.normal_waypoints`, `TopoMapDisplay.propose`), and the
-first mark of the player's own starts a new line. All maps are
+with the normal route (`RouteSurvey.normal_waypoints`, `TopoMapDisplay.copy_line`), and the first mark of
+the player's own starts a new line. All maps are
 `MapPane`s with one `world_to_map` / `map_to_world`; draw your own things on a `MapStrip` on its signal
 `drawn`, not `draw`. `RunContext.path_modes` records how each path
 sample was travelled (`GameStateManager` maps movement state + slide control to a travel mode);

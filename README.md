@@ -404,7 +404,8 @@ whichever of keyboard and gamepad you touched last, with a PlayStation pad's own
 when one is plugged in.
 
 Without a mouse, "Draw Route" on the planning screen gives you a pencil: the left stick or the
-D-pad moves it, `A` marks a waypoint, `LB` / `RB` zoom and `B` puts it down. The strip beside the
+D-pad moves it, `A` marks a waypoint, `X` (or Backspace) takes the last one back, `LB` / `RB` zoom and
+`B` puts it down. The strip beside the
 map moves along the mountain when it has the focus. Left and right wind the replays, and the right stick scrolls long text.
 
 Not there: the triggers cannot be bound and there is no vibration. The page round the browser build

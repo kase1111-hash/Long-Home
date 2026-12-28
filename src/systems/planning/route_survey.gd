@@ -200,17 +200,18 @@ static func match_climb(path: PackedVector3Array, routes: Array[GuideRoute]) -> 
 
 
 ## The guidebook line this travelled path follows best, or null (fraction of
-## the path within tolerance must reach min_share)
+## the path within tolerance must reach min_share). Where lines run together it is
+## the first in the book: the normal route before its variants
 static func match_route(path: PackedVector3Array, routes: Array[GuideRoute], tolerance: float = MATCH_TOLERANCE, min_share: float = 0.7) -> GuideRoute:
 	var best: GuideRoute = null
-	var best_share := min_share
+	var best_share := 0.0
 	var path_length := _length_xz(path)
 	for route in routes:
 		# A few metres near both ends is not the line: most of it must be walked
 		if route.metrics != null and path_length < SHARE_WALKED * route.metrics.length:
 			continue
 		var share := share_near(path, route.line, tolerance)
-		if share >= best_share:
+		if share >= min_share and share > best_share:
 			best_share = share
 			best = route
 	return best
