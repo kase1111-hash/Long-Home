@@ -475,10 +475,13 @@ func _test_second_day() -> void:
 	await _go_to(_main.get("planning_screen").confirm_button)
 	await _press(JOY_BUTTON_A, 1.5)
 	_state_is("DESCENT", "a second day is reached the same way")
-	# (a run is only set aside once the climber stands on the snow)
-	var until := Time.get_ticks_msec() + 20000
+	# (a run is only set aside once the climber stands on the snow, and while none
+	# of it moves: on a dangerous day a slope may go by itself, for half a minute)
+	_locator.get_service("AvalancheSystem").natural_scale = 0.0
+	var until := Time.get_ticks_msec() + 90000
 	while not (_main.get_suspend_block_reason() as String).is_empty() and Time.get_ticks_msec() < until:
 		await process_frame
+	_expect((_main.get_suspend_block_reason() as String).is_empty(), "and nothing is in the way of leaving it (%s)" % _main.get_suspend_block_reason())
 	await _press(JOY_BUTTON_START)
 	await _go_to((_main.get("pause_menu") as Control).save_quit_button)
 	await _press(JOY_BUTTON_A, 0.6)
