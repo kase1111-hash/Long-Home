@@ -130,13 +130,16 @@ static func for_run(run: RunContext, terrain: TerrainService) -> Dictionary:
 	if run == null or terrain == null:
 		return {}
 	var climbing := run.is_full_route() and run.phase == GameEnums.RunPhase.ASCENT
+	var metrics := _measured(run, terrain, climbing)
+	if metrics == null:
+		return {}
 	var cache_key := "route_card_ascent" if climbing else "route_card_descent"
 	if run.has_meta(cache_key):
-		return run.get_meta(cache_key)
-	var plan = run.get_meta("planned_ascent" if climbing else "planned_route", PackedVector3Array())
-	if not (plan is PackedVector3Array) or plan.size() < 2:
-		return {}
-	var metrics := RouteMetrics.measure(plan, terrain)
+		# (a run picked up again brings the words of it, but not what was measured)
+		var known: Dictionary = run.get_meta(cache_key)
+		if known.get("metrics") == metrics:
+			return known
+	var plan := _plan_of(run, climbing)
 	var title := "Your line"
 	var description := ""
 	var copied_id := str(run.get_meta("guide_route", "")) if not climbing else ""
@@ -154,3 +157,31 @@ static func for_run(run: RunContext, terrain: TerrainService) -> Dictionary:
 	if RouteSurvey.is_drawn(terrain):
 		run.set_meta(cache_key, card)
 	return card
+
+
+## Measure the plan before the climber sets out: a line down a whole mountain takes
+## longer than a map may that is pulled out on the way
+static func get_ready(run: RunContext, terrain: TerrainService) -> void:
+	if run == null or terrain == null:
+		return
+	_measured(run, terrain, false)
+	if run.is_full_route():
+		_measured(run, terrain, true)
+
+
+static func _plan_of(run: RunContext, climbing: bool) -> PackedVector3Array:
+	var plan: Variant = run.get_meta("planned_ascent" if climbing else "planned_route", PackedVector3Array())
+	return plan if plan is PackedVector3Array else PackedVector3Array()
+
+
+## The plan for a leg, measured once (null: there is none)
+static func _measured(run: RunContext, terrain: TerrainService, climbing: bool) -> RouteMetrics.Result:
+	var key := "plan_measured_ascent" if climbing else "plan_measured_descent"
+	if run.has_meta(key):
+		return run.get_meta(key) as RouteMetrics.Result
+	var plan := _plan_of(run, climbing)
+	if plan.size() < 2 or not terrain.is_loaded():
+		return null
+	var metrics := RouteMetrics.measure(plan, terrain)
+	run.set_meta(key, metrics)
+	return metrics

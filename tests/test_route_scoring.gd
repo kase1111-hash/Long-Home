@@ -559,6 +559,18 @@ func _check_length() -> void:
 	_expect(listed[0] == [1, 2, 3, 4, 5], "at the hut the route card begins with the first pitch (%s)" % [listed[0]])
 	_expect(listed[1].size() == 5 and absi(listed[1][0] - middle - 1) <= 3, "half way down with the pitch there (%s of %d, at %d m)" % [listed[1], metrics.pitches.size(), roundi(altitude)])
 
+	# The climber's own card is measured before the way begins, not when the map comes
+	# out; and it is there in a run that was put aside, which keeps no measurements
+	var terrain: Object = _locator.get_service("TerrainService")
+	var book: Object = _survey.lines(terrain)[0]
+	var run: Object = _make_run(book.line, _enums.ResolutionType["CLEAN_RETURN"], 300.0)
+	card.get_ready(run, terrain)
+	var measured: Object = run.get_meta("plan_measured_descent", RefCounted.new())
+	var page: Dictionary = card.for_run(run, terrain)
+	_expect(page.get("metrics") == measured and page["title"] == book.name, "the card for a run is measured before it is looked at (%s)" % page.get("title"))
+	var later: Dictionary = card.for_run(_run_script.from_save(run.to_save()), terrain)
+	_expect(later.get("metrics") != null and later["title"] == book.name, "and is whole in a run that is picked up again")
+
 
 # =============================================================================
 # LOGBOOK AND UNLOCK

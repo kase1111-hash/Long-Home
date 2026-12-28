@@ -917,6 +917,7 @@ func _initialize_descent_systems() -> void:
 
 	# 2. Initialize environment services
 	_setup_environment(run)
+	RouteCard.get_ready(run, terrain_service)
 
 	# 2b. Create gameplay simulation systems (body, sliding, rope, risk, fatal, tutorial)
 	_bootstrap_descent_systems()
