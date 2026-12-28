@@ -509,7 +509,7 @@ func _alternate(row: int) -> float:
 func _shape_gates(part: Part, flexible: PackedFloat32Array, i0: int, i1: int) -> void:
 	var weave := float(part.recipe.get("weave", 5.0))
 	var spacing := float(part.recipe.get("rows", 30.0))
-	var s := part.from + 26.0
+	var s := part.from + float(part.recipe.get("first", 26.0))
 	while s < part.to - 16.0:
 		part.marks.append(s)
 		s += spacing * _rng.randf_range(0.88, 1.12)

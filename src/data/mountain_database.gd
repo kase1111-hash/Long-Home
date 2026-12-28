@@ -501,7 +501,8 @@ func _create_builtin_mountains() -> void:
 ##   GLACIER rows: metres from one row of crevasses to the next; weave: how far
 ##           the way through swings to either side
 ##   GATES   rows: metres between them; weave: how far they are set over;
-##           trees: made of trees (true) or boulders (false)
+##           trees: made of trees (true) or boulders (false); first: metres down to
+##           the first of them, far enough to see it over the edge of a bench
 ##   FORK    out: how far the long way swings out; height: of the cliff between;
 ##           chute: steepness of the direct way through it (degrees)
 func _create_stretches() -> void:
@@ -561,7 +562,7 @@ func _create_stretches() -> void:
 		{"kind": kinds.RUN, "length": 140.0, "grade": 14.0},
 		{"kind": kinds.COULOIR, "length": 230.0, "grade": 30.5, "half": 8.5, "wall": 16.0, "bend": 12.0},
 		{"kind": kinds.BENCH, "length": 68.0, "grade": 13.0},
-		{"kind": kinds.GATES, "length": 260.0, "grade": 21.0, "shift": 50.0, "rows": 30.0, "weave": 5.5, "trees": false},
+		{"kind": kinds.GATES, "length": 260.0, "grade": 21.0, "shift": 50.0, "rows": 30.0, "weave": 5.5, "trees": false, "first": 40.0},
 		{"kind": kinds.RUN_OUT, "length": 250.0, "grade": 19.0},
 	])
 	mountains["long_way_down"].stretches.assign([
