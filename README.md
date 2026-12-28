@@ -619,7 +619,7 @@ layer is buried, and how warm the afternoon will be. The run's temperatures foll
   avalanche engineers use. Small ones stop sooner, wet snow is slow, and ice blocks bounce. The
   snow follows gullies, spills over cliffs and picks up snow along its track. Where it stops,
   the debris is carved into the terrain as hard, lumpy snow, and the slab's bed is left firm
-  under a white crown wall. Runout angles come out at about 28° in the middle, as avalanche atlases
+  under a white crown wall. Most runout angles come out between 20° and 32°, as avalanche atlases
   give them, and steeper where the snow falls over a cliff band.
 - **Caught.** You are carried with the snow:
   - Space in the first seconds pulls the airbag (if you carry one), and after that you swim.

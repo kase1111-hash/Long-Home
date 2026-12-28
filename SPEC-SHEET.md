@@ -197,14 +197,14 @@ own, so a peak always looks the same:
 | Ribs, crags and tors | Rock standing out of the snow, up to tens of metres long, along the fall line |
 | Gullies | Cut into slopes over 30°, between the ribs |
 | Knolls | Rolls and hollows in the open slopes |
-| Outcrops | Low rock (slabs, ledges, bands, tors, spines) up to 2.8 m high, from 8 m off the route outward, most of them beside it: 114-234 on each mountain |
+| Outcrops | Low rock (slabs, ledges, bands, tors, spines) up to 2.8 m high, no nearer than 8 m to the route: 114-234 on each mountain, two thirds of them within 35 m of it |
 | Wind-cleared patches | Bare rock and loose stones in the snow, from 4.6 m beside the route. They change what the ground is made of, not its height |
 | Drifts | Snow up to 0.9 m high across the prevailing wind, gentle to windward, short and steep to leeward |
 
 - **The route stays.** Within 8 m of the normal route's line the ground is exactly the designed
   one, so its grade, length and time do not change. Up to 14 m from it no landform makes a step
   higher than 1.15 m.
-- **Open slopes stay.** On every mountain at least 55% of the 40 m lines down snow of 28-38° stay
+- **Open slopes stay.** On every mountain at least 40% of the 40 m lines down snow of 28-38° stay
   clear of rock: slides and ski runs still have room.
 - **What it is made of.** Rock that stands in the wind is bare, loose stones gather below it, and
   ice lies in sheets in the hollows. What looks like rock is rock to the boots as well. About a
