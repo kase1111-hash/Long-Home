@@ -73,7 +73,7 @@ As a first-person mountain survival experience, Long-Home combines realistic ter
 | **Drone Camera** | Partial | The film crew's drone flies with the climber, keeps them in sight, and can be looked through (`B`); a fatal event is watched through it. Scout drone not yet implemented |
 | **Camera Director AI** | Complete | AI filmmaker with 5 shot intent types |
 | **Fatal Event Handling** | Complete | Ethical 5-phase death sequence system |
-| **User Interface** | Complete | Minimalist UI across all game phases plus a small descent HUD and control hints; settings for sound, display, camera and controls; a Logbook of the lifetime record. Every key and gamepad button can be rebound, and the whole game, menus included, plays on a gamepad (tried with simulated input only, not yet with a controller in hand) |
+| **User Interface** | Complete | Minimalist UI across all game phases plus a small descent HUD and control hints; settings for sound, display, camera and controls; a Logbook of the lifetime record. Every key and gamepad button can be rebound, and the whole game, menus included, plays on a gamepad |
 | **Tutorial System** | Structural | Framework exists; instructor dialogue and interactions incomplete |
 | **Audio Design** | Complete | 123 synthesized sound effects (no music): wind in layers that follow its strength, breath and heartbeat that follow the climber, footsteps for every surface and footwear, sliding, skis, rope, anchors, avalanches and crevasses. Tuned by measurement, not yet by ear; recordings drop in by file name |
 | **Streaming & Replay** | Partial | A run just finished can be watched again on the mountain (three cameras, speed, a timeline, the day's moments and highlights; a run that ended in a fatal event under the spec's rules for one) and replayed on the topo map. An optional run timer with splits. OBS integration. Recordings are not kept on disk, so only the run just finished can be watched; an avalanche is not run again in a replay |
@@ -199,6 +199,10 @@ godot --headless --audio-driver Dummy --path . -s res://tests/smoke_rappel.gd --
 # Step into skis (T), run the fall line, skid to a stop, step out (add --board for the splitboard)
 godot --headless --audio-driver Dummy --path . -s res://tests/smoke_ski.gd
 
+# Behind boulders, trees and logs, and between two: every footwear gets away, also after a crash;
+# uphill on skis and board, nobody flickers between two states on the spot (about a minute)
+godot --headless --audio-driver Dummy --path . -s res://tests/test_unstuck.gd
+
 # Trees and boulders: placement rules, clear zones, colliders, mesh overrides, anchors, map
 # symbols, and in a live descent: blocked by a boulder at walking pace, hurt by a tree at speed
 godot --headless --audio-driver Dummy --path . -s res://tests/test_scatter.gd
@@ -265,6 +269,13 @@ godot --headless --audio-driver Dummy --path . -s res://tests/test_climber.gd
 # The camera: off the ground when looking down steep slopes, standing, downclimbing and sliding,
 # and not thrown on top of a wall beside the climber
 godot --headless --audio-driver Dummy --path . -s res://tests/test_camera.gd
+
+# The film crew's drone: a calm view in still air and in a storm, soft changes of shot, keeping
+# up with a fast skier, at rest after a fatal event
+godot --headless --audio-driver Dummy --path . -s res://tests/test_drone.gd
+
+# Every screen with a gamepad alone, and the question before a run is abandoned
+godot --headless --audio-driver Dummy --path . -s res://tests/test_controller.gd
 
 # Continue after the game has been closed: two launches, in this order (add --full-route to
 # both to save part-way up a full route). An avalanche and a fallen snow bridge are saved too
@@ -335,7 +346,7 @@ A stick pushed part of the way walks slower.
 | Caught in an avalanche: pull the airbag (first seconds), then swim; as it slows, a hand up for an air pocket | `Space` | `A` |
 | Caught: fight across the flow toward its edge | push sideways | stick |
 | Buried: dig | `Space` (again and again) | `A` |
-| On skis: turn, skid to slow or stop, tuck or pole | `A`/`D`, `S`, `W` | stick |
+| On skis: turn, skid to slow or stop, tuck, pole or work uphill | `A`/`D`, `S`, `W` | stick |
 | Check Self (Body Status) | `C` | D-pad up |
 | Open Map (needs the topo map in your pack) | `M` | `Y` |
 | Look through the film crew's drone / back to your own view | `B` | `Back` |
@@ -362,10 +373,12 @@ every message that names a control, show the keys or buttons you have actually b
 whichever of keyboard and gamepad you touched last, with a PlayStation pad's own button names
 when one is plugged in.
 
-Not there: the triggers cannot be bound, there is no vibration, and two things still need a
-mouse: placing waypoints on the planning map (the guidebook's lines do not) and dragging the
-map replay's timeline. Gamepad play has been tried with simulated input, not yet with a
-controller in hand.
+Without a mouse, "Draw Route" on the planning screen gives you a pencil: the left stick or the
+D-pad moves it, `A` marks a waypoint, `LB` / `RB` zoom and `B` puts it down. Left and right wind
+the replays, and the right stick scrolls long text.
+
+Not there: the triggers cannot be bound and there is no vibration. The page round the browser build
+(its Play button among them) needs a mouse, a finger or a keyboard.
 
 ### The day you choose
 
@@ -461,7 +474,9 @@ what is on your feet against `tan(slope)` plus a little for every step's braking
   asks more than the snow and your legs can hold. Past that the skis skid, and the skid scrubs
   speed. A hockey stop works on snow but not on ice. Straight-lining a 35° slope tops out at
   about 40 m/s, so you control speed by turning. Crashes come from speed, hard skids, ice and
-  tired legs. A crash on a steep slope becomes a slide, and skis grind to a halt on rock.
+  tired legs. A crash on a steep slope becomes a slide, and skis grind to a halt on rock. `W` also
+  works its way up a slope of up to 40°, slowly and at a cost to your legs: enough to get out from
+  behind a boulder, not to climb a mountain.
 - **Falls** are judged on landing from the impact speed, cushioned by the surface. A hop is
   nothing, about 3 m is a hard landing, about 6 m breaks something, and a disabling injury ends
   the run with a rescue.
@@ -482,7 +497,8 @@ what is on your feet against `tan(slope)` plus a little for every step's braking
   the range (`src/systems/environment/horizon_range.gd`). They are only to look at: at the edge the
   climber is slowed down and says to turn back.
 - **Obstacles.** You walk round trunks and boulders. Sliding, skiing or falling into one at
-  speed hurts, and the faster you are, the worse it is.
+  speed hurts, and the faster you are, the worse it is. Getting up beside one, the climber moves
+  clear of it.
 - **Anchors and maps.** A sound tree or a boulder up to 4 m makes the best rappel anchor, and the
   topo maps print woodland, boulders and the biggest blocks as landmarks.
 
@@ -665,6 +681,7 @@ Long-Home/
 │   │   ├── service_locator.gd        # Dependency injection system
 │   │   ├── game_state_manager.gd     # Global state machine
 │   │   ├── drawn_motion.gd           # Where moving things are drawn between two physics ticks
+│   │   ├── eased_motion.gd           # Something heavy that comes to rest where it is wanted
 │   │   └── data/                     # Core data structures
 │   │       ├── run_context.gd        # Complete run state
 │   │       ├── body_state.gd         # Physical condition tracking
@@ -761,7 +778,8 @@ Long-Home/
 │                                     # test_front_end, test_continue, test_replay, test_browser,
 │                                     # test_climber, test_camera, test_landforms, test_ground,
 │                                     # test_scatter_meshes, test_surroundings, test_even_motion,
-│                                     # test_picture_quality), climber_studio
+│                                     # test_picture_quality, test_drone, test_unstuck,
+│                                     # test_controller), climber_studio
 │                                     # (pictures of the climber) and Python validators
 ├── SPEC-SHEET.md                     # Complete game specification
 ├── PROGRAMMING-ROADMAP.md            # Implementation guide
@@ -946,8 +964,7 @@ All feedback is diegetic - no numerical displays.
 - [ ] Scout drone (diegetic easy-mode drone not yet implemented)
 - [ ] Replays of earlier runs (only the run just finished can be watched: recordings are not
       kept on disk), and the moving snow of an avalanche in a replay
-- [ ] Gamepad: triggers, vibration, waypoints on the planning map without a mouse; a pass
-      with a real controller
+- [ ] Gamepad: triggers, vibration, and the page round the browser build
 
 ### Planned
 

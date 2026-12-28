@@ -206,8 +206,9 @@ interpolated: it shakes the whole plume. Godot 4.2 has none of this and draws th
 `TerrainService.load_terrain` calls `TerrainScatter.rebuild` after the meshes and before
 `terrain_loaded`, so maps (`TopoMapGenerator` prints woodland/boulders) and anchors
 (`AnchorDetector.scatter_anchors`) see it. Obstacles are on physics layer 3 (`OBSTACLE_LAYER`
-= 4): the player's `collision_mask` is 5 (terrain + obstacles); camera and drone rays use 1 only,
-which blocks and séracs over 1.4 m are on too. `ScatterRings` draws the objects in rings round the
+= 4): the player's `collision_mask` is 5 (terrain + obstacles); the camera's rays use 1 only,
+which blocks and séracs over 1.4 m are on too; the drone's line of sight looks at all layers, and
+it keeps off the ground by the height map. `ScatterRings` draws the objects in rings round the
 camera and tells the foliage shader where the climber is, so that trees in between make way. When
 heights change (`terrain_updated`), what stands on lowered ground comes down with it: change heights
 only through `apply_height_deltas`, `edit_heights` or `restore_changes`.
@@ -335,6 +336,10 @@ in the 3D world; `tests/smoke_full_route.gd` asserts there is no `Label3D` on th
 - **The drone.** `DroneController.follow_subject` keeps station in the slope's frame and lifts
   until it can see the climber; `DroneService.toggle_view` (`B`) switches cameras; during a
   fatal sequence `fatal_sequence` and `let_subject_go` stop it following or hovering overhead.
+  It is taken along with the subject's evened-out way (`get_carried_velocity`) and flies only the
+  difference itself (`get_movement_input`, in m/s). Its view, lens and lean are `EasedMotion`s:
+  change where they should be, never set `fov` or the camera's basis, and use `look_at_position`
+  only when the drone was put somewhere.
 - **Controls.** `ControlsMap.ACTIONS` is the list of actions with their default key and
   gamepad button (also in `project.godot`, so they exist before anything loads); `GameSettings`
   holds the player's bindings and puts them into the `InputMap` (`ControlsMap.apply`), which
@@ -427,6 +432,7 @@ godot --headless --audio-driver Dummy --path . -s res://tests/smoke_slide.gd    
 godot --headless --audio-driver Dummy --path . -s res://tests/smoke_mechanics.gd  # downclimb, crampons, landings
 godot --headless --audio-driver Dummy --path . -s res://tests/smoke_rappel.gd -- --mountain=north_face  # rope
 godot --headless --audio-driver Dummy --path . -s res://tests/smoke_ski.gd        # skis (add -- --board)
+godot --headless --audio-driver Dummy --path . -s res://tests/test_unstuck.gd        # away from boulders, trees, logs; uphill on skis
 godot --headless --audio-driver Dummy --path . -s res://tests/test_scatter.gd        # trees, boulders, impacts, anchors
 godot --headless --audio-driver Dummy --path . -s res://tests/test_scatter_meshes.gd # what they are drawn with
 godot --headless --audio-driver Dummy --path . -s res://tests/test_landforms.gd      # the shape of the ground on every mountain
@@ -444,6 +450,8 @@ godot --headless --audio-driver Dummy --path . -s res://tests/test_climber.gd   
 godot --headless --audio-driver Dummy --path . -s res://tests/test_camera.gd         # the camera: off the ground on steep slopes, out of walls and the climber
 godot --headless --audio-driver Dummy --path . -s res://tests/test_even_motion.gd    # drawn evenly at any frame rate (or --fixed-fps 45, 144, ...)
 godot --headless --audio-driver Dummy --path . -s res://tests/test_picture_quality.gd # the automatic picture, on made-up computers
+godot --headless --audio-driver Dummy --path . -s res://tests/test_drone.gd          # the film drone: calm view, keeps up, rests after a fatal event
+godot --headless --audio-driver Dummy --path . -s res://tests/test_controller.gd     # every screen with a gamepad alone, and the Abandon Run question
 godot --headless --audio-driver Dummy --path . -s res://tests/test_continue.gd -- --phase=save      # then the same with
 godot --headless --audio-driver Dummy --path . -s res://tests/test_continue.gd -- --phase=continue  # --phase=continue (two launches)
 xvfb-run -a -s "-screen 0 1280x720x24" godot --path . --rendering-driver opengl3 \
@@ -624,6 +632,7 @@ print("[SystemName] Debug message")
 | Settings | `src/systems/settings/game_settings.gd`, `src/ui/settings/settings_screen.gd` |
 | How much is drawn, the automatic picture | `src/systems/settings/picture_quality.gd` |
 | Even movement between physics ticks | `src/core/drawn_motion.gd` |
+| Heavy, soft movement at any frame rate | `src/core/eased_motion.gd` |
 | Controls: actions, bindings, prompts, gamepad | `src/systems/settings/controls_map.gd`, `game_settings.gd` (`set_binding`), `src/ui/ui_focus.gd` |
 | Logbook (lifetime record) | `src/ui/stats/stats_display.gd` |
 | Map replay, key moments | `src/ui/analysis/topo_replay_visualization.gd`, `run_moments.gd` |
