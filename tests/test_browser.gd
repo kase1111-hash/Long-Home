@@ -150,7 +150,9 @@ func _run() -> void:
 		over[0] = true
 	rehearse.call()
 	quality.watch_anyway = false
-	_expect(host._drawn_looks.is_empty(), "nothing new is drawn in the first picture but the sky")
+	var ground: Node3D = _locator.get_service("TerrainService").generator.mesh_parent
+	var rings: Node3D = _locator.get_service("TerrainService").scatter.rings
+	_expect(host._drawn_looks.is_empty() and not ground.visible and not rings.visible, "nothing new is drawn in the first picture but the sky")
 	_expect(not lamps.is_empty() and lamps.all(func(one: OmniLight3D) -> bool: return not one.visible), "the rehearsal draws without the lamps (%d)" % lamps.size())
 	var ahead: Array = _locator.get_service("AvalancheSystem").get_drawn_later()
 	var missing := ahead.filter(func(one: GeometryInstance3D) -> bool: return not _is_drawn_ahead(root.get_camera_3d(), one))
@@ -175,6 +177,7 @@ func _run() -> void:
 		await _wait(1)
 		if host._drawn_looks.size() > brought[-1]:
 			brought.append(host._drawn_looks.size())
+	_expect(ground.visible and rings.visible, "and the whole world is to be seen when that is over")
 	var most_at_once := 0
 	for i in range(1, brought.size()):
 		most_at_once = maxi(most_at_once, brought[i] - brought[i - 1])
@@ -225,6 +228,8 @@ func _run() -> void:
 		if saves.has_suspended_run() or not later.kept.is_empty():
 			_expect(false, "a copy that cannot be read is dropped (%s)" % junk)
 	second.queue_free()
+	# (It is the page of the first one again that knows how busy a frame was)
+	_locator.get_service("PictureQuality").whole_work = func() -> float: return page.work / 1000.0
 
 	# Back in the first tab
 	await _seconds(0.4)

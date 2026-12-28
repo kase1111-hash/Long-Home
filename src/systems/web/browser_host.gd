@@ -41,8 +41,9 @@ const DRAW_AHEAD := &"draw_ahead"
 
 ## What is new to see is brought in with one look in a picture. Where that is only
 ## new in lamplight or to another anti-aliasing, twice as many follow in the next
-## picture for as long as one is there in this time (milliseconds)
-const QUICK_PICTURE := 60
+## picture for as long as one is there in this time (milliseconds), or does not
+## take half as long again as one with nothing in it
+const QUICK_PICTURE := 200
 
 ## Arrows, ticks and circles that Godot's own font does not have
 const SYMBOLS_FONT := "res://assets/fonts/symbols.ttf"
@@ -437,6 +438,11 @@ func rehearse(world: Node) -> void:
 	stand_ins.append(near_lamp)
 	var lamps := world.find_children("*", "OmniLight3D", true, false).filter(
 			func(lamp: OmniLight3D) -> bool: return lamp.visible)
+	# (A line on the map takes a program too)
+	var line := Node2D.new()
+	line.draw.connect(func() -> void: line.draw_line(Vector2.ZERO, Vector2.ONE, Color(1.0, 1.0, 1.0, 0.004)))
+	add_child(line)
+	stand_ins.append(line)
 	# Something without a look of its own comes first: what throws a shadow is drawn
 	# into the shadow map by the program of such a thing
 	var plain := MeshInstance3D.new()
@@ -461,9 +467,9 @@ func rehearse(world: Node) -> void:
 				near_lamp.visible = is_lit
 			await _bring_in(things, is_lit, is_first)
 			is_first = false
-			for i in 2:
-				await get_tree().process_frame
 	view.msaa_3d = usual
+	for i in 2:
+		await get_tree().process_frame
 	for one in stand_ins:
 		if is_instance_valid(one):
 			one.queue_free()
@@ -471,20 +477,27 @@ func rehearse(world: Node) -> void:
 	Engine.max_physics_steps_per_frame = _steps_at_once
 
 
-## Have these drawn, a look more in every picture, or a few if that is quick and
-## not all of it is new. Only what looks as nothing has before is kept out of the
-## picture until it is its turn
+## Have what looks as nothing has before drawn, one look in a picture, or a few if
+## that is quick and not all of it is new. Nobody sees these pictures, so each holds
+## nothing but what it is there for: a slow graphics card would take long over the
+## whole world every time
 func _bring_in(things: Array[Node], is_lit: bool, is_new: bool) -> void:
 	var waiting := {}
-	# (The ground is laid in pieces that come and go by themselves: until it is its
-	# turn it is held back as a whole)
+	var in_sight := []
+	# (The pieces of the ground and the rings of trees and rocks come and go by
+	# themselves: both are held back as a whole. For the rings something else stands
+	# in, the ground has its turn)
 	var terrain := ServiceLocator.get_service("TerrainService") as TerrainService
 	var ground: Node3D = terrain.generator.mesh_parent if terrain != null and terrain.generator != null else null
+	var rings: Node3D = terrain.scatter.rings if terrain != null and terrain.scatter != null else null
+	if rings != null:
+		rings.visible = false
 	var ground_key := []
 	for one: Variant in things:
 		var thing := one as GeometryInstance3D if is_instance_valid(one) else null
 		if thing == null or not thing.is_visible_in_tree():
 			continue
+		in_sight.append(thing)
 		# (What is drawn with the same shader takes the same programs)
 		var look: Resource = look_of(thing)
 		if look is ShaderMaterial:
@@ -495,26 +508,47 @@ func _bring_in(things: Array[Node], is_lit: bool, is_new: bool) -> void:
 		if not waiting.has(key):
 			waiting[key] = []
 		waiting[key].append(thing)
-		RenderingServer.instance_set_visible(thing.get_instance(), false)
 		if thing.get_parent() == ground:
 			ground_key = key
-	if not ground_key.is_empty():
-		ground.visible = false
 	get_tree().root.disable_3d = false
+	_let_see(in_sight, false)
+	if ground != null:
+		ground.visible = false
 	# (The sky has programs enough for the first picture)
 	var at_once := 0
+	var empty_took := 0
 	while not waiting.is_empty():
-		for key: Array in waiting.keys().slice(0, at_once):
+		var turn := waiting.keys().slice(0, at_once)
+		for key: Array in turn:
 			if key == ground_key and is_instance_valid(ground):
 				ground.visible = true
-			for thing: Variant in waiting[key]:
-				if is_instance_valid(thing):
-					RenderingServer.instance_set_visible(thing.get_instance(), thing.is_visible_in_tree())
+			_let_see(waiting[key], true)
 			_drawn_looks[key] = true
-			waiting.erase(key)
 		var started := Time.get_ticks_msec()
 		await get_tree().process_frame
-		at_once = maxi(at_once * 2, 1) if Time.get_ticks_msec() - started < QUICK_PICTURE and not is_new else 1
+		var took := Time.get_ticks_msec() - started
+		for key: Array in turn:
+			_let_see(waiting[key], false)
+			if key == ground_key and is_instance_valid(ground):
+				ground.visible = false
+			waiting.erase(key)
+		if turn.is_empty():
+			empty_took = took
+			at_once = 1
+		elif not is_new:
+			at_once = at_once * 2 if took < maxi(QUICK_PICTURE, empty_took * 3 / 2) else maxi(at_once / 2, 1)
+	for whole: Variant in [ground, rings]:
+		if is_instance_valid(whole):
+			(whole as Node3D).visible = true
+	_let_see(in_sight, true)
+
+
+## Draw these or not, whatever they say themselves. (Some may be gone by now)
+static func _let_see(things: Array, are_drawn: bool) -> void:
+	for one: Variant in things:
+		var thing := one as GeometryInstance3D if is_instance_valid(one) else null
+		if thing != null:
+			RenderingServer.instance_set_visible(thing.get_instance(), are_drawn and thing.is_visible_in_tree())
 
 
 ## Something tiny that is drawn by the same program as the given one, or null if
