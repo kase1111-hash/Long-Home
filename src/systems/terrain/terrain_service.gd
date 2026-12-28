@@ -1064,7 +1064,9 @@ func _mark_cut_snow(runs: Array[Vector2i], seen: Dictionary) -> void:
 			if seen.has(vertex):
 				continue
 			seen[vertex] = true
-			if grid.surfaces[vertex] <= SurfaceClassifier.SNOW_LAST and not surface_classifier.is_blown_clear(vertex, grid.gradient(vertex)):
+			if grid.surfaces[vertex] > SurfaceClassifier.SNOW_LAST:
+				continue
+			if not grid.debris.has(vertex) or not surface_classifier.is_blown_clear(vertex, grid.gradient(vertex)):
 				grid.cut_snow[vertex] = true
 
 
