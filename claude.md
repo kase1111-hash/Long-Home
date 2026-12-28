@@ -268,17 +268,18 @@ key moments and `RouteScorer` style and abseil counts read.
 `MountainIce` builds the glacier stretch of a mountain (none on The Knife Edge): the smooth ice
 surface, lateral moraines, rows of crevasses with ways through between them, and the bridges. Open
 crevasses are cut into the heights (bridged ones only sag 0.45 m). The result's `GlacierField`
-(weights and moraine on the height grid, crevasses with a bucket index) becomes `TerrainService.glacier`. `SurfaceClassifier` makes glacier
-cells ICE below the ELA or steeper than 40°, snow above, scree on moraine, ICE in open slots.
-`TerrainScatter` puts nothing but séracs on the ice. `CrevasseSystem` (service, physics priority 10) checks
-the bridge under the climber each frame (`collapse_hazard`: strength, temperature, load); a
-collapse calls `TerrainService.carve_crevasse_section`, which lowers that stretch to a debris
-floor, re-analyses the 3x3 chunks, reclassifies and updates cliff distances locally, and
-rebuilds the chunk meshes (~65 ms). Climbing out holds the player (`PlayerController.held_by`
-skips its own physics) and moves them up the wall. Incidents `crevasse_fall` / `crevasse_slip`
-cost style; decisions `probe` and `crevasse_climbed_out` reach the post-game moments.
+(weights and moraine on the height grid, crevasses with a bucket index) becomes
+`TerrainService.glacier`. `SurfaceClassifier` makes glacier cells ICE below the ELA or steeper than
+40°, snow above, scree on moraine, ICE in open slots. `TerrainScatter` puts nothing but séracs on
+the ice. `CrevasseSystem` (service, physics priority 10) checks the bridge under the climber each
+frame (`collapse_hazard`: strength, temperature, load); a collapse calls
+`TerrainService.carve_crevasse_section`, which lowers that stretch to a debris floor and works out
+the slopes, surfaces, cliff distances and meshes round it at once. Climbing out holds the player
+(`PlayerController.held_by` skips its own physics) and moves them up the wall. Incidents
+`crevasse_fall` / `crevasse_slip` cost style; decisions `probe` and `crevasse_climbed_out` reach the
+post-game moments.
 `RouteMetrics` and `RouteSurvey` count glacier metres (slower book pace, grade bump, cost;
-`ICEFALL_COST` keeps every line off glacier steeper than 30°).
+`ICEFALL_COST` turns every line away from glacier steeper than 30° where there is a way round).
 
 ### Avalanches (who owns what)
 
