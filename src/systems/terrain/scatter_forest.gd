@@ -62,8 +62,8 @@ var set_trees: Dictionary = {}
 ## The trees at each node of the ground: the first, then chained
 var _first: PackedInt32Array = PackedInt32Array()
 var _next: PackedInt32Array = PackedInt32Array()
-## How far those have come down that stand lower than at first (tree -> metres)
-var _lowered: Dictionary = {}
+## The height of the foot, at first, of those that have come down (tree -> metres)
+var _stood_at: Dictionary = {}
 
 ## The chunk that is being planted, and how many trees each of its squares has
 var _area: Rect2 = Rect2()
@@ -316,7 +316,7 @@ func object_of(tree: int) -> TerrainScatter.ScatterObject:
 	obj.size = sizes[tree]
 	obj.basis = basis_of(tree)
 	obj.position = places[tree]
-	obj.placed_height = obj.position.y - float(_lowered.get(tree, 0.0))
+	obj.placed_height = _stood_at.get(tree, obj.position.y)
 	obj.footprint = obj.size * ground.rings.half_width(obj.kind, obj.variant)
 	if obj.kind != Kind.SHRUB:
 		obj.footprint = minf(obj.footprint, TerrainScatter.MAX_BRANCHES)
@@ -362,16 +362,17 @@ func at_node(node: int) -> PackedInt32Array:
 ## A tree stands so far below where it stood at first (0 or less). True when
 ## that is somewhere else than it stands now.
 func lower(tree: int, by: float) -> bool:
-	var before: float = _lowered.get(tree, 0.0)
-	if absf(by - before) <= 0.01:
+	var first: float = _stood_at.get(tree, places[tree].y)
+	var place := Vector3(places[tree].x, first + by, places[tree].z)
+	if place == places[tree]:
 		return false
-	places[tree].y += by - before
+	places[tree] = place
 	if by == 0.0:
-		_lowered.erase(tree)
+		_stood_at.erase(tree)
 	else:
-		_lowered[tree] = by
+		_stood_at[tree] = first
 	return true
 
 
 func get_lowered() -> Array:
-	return _lowered.keys()
+	return _stood_at.keys()

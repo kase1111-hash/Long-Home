@@ -510,7 +510,7 @@ func is_clear(p: Vector2, kind: int, collider_radius: float, footprint: float) -
 func suits(p: Vector2, i: int, kind: int, size: float) -> bool:
 	var steep := slope_of(i)
 	if kind == Kind.SERAC:
-		return steep >= TerrainScatter.SERAC_MIN_SLOPE - 3.0 and steep <= TerrainScatter.MAX_SERAC_SLOPE and _reader.is_glacier(i)
+		return steep >= TerrainScatter.STRAY_SERAC_SLOPE - 3.0 and steep <= TerrainScatter.MAX_SERAC_SLOPE and _reader.is_glacier(i)
 	if steep > TerrainScatter.MAX_ROCK_SLOPE or _reader.is_glacier(i):
 		return false
 	var surface := surface_of(i)

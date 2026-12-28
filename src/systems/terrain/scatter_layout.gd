@@ -37,6 +37,8 @@ const GROUPS := 3
 ## Séracs tried for on each 8 x 8 m of steep ice, where it is just steep enough
 ## and in the middle of an icefall
 const SERAC_CHANCE := Vector2(0.3, 2.0)
+## and on gentler ice, where only a block lies here and there
+const STRAY_CHANCE := 0.06
 
 ## Spots tried for each group of small things near the line, and after how many
 ## metres with none at the climber's feet the next one lies close by
@@ -129,13 +131,17 @@ func _set_gate(gate: Vector2, stretch: ProceduralMountainGenerator.Stretch, rng:
 		var edge := half + rng.randf_range(0.05, 0.35)
 		while edge < ROW_REACH:
 			var size := _post_size(stretch.gates_of_trees, rng)
-			var radius := _post_radius(stretch.gates_of_trees, size)
-			var out := edge + radius
-			var on := bend * pow(out / ROW_REACH, 2.0) + rng.randf_range(-1.2, 1.2) * smoothstep(half, half + 5.0, out)
-			var at := gate + across * side * out + along * on
-			if _set_post(at, along, size, stretch.gates_of_trees, rng):
-				edge = out + radius + rng.randf_range(ROW_GAP.x, lerpf(ROW_GAP.y, ROW_GAP_OUTSIDE, smoothstep(ROW_TIGHT, ROW_REACH, out)))
-			else:
+			var stands := false
+			# (Where a big one finds no footing a small one still may)
+			for share: float in [1.0, 0.75, 0.55]:
+				var radius := _post_radius(stretch.gates_of_trees, size * share)
+				var out := edge + radius
+				var on := bend * pow(out / ROW_REACH, 2.0) + rng.randf_range(-1.2, 1.2) * smoothstep(half, half + 5.0, out)
+				stands = _set_post(gate + across * side * out + along * on, along, size * share, stretch.gates_of_trees, rng)
+				if stands:
+					edge = out + radius + rng.randf_range(ROW_GAP.x, lerpf(ROW_GAP.y, ROW_GAP_OUTSIDE, smoothstep(ROW_TIGHT, ROW_REACH, out)))
+					break
+			if not stands:
 				# (Rock or a step: right beside it one may stand)
 				edge += 0.6
 		for n in range(9):
@@ -339,10 +345,10 @@ func _place_seracs(square: Vector2i, rng: RandomNumberGenerator) -> void:
 		var corner := area.position + Vector2(number % side, number / side) * ground.node_step
 		var node := ground.node_of(corner + Vector2.ONE)
 		var slope := ground.node_slopes[node]
-		if ground.node_ice[node] == 0 or slope < TerrainScatter.SERAC_MIN_SLOPE:
+		if ground.node_ice[node] == 0 or slope < TerrainScatter.STRAY_SERAC_SLOPE:
 			continue
 		var icefall := smoothstep(TerrainScatter.SERAC_MIN_SLOPE, AvalancheField.ICEFALL_SLOPE + 2.0, slope)
-		var expected := lerpf(SERAC_CHANCE.x, SERAC_CHANCE.y, icefall)
+		var expected := lerpf(SERAC_CHANCE.x, SERAC_CHANCE.y, icefall) if slope >= TerrainScatter.SERAC_MIN_SLOPE else STRAY_CHANCE
 		while expected > 0.0:
 			if rng.randf() < expected:
 				var p := corner + Vector2(rng.randf(), rng.randf()) * ground.node_step

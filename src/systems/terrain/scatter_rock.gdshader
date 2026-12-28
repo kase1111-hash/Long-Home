@@ -59,10 +59,15 @@ vec3 as_light(vec3 color, bool on_screen) {
 	return on_screen ? color : color * (color * (color * 0.305306 + 0.682171) + 0.012523);
 }
 
-// See scatter_foliage.gdshader
-float shown(vec3 origin, float size) {
+// See scatter_foliage.gdshader. A block that is there with the detail of its chunk
+// only (its mesh is drawn a trace narrower than high, ScatterRings.PASSING)
+// shrinks away before the last ring round the camera ends
+float shown(vec3 origin, float size, float across) {
 	float away = distance(view_from, origin);
 	float gone = min(gone_at, gone_per_metre * size);
+	if (drawn_from > 0.0 && across < size * 0.999) {
+		gone = min(gone, drawn_to);
+	}
 	return step(drawn_from, away) * (1.0 - step(drawn_to, away)) * (1.0 - smoothstep(gone * 0.85, gone, away));
 }
 
@@ -91,7 +96,7 @@ void vertex() {
 	up_view = (VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz;
 	facing_up = (turn * NORMAL).y;
 	foot = ((MODEL_MATRIX * vec4(VERTEX, 1.0)).y - origin.y) / max(size, 0.0001);
-	VERTEX *= shown(origin, size);
+	VERTEX *= shown(origin, size, length(MODEL_MATRIX[0].xyz));
 }
 
 // How deep in a crack this is (x, 0 to 1) and how light the plate (y, -0.5 to

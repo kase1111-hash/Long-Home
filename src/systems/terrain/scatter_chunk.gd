@@ -52,6 +52,8 @@ var _first_vertex: int = 0
 var _at: int = 0
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var _rooms: Array[ScatterRoom] = []
+## The forest's dwarf shrubs, on which no stone comes to lie: middle, half width
+var _shrubs: PackedVector3Array = PackedVector3Array()
 
 ## The colliders: one body for the blocks that hide what is behind them, one for
 ## all else
@@ -187,7 +189,10 @@ func _take_trees(batch: int) -> bool:
 	var from := forest.chunk_first[chunk] + batch * 8
 	var to := forest.chunk_first[chunk + 1]
 	for tree in range(from, mini(from + 8, to)):
-		_add(forest.object_of(tree))
+		var obj := forest.object_of(tree)
+		_add(obj)
+		if obj.kind == Kind.SHRUB:
+			_shrubs.append(Vector3(obj.position.x, obj.position.z, obj.size * 0.4))
 	return from + 8 < to
 
 
@@ -204,6 +209,10 @@ func _add(obj: TerrainScatter.ScatterObject) -> void:
 
 
 func _put(kind: int, p: Vector2, size: float, heap: int = 0) -> bool:
+	if kind == Kind.BOULDER or kind == Kind.ROCK:
+		for shrub in _shrubs:
+			if p.distance_squared_to(Vector2(shrub.x, shrub.y)) < shrub.z * shrub.z:
+				return false
 	var obj := _ground.make(kind, p, size, _rng, _rooms, _area, heap)
 	if obj != null:
 		_add(obj)

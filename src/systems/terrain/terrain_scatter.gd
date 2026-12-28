@@ -152,9 +152,11 @@ const MIN_COLLIDER_BOULDER := 0.9
 ## make do with the cylinder, which costs the physics less
 const SHAPED_FROM := 1.4
 
-## Séracs stand where the ice is steeper than this (deg), and keep this far from
-## the edge of any crevasse, open or bridged (metres)
+## Séracs stand where the ice is steeper than this (deg), single blocks that came
+## down from them lie on gentler ice as well. They keep this far from the edge of
+## any crevasse, open or bridged (metres)
 const SERAC_MIN_SLOPE := 25.0
+const STRAY_SERAC_SLOPE := 12.0
 const SERAC_CREVASSE_CLEARANCE := 4.0
 ## Room between two séracs: the icefall can be threaded (metres)
 const SERAC_GAP := 3.0
@@ -631,10 +633,11 @@ func _lower_tree(tree: int, square: Vector2i, changes: Dictionary, moved: Dictio
 
 
 func _move_object(obj: ScatterObject, square: Vector2i, chunk: ScatterChunk, height: float, moved: Dictionary) -> void:
-	var by := height - obj.position.y
-	if absf(by) <= 0.001:
+	var place := Vector3(obj.position.x, height, obj.position.z)
+	if place == obj.position:
 		return
-	obj.position.y = height
+	var by := place.y - obj.position.y
+	obj.position = place
 	if chunk != null:
 		chunk.seat_collider(obj)
 	# (Trees are drawn from the forest's own list)

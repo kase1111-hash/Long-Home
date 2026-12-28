@@ -85,6 +85,10 @@ enum Hold { ROUND, WHOLE, BANDS }
 ## begins ("boulders_small" against "boulders_distant" above): they are drawn with
 ## the detail of their chunk
 const LEAST_DISTANT := 2.3
+## A block that only the detail of its chunk knows is drawn so much narrower than
+## it is: nobody sees it, but the shader can tell by it that nothing stands for the
+## block in the distance (shown() in scatter_rock.gdshader)
+const PASSING := 0.998
 
 ## In the distance all trees are drawn as one of three (by variant, a
 ## ScatterMeshes.Conifer), and boulders as a bare or as a snowy block
@@ -684,7 +688,10 @@ func _add_objects(square: Vector2i, objects: Array, is_known: bool) -> Array:
 		var part := _new_part(order)
 		for n in range(order.size()):
 			var obj: TerrainScatter.ScatterObject = objects[order[n] & 0xFFFFFF]
-			_write(part.transforms, n * 12, obj.basis, obj.size, obj.position)
+			var basis := obj.basis
+			if not is_known and obj.kind == TerrainScatter.Kind.BOULDER:
+				basis.x *= PASSING
+			_write(part.transforms, n * 12, basis, obj.size, obj.position)
 			obj.draw_place = Vector2i(number, n)
 		(draw_sets[number].known if is_known else draw_sets[number].near)[square] = part
 	return by_set.keys()
