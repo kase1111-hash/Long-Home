@@ -90,10 +90,15 @@ const GIVE := 0.3
 const LASTS := 0.5
 const LINGERS := 0.4
 
+## How much further out the hands and the points of the poles go for every radian
+## that the skis are turned out: round the knees, which go out with them
+const HANDS_OUT := 0.7
+const POLES_OUT := 1.2
+
 ## From the middle of the shoulder joint to a fist that is as far as it goes
 const ARM_REACH := 0.60
-## Nothing makes a hand or the point of a pole move faster than this against the
-## body (m/s), and this is how quickly (1/s) they are back on their way
+## A hand that is wanted somewhere else faster than this against the body (m/s)
+## goes on from where it is, and this is how quickly (1/s) it is back on its way
 const HAND_FASTEST := 5.0
 const HAND_CATCHES_UP := 13.0
 ## A pole turns no faster than this in the hand (radians a second)
@@ -194,8 +199,8 @@ class Pole:
 	var wish_way := Vector3.DOWN
 	## Planted for a turn: seconds since the swing began, or -1
 	var turn_time := -1.0
-	## Where the hand is and which way the pole points from it (model space, over
-	## the snow under the feet)
+	## Where the hand is (over the snow under the feet), and which way the pole
+	## points from it
 	var fist := Follower.new(HAND_FASTEST)
 	var way := Follower.new(2.0 * HAND_FASTEST / POLE)
 
@@ -521,6 +526,12 @@ func _steeply() -> float:
 	return ramp(0.3, 0.65, _grade)
 
 
+## How far each ski is turned out (radians). They part to a V going straight up, or
+## they would slip back: the wider the steeper it is.
+func _splay() -> float:
+	return _climb * (0.24 * ramp(0.09, 0.30, _along) + 0.14 * _steeply())
+
+
 ## Longer steps when there is speed to keep, shorter ones where it is steep
 func _stride_length(sense: ClimberSense) -> float:
 	return lerpf(STRIDE_LENGTH[0], STRIDE_LENGTH[1], ramp(0.4, 1.4, sense.speed)) * lerpf(1.0, 0.8, _steeply())
@@ -542,9 +553,8 @@ func _hear_step(side: int, down_at: float) -> void:
 ## Both skis on the snow, on their edges, side by side or in a V
 func _lay_skis(sense: ClimberSense, out: ClimberPose) -> void:
 	var half := lerpf(HALF_STANCE, HALF_STANCE_FAST, _glide) + 0.02 * ramp(0.3, 0.6, sense.slope) + 0.02 * sense.unsteady
-	# The skis part to a V going straight up, or they would slip back: the wider the
-	# steeper it is, with the legs apart so that the tails do not cross
-	var splay := _climb * (0.24 * ramp(0.09, 0.30, _along) + 0.14 * _steeply())
+	# (with the legs apart in a V, so that the tails do not cross)
+	var splay := _splay()
 	half = lerpf(half, 0.14 + splay * 0.55, _climb)
 	# The uphill ski, and the one on the inside of a turn, is a little ahead
 	var lead := clampf(0.16 * _across - 0.13 * _lean.value, -0.09, 0.09)
@@ -704,21 +714,24 @@ func _hold_poles(sense: ClimberSense, out: ClimberPose) -> void:
 			_swing_or_push(sense, side, chest.origin.x)
 		else:
 			_carry(sense, chest, side)
-		_reach_for(sense, pole, chest, side, anew or (had_hold and not pole.stuck))
-		_put_hand(out, chest, side, pole.fist.at, pole.way.at)
+		var fist := _reach_for(sense, pole, chest, side, anew or (had_hold and not pole.stuck))
+		_put_hand(out, chest, side, fist, pole.way.at)
 
 
 ## From where the hand and its pole are to where they are wanted, as fast as an
-## arm goes and no further than it reaches
-func _reach_for(sense: ClimberSense, pole: Pole, chest: Transform3D, side: int, anew: bool) -> void:
+## arm goes and no further than it reaches: where the fist is then
+func _reach_for(sense: ClimberSense, pole: Pole, chest: Transform3D, side: int, anew: bool) -> Vector3:
 	var before := pole.way.at
+	# Counted from the snow, as the body stands on it: the climber's own place hops
+	# a little over it now and then, and the hands are not to answer that
+	var snow := Vector3(0.0, _middle.y, 0.0)
 	if _at_once:
-		pole.fist.put(pole.wish)
+		pole.fist.put(pole.wish - snow)
 		pole.way.put(pole.wish_way)
 	else:
-		pole.fist.go(pole.wish, sense.delta, anew)
+		pole.fist.go(pole.wish - snow, sense.delta, anew)
 		pole.way.go(pole.wish_way, sense.delta, anew)
-	var fist := pole.fist.at
+	var fist := pole.fist.at + snow
 	var way := pole.way.at.normalized()
 	var shoulder := chest * (_shoulder_of(side) - _chest_rest)
 	pole.hold = _go(pole.hold, 1.0, sense.delta / 0.12) if pole.stuck else 0.0
@@ -739,8 +752,9 @@ func _reach_for(sense: ClimberSense, pole: Pole, chest: Transform3D, side: int, 
 	var turned := before.angle_to(way)
 	if turned > POLE_TURNS * sense.delta and not _at_once:
 		way = before.slerp(way, POLE_TURNS * sense.delta / turned).normalized()
-	pole.fist.at = fist
+	pole.fist.at = fist - snow
 	pole.way.at = way
+	return fist
 
 
 ## How far a fist gets from the shoulder that way: behind the body the wrist, bent
@@ -819,7 +833,7 @@ func _hand_wish(sense: ClimberSense, chest: Transform3D, side: int) -> Vector3:
 		at = at.lerp(Vector3(s * 0.045, 0.03, -0.47), _tuck)
 	if _climb > 0.0:
 		var swing := _step_of(1 - side, _stride_length(sense)).x
-		at = at.lerp(Vector3(s * 0.27, -0.24, -0.26 + swing * 0.8), _climb)
+		at = at.lerp(Vector3(s * (0.27 + HANDS_OUT * _splay()), -0.24, -0.26 + swing * 0.8), _climb)
 	var place := chest.origin + level * at
 	place.y = maxf(place.y, sense.ground_at(place) + 0.34)
 	return place
@@ -935,6 +949,7 @@ func _push_along(sense: ClimberSense, aside: float, began: bool) -> void:
 			if not pole.stuck:
 				# It would have gone on like this
 				pole.spot.z -= sense.local_velocity.z * sense.delta
+				pole.spot.y = sense.ground_at(pole.spot) - POLE_STUCK
 			behind += (sense.to_model(pole.in_world).z if pole.stuck else pole.spot.z) * 0.5
 		var length := _between(PUSH_LENGTH)
 		_push = maxf((behind - _went_in) / length, _push + 0.8 * sense.delta)
@@ -1043,7 +1058,7 @@ func _swing_or_push(sense: ClimberSense, side: int, aside: float) -> void:
 ## the snow while that one does
 func _climbing_spot(sense: ClimberSense, side: int) -> Vector3:
 	var stepped := _step_of(1 - side, _stride_length(sense))
-	var spot := Vector3(ClimberPose.SIDE[side] * 0.40, 0.0, stepped.x + 0.10)
+	var spot := Vector3(ClimberPose.SIDE[side] * (0.40 + POLES_OUT * _splay()), 0.0, stepped.x + 0.10)
 	spot.y = sense.ground_at(spot) - POLE_STUCK + stepped.y * 2.0
 	return spot
 
