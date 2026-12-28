@@ -204,21 +204,18 @@ func _check_turning(run: Object) -> void:
 func _check_drone(run: Object) -> void:
 	var drones: Node = _locator.get_service("DroneService") as Node
 	await _set_off("skiing", run)
-	# Its motors and the wind shake it, by the time that passed, but not further in
-	# one picture when there are few of them
+	# Its view comes round to the climber in the same time, however many pictures
+	# that makes
 	var eye: Camera3D = drones.drone.drone_camera
-	var shares: Array[float] = []
-	for wait: float in [1.0 / 120.0, 1.0 / 60.0, 1.0 / 20.0]:
-		var was := eye.rotation.x
-		eye.shake_time = 0.0
-		eye._update_shake(wait)
-		shares.append((eye.rotation.x - was) / eye.shake_offset.x)
-	_expect(absf(shares[0] - 0.5) < 0.02 and absf(shares[1] - 1.0) < 0.02 and absf(shares[2] - 1.0) < 0.02,
-		"few pictures do not make the drone's camera jerk more (%.2f, %.2f, %.2f)" % [shares[0], shares[1], shares[2]])
-	# From here on it is not what is looked at
-	eye.base_shake = 0.0
-	eye.movement_shake_multiplier = 0.0
-	eye.wind_shake_multiplier = 0.0
+	var ends: Array[Vector3] = []
+	for pictures: int in [120, 60, 15]:
+		eye.look_at_position(_player.global_position + Vector3.UP.cross(_player.global_position - eye.global_position) * 0.4)
+		for i in range(pictures):
+			eye._update_view(1.0 / float(pictures))
+		ends.append(-eye.global_transform.basis.z)
+	var asked := rad_to_deg(ends[0].angle_to(_player.global_position - eye.global_position))
+	var apart := rad_to_deg(maxf(ends[0].angle_to(ends[1]), ends[0].angle_to(ends[2])))
+	_expect(asked < 20.0 and apart < 0.5, "the drone's view turns as fast in few pictures as in many (%.2f degrees apart, %.0f still to go)" % [apart, asked])
 	drones.show_drone_view()
 	drones.drone.reposition_to_subject()
 	await _seconds(1.5)

@@ -11,6 +11,8 @@ extends SceneTree
 ## hand like in a replay (tests/climber_studio.gd draws the same).
 
 const TICK := 1.0 / 60.0
+## Lengths of frames in 240ths of a second: 60 a second, 144, 240, and uneven ones
+const FRAMES := [[4.0], [1.0], [5.0, 3.0, 9.0, 4.0, 2.0, 6.0]]
 
 var _failures := 0
 var _enums: Dictionary
@@ -70,6 +72,8 @@ func _run() -> void:
 	_check_into_the_debris()
 	_check_crampons()
 	_check_skis()
+	_check_poling()
+	_check_stepping_uphill()
 	_check_roll_over()
 	_check_anchor()
 	_check_rope_from_afar()
@@ -782,6 +786,141 @@ func _check_skis() -> void:
 	_step(_activity("ON_FOOT"), 0.0, Vector3.ZERO)
 	_expect(not _is_shown(&"left_ski") and not _is_shown(&"pack_ski_left"), "broken skis are gone")
 	_expect((_model.get("_figure_parts") as Array).has(&"boots_ski"), "the ski boots stay on")
+
+
+## Poling along the flat over uneven snow, up to speed and at any other, through
+## turns, with the key tapped and where the slope gets too steep for it: the arms
+## swing as arms do, at any frame rate. The same for the foot beside the board.
+func _check_poling() -> void:
+	for footwear: String in ["SKIS", "SNOWBOARD"]:
+		for ride: String in ["held", "tapped", "turning", "rolling"]:
+			var worst := {"hand": 0.0, "arm": 0.0, "spell": INF}
+			for frames: Array in FRAMES:
+				var one := _ride(ride, footwear, 0.0, frames)
+				worst.hand = maxf(worst.hand, one.hand)
+				worst.arm = maxf(worst.arm, one.arm)
+				worst.spell = minf(worst.spell, one.spell)
+			var name_of_it := "%s, W %s" % [footwear.to_lower(), ride]
+			_expect(worst.hand < 9.0, "%s: no hand flies about (%.1f m/s against the body at most)" % [name_of_it, worst.hand])
+			_expect(worst.arm < 0.9, "%s: no arm turns over (%.2f rad in a frame at most)" % [name_of_it, worst.arm])
+			_expect(worst.spell > 0.45, "%s: what is begun goes on for a while (%.2f s at least)" % [name_of_it, worst.spell])
+	# Physics lets the climber hop a little on the spot, for a tick: the feet stay on
+	# the snow, and the hands with them
+	var hands := 0.0
+	for frames: Array in FRAMES:
+		hands = maxf(hands, _ride("hopping", "SKIS", 0.0, frames).hand)
+	_expect(hands < 4.5, "skis, hopping on the spot: the hands do not answer it (%.1f m/s against the body at most)" % hands)
+
+
+## Straight up, slowly, on any slope there is to go up
+func _check_stepping_uphill() -> void:
+	for footwear: String in ["SKIS", "SNOWBOARD"]:
+		for slope: float in [12.0, 25.0, 40.0]:
+			var worst := {"hand": 0.0, "arm": 0.0, "clear": INF}
+			for frames: Array in FRAMES:
+				var one := _ride("uphill", footwear, slope, frames)
+				worst.hand = maxf(worst.hand, one.hand)
+				worst.arm = maxf(worst.arm, one.arm)
+				worst.clear = minf(worst.clear, one.clear)
+			var name_of_it := "%s, %d degrees up" % [footwear.to_lower(), slope]
+			_expect(worst.hand < 3.0, "%s: the hands go with the steps (%.1f m/s against the body at most)" % [name_of_it, worst.hand])
+			_expect(worst.arm < 0.5, "%s: no arm turns over (%.2f rad in a frame at most)" % [name_of_it, worst.arm])
+			if footwear == "SKIS":
+				_expect(worst.clear > 0.08, "%s: the poles go past the legs (%.0f mm from the middle of one at least)" % [name_of_it, worst.clear * 1000.0])
+
+
+## Ten seconds on uneven snow, in frames of these lengths (in 240ths of a second).
+## The worst there was: how fast a hand went against the body (m/s), how far an
+## upper arm or forearm turned in a frame (radians), how soon poling was ended when
+## it had begun, or begun again (s), and how near the shaft of a pole came to the
+## middle of a leg (m).
+func _ride(ride: String, footwear: String, slope: float, frames: Array) -> Dictionary:
+	var source := GDScript.new()
+	source.source_code = "extends \"res://src/systems/terrain/terrain_service.gd\"\n" \
+			+ "var fall := 0.0\n" \
+			+ "var rolls := 0.0\n" \
+			+ "func has_terrain_at(_at: Vector3) -> bool: return true\n" \
+			+ "func get_height_at(at: Vector3) -> float:\n" \
+			+ "\treturn fall * at.z + 0.05 * sin(0.9 * at.z) + 0.02 * sin(2.9 * at.z + 1.7 * at.x) + rolls * sin(0.6 * at.z)\n"
+	source.reload()
+	var terrain: Node = source.new()
+	terrain.set("fall", tan(deg_to_rad(slope)))
+	terrain.set("rolls", 0.4 if ride == "rolling" else 0.0)
+	_player.set("gear_state", _gear_script.call("create_ski_loadout"))
+	_stand_on(slope, footwear)
+	_player.set("terrain_service", terrain)
+	var activity := _activity("SKI" if footwear == "SKIS" else "BOARD")
+	var fastest := 4.0 if footwear == "SKIS" else 1.5
+	var held: int = _sense_script.get_script_constant_map()["TUCKED"]
+	var skeleton: Skeleton3D = _model.get("skeleton")
+	var bones: Array[int] = []
+	for bone: StringName in [&"LeftUpperArm", &"RightUpperArm", &"LeftLowerArm", &"RightLowerArm"]:
+		bones.append(skeleton.find_bone(bone))
+	var worst := {"hand": 0.0, "arm": 0.0, "spell": INF, "clear": INF}
+	var hands: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+	var arms: Array[Quaternion] = []
+	arms.resize(bones.size())
+	var poled := false
+	var since := -INF
+	var yaw := PI if ride == "uphill" else 0.0
+	var clock := 0.0
+	var frame := 0
+	while clock < 10.0:
+		var delta: float = frames[frame % frames.size()] / 240.0
+		frame += 1
+		clock += delta
+		var speed := minf(clock * 1.6, fastest) + (0.35 * sin(2.3 * clock) if clock > 3.0 else 0.0)
+		var flags := held
+		var hop := 0.0
+		match ride:
+			"tapped":
+				speed = 0.25 + 0.25 * sin(5.0 * clock)
+				flags = held if fmod(clock, 0.6) < 0.3 else 0
+			"turning":
+				yaw = 0.7 * sin(1.3 * clock)
+			"uphill":
+				speed = 0.3 + 0.1 * sin(2.3 * clock)
+			"hopping":
+				speed = 0.05
+				hop = 0.05 * maxf(1.0 - absf(fmod(clock, 0.7) - 0.1) * 60.0, 0.0)
+		var velocity := Vector3.FORWARD.rotated(Vector3.UP, yaw) * maxf(speed, 0.0)
+		_player.rotation.y = yaw
+		_player.global_position.y = terrain.call("get_height_at", _player.global_position + velocity * delta) + hop
+		_step(activity, 0.0, velocity, delta, flags)
+		var poles: bool = (_animation.get("_activity") as Object).get("_poling") > 0.5
+		if poles != poled:
+			worst.spell = minf(worst.spell, clock - since)
+			since = clock
+		poled = poles
+		var hips: Vector3 = _rig.call("joint", &"Hips")
+		if clock > 1.0:
+			for side in 2:
+				var fist: Transform3D = _rig.call("fist", side)
+				worst.hand = maxf(worst.hand, (fist.origin - hips).distance_to(hands[side]) / delta)
+				worst.clear = minf(worst.clear, _from_the_legs(fist.origin, fist.origin + fist.basis.z * 1.2))
+			for i in bones.size():
+				var now := skeleton.get_bone_global_pose(bones[i]).basis.get_rotation_quaternion()
+				worst.arm = maxf(worst.arm, now.angle_to(arms[i]))
+		for side in 2:
+			hands[side] = (_rig.call("fist", side) as Transform3D).origin - hips
+		for i in bones.size():
+			arms[i] = skeleton.get_bone_global_pose(bones[i]).basis.get_rotation_quaternion()
+	_player.set("terrain_service", null)
+	terrain.free()
+	return worst
+
+
+## How near this shaft is to the middle of a thigh or shin (m)
+func _from_the_legs(from: Vector3, to: Vector3) -> float:
+	var nearest := INF
+	for side: String in ["Left", "Right"]:
+		var joints: Array[Vector3] = []
+		for bone: String in ["UpperLeg", "LowerLeg", "Foot"]:
+			joints.append(_rig.call("joint", StringName(side + bone)))
+		for i in 2:
+			var pair := Geometry3D.get_closest_points_between_segments(from, to, joints[i], joints[i + 1])
+			nearest = minf(nearest, pair[0].distance_to(pair[1]))
+	return nearest
 
 
 ## Rolling onto the axe and lying on it, no foot is anywhere else all at once

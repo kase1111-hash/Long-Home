@@ -653,5 +653,9 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	# Close on escape or map button
 	if event.is_action_pressed("ui_cancel") or event.is_action_pressed("open_map"):
+		# B folds the map; it does not change what is on the climber's feet too
+		var player := ServiceLocator.get_service("PlayerController") as PlayerController
+		if player != null and player.input_handler != null:
+			player.input_handler.pass_over_presses()
 		close_map()
 		get_viewport().set_input_as_handled()

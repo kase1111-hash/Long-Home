@@ -33,6 +33,9 @@ signal quit_pressed()
 ## Whether there is a run set aside to continue (SaveManager's suspended run)
 var has_save: bool = false
 
+## The fade under way, in or out
+var _fade: Tween
+
 # =============================================================================
 # LIFECYCLE
 # =============================================================================
@@ -74,8 +77,8 @@ func _apply_theme() -> void:
 
 func _fade_in() -> void:
 	modulate.a = 0.0
-	var tween := create_tween()
-	tween.tween_property(self, "modulate:a", 1.0, 1.5).set_ease(Tween.EASE_OUT)
+	_fade = create_tween()
+	_fade.tween_property(self, "modulate:a", 1.0, 1.5).set_ease(Tween.EASE_OUT)
 
 
 # =============================================================================
@@ -167,6 +170,10 @@ func _play_button_sound() -> void:
 
 ## Show the menu with optional fade
 func show_menu(fade: bool = true) -> void:
+	# It may still be fading out (straight back from the mountains), and the end
+	# of that fade would hide it
+	if _fade != null:
+		_fade.kill()
 	visible = true
 	refresh()
 	if fade:
@@ -177,9 +184,12 @@ func show_menu(fade: bool = true) -> void:
 
 ## Hide the menu with optional fade
 func hide_menu(fade: bool = true) -> void:
+	UIFocus.leave(self)
+	if _fade != null:
+		_fade.kill()
 	if fade:
-		var tween := create_tween()
-		tween.tween_property(self, "modulate:a", 0.0, 0.5)
-		tween.tween_callback(func(): visible = false)
+		_fade = create_tween()
+		_fade.tween_property(self, "modulate:a", 0.0, 0.5)
+		_fade.tween_callback(func(): visible = false)
 	else:
 		visible = false

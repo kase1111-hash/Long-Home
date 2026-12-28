@@ -243,17 +243,24 @@ static func _segment(along: Vector3, joint_side: Vector3) -> Quaternion:
 	return Basis(y.cross(z), y, z).get_rotation_quaternion()
 
 
-## Where the elbow or knee is, for a limb from `root` that ends at `tip`
-static func _bend(root: Vector3, tip: Vector3, upper: float, lower: float, toward: Vector3) -> Vector3:
-	var line := tip - root
-	var length := maxf(line.length(), 1e-4)
-	var along := line / length
+## The side of the line from `root` to `tip` on which a limb's elbow or knee is:
+## toward `toward`, square to the line. A limb's two segments are turned by this
+## one: an upper arm that comes to point just along `toward` has no side of its own
+## there, and would roll over as it passes.
+static func _joint_side(root: Vector3, tip: Vector3, toward: Vector3) -> Vector3:
+	var along := (tip - root).normalized()
 	var side := toward - along * toward.dot(along)
 	if side.length_squared() < 1e-6:
 		side = Vector3.UP - along * along.y
-	side = side.normalized()
+	return side.normalized()
+
+
+## Where the elbow or knee is, for a limb from `root` that ends at `tip`
+static func _bend(root: Vector3, tip: Vector3, upper: float, lower: float, side: Vector3) -> Vector3:
+	var line := tip - root
+	var length := maxf(line.length(), 1e-4)
 	var a := clampf((upper * upper + length * length - lower * lower) / (2.0 * upper * length), -1.0, 1.0)
-	return root + along * (upper * a) + side * (upper * sqrt(1.0 - a * a))
+	return root + line / length * (upper * a) + side * (upper * sqrt(1.0 - a * a))
 
 
 ## The end of a limb, no further away than it can reach nor closer than it folds
@@ -278,6 +285,7 @@ func _solve_leg(side: int, foot: ClimberPose.Foot) -> void:
 	if toward == Vector3.ZERO:
 		# Over the toes, and never out behind them when the foot points down
 		toward = foot.turn * Vector3(0.10 * ClimberPose.SIDE[side], 0.35, -1.0) + _turn[HIPS] * Vector3(0.0, 0.0, -0.8)
+	toward = _joint_side(_at[thigh], ankle, toward)
 	var knee := _bend(_at[thigh], ankle, _upper_leg, _lower_leg, toward)
 	_turn[thigh] = _segment(knee - _at[thigh], toward) * _thigh_rest[side].inverse()
 	_at[shin] = knee
@@ -317,6 +325,7 @@ func _solve_arm(side: int, hand: ClimberPose.Hand, shrug: float) -> void:
 	_at[arm] = _at[collar] + _turn[collar] * (_rest_at[arm] - _rest_at[collar])
 
 	wrist = _within_reach(_at[arm], wrist, _upper_arm, _lower_arm)
+	elbow_side = _joint_side(_at[arm], wrist, elbow_side)
 	var elbow := _bend(_at[arm], wrist, _upper_arm, _lower_arm, elbow_side)
 	_turn[arm] = _segment(elbow - _at[arm], elbow_side) * _arm_rest[side].inverse()
 	_at[forearm] = elbow
@@ -324,11 +333,12 @@ func _solve_arm(side: int, hand: ClimberPose.Hand, shrug: float) -> void:
 	_at[wrist_bone] = wrist
 	_turn[wrist_bone] = hand_turn * _hang_from_rest[side]
 
-	# Half of the hand's twist is in the forearm
+	# Half of the hand's twist is in the forearm. Right round there are two ways to
+	# it, so toward there it stays out of it
 	var along := (wrist - elbow).normalized()
 	var between := _turn[wrist_bone] * forearm_turn.inverse()
-	var twist := 2.0 * atan2(Vector3(between.x, between.y, between.z).dot(along), between.w)
-	_turn[forearm] = Quaternion(along, wrapf(twist, -PI, PI) * 0.5) * forearm_turn
+	var twist := wrapf(2.0 * atan2(Vector3(between.x, between.y, between.z).dot(along), between.w), -PI, PI)
+	_turn[forearm] = Quaternion(along, twist * 0.5 * (1.0 - smoothstep(2.4, PI, absf(twist)))) * forearm_turn
 
 	# Fingers close toward the palm, about the thumb's direction
 	var fingers := _of(side, FINGERS)

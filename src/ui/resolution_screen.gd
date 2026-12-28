@@ -107,6 +107,7 @@ func show_resolution(context: RunContext, result: GameEnums.ResolutionType) -> v
 
 ## Hide the resolution screen
 func hide_resolution() -> void:
+	UIFocus.leave(self)
 	var tween := create_tween()
 	tween.tween_property(self, "modulate:a", 0.0, 0.5)
 	tween.tween_callback(func(): visible = false)

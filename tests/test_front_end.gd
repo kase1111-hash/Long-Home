@@ -1356,7 +1356,7 @@ func _test_drone() -> void:
 	player.velocity = Vector3.ZERO
 	await _seconds(1.5)
 
-	# A storm throws it about but does not take it away
+	# A storm does not take it away
 	weather._set_wind_strength(int(winds["SEVERE"]))
 	await _seconds(8.0)
 	apart = drone.global_position.distance_to(player.global_position)

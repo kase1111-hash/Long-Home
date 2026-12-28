@@ -73,6 +73,8 @@ func _build_ui() -> void:
 
 	var scroll := ScrollContainer.new()
 	scroll.set_anchors_preset(Control.PRESET_FULL_RECT)
+	# With keys or a gamepad, the list follows the control being changed
+	scroll.follow_focus = true
 	panel.add_child(scroll)
 
 	var margin := MarginContainer.new()
@@ -230,6 +232,7 @@ func _create_camera_section(parent: Control) -> void:
 	human_error_slider.step = 0.1
 	human_error_slider.value = 0.5
 	human_error_slider.custom_minimum_size.x = 150
+	UIFocus.outline(human_error_slider)
 	human_error_slider.value_changed.connect(func(_v): _save_settings())
 	error_row.add_child(human_error_slider)
 
@@ -473,12 +476,23 @@ func _on_streamer_mode_toggled(enabled: bool) -> void:
 
 
 # =============================================================================
+# INPUT
+# =============================================================================
+
+func _unhandled_input(event: InputEvent) -> void:
+	if is_visible_in_tree() and UIFocus.is_back(event):
+		close_requested.emit()
+		get_viewport().set_input_as_handled()
+
+
+# =============================================================================
 # PUBLIC API
 # =============================================================================
 
 func show_settings() -> void:
 	visible = true
 	_load_settings()
+	UIFocus.take(connect_button)
 
 
 func hide_settings() -> void:

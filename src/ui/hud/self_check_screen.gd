@@ -144,7 +144,6 @@ func _build_ui() -> void:
 
 	# Close button
 	close_button = Button.new()
-	close_button.text = "Close [ESC]"
 	close_button.custom_minimum_size = Vector2(150, 40)
 	close_button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	close_button.pressed.connect(_on_close_pressed)
@@ -253,6 +252,8 @@ func _process(delta: float) -> void:
 
 func show_check() -> void:
 	visible = true
+	close_button.text = ControlsMap.fill("Close [{back}]")
+	UIFocus.take(close_button)
 
 	# Get current body state
 	var run := GameStateManager.get_current_run()
@@ -641,6 +642,6 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not visible:
 		return
 
-	if event.is_action_pressed("ui_cancel"):
+	if UIFocus.is_back(event):
 		close_requested.emit()
 		get_viewport().set_input_as_handled()

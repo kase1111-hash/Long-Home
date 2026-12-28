@@ -56,10 +56,53 @@ const PLATE := 0.012
 const BINDING_TURN: Array[float] = [-1.31, -1.78]
 
 ## Metres that one push of the poles, one double step uphill, and one push of the
-## foot beside the board carry the climber
-const PUSH_LENGTH := 1.25
-const STRIDE_LENGTH := 0.56
-const SKATE_LENGTH := 1.25
+## foot beside the board carry the climber: slowly, and briskly
+const PUSH_LENGTH: Array[float] = [0.62, 0.92]
+const STRIDE_LENGTH: Array[float] = [0.54, 1.05]
+const SKATE_LENGTH: Array[float] = [0.5, 1.5]
+
+## The hands in a push with both poles, slowly and briskly: how high over the
+## snow they go in, how far ahead of the feet, and how much lower they come out
+const PUSH_HEIGHT: Array[float] = [1.02, 1.08]
+const PUSH_AHEAD: Array[float] = [0.42, 0.46]
+const PUSH_DROP: Array[float] = [0.25, 0.27]
+## Half the distance between them, in front and behind, and how much further out
+## than its hand a pole goes in
+const PUSH_HALF_WIDTH: Array[float] = [0.235, 0.29]
+const PUSH_POLE_OUT := 0.07
+## How far down a pole goes at the most: it always leans back a little
+const STEEPEST := 1.15
+## Seconds for the way back to the front, and for a pole to go in for a turn
+const PUSH_BACK := 0.76
+const TURN_PLANT := 0.24
+
+## The fastest there is still something to push at (m/s), with poles and beside a
+## board, and the steepest slope along the skis that is poled on (radians)
+const POLES_UP_TO := 4.4
+const SKATES_UP_TO := 1.8
+const FLAT_UP_TO := 0.16
+## Stepping uphill begins below this speed, on this slope
+const STEPS_UP_TO := 1.3
+const UPHILL_FROM := 0.10
+## Whatever has begun goes on until one of these is past by this share, and for
+## this many seconds at least; and for so many when the key is let go
+const GIVE := 0.3
+const LASTS := 0.5
+const LINGERS := 0.4
+
+## How much further out the hands and the points of the poles go for every radian
+## that the skis are turned out: round the knees, which go out with them
+const HANDS_OUT := 0.7
+const POLES_OUT := 1.2
+
+## From the middle of the shoulder joint to a fist that is as far as it goes
+const ARM_REACH := 0.60
+## A hand that is wanted somewhere else faster than this against the body (m/s)
+## goes on from where it is, and this is how quickly (1/s) it is back on its way
+const HAND_FASTEST := 5.0
+const HAND_CATCHES_UP := 13.0
+## A pole turns no faster than this in the hand (radians a second)
+const POLE_TURNS := 12.0
 
 
 # =============================================================================
@@ -67,7 +110,8 @@ const SKATE_LENGTH := 1.25
 # =============================================================================
 
 ## A value that follows another like something with weight: slow to start, and a
-## little too far at the end
+## little too far at the end. Solved exactly: it comes to the same however long
+## the frames are, and cannot get away.
 class Spring:
 	extends RefCounted
 	var value := 0.0
@@ -77,12 +121,67 @@ class Spring:
 		value = at
 		rate = 0.0
 
+	## `damping` below 1
 	func follow(target: float, delta: float, quickness: float, damping := 0.85) -> void:
-		var parts := mini(ceili(delta / 0.017), 10)
-		for i in parts:
-			var part := delta / parts
-			rate += ((target - value) * quickness * quickness - rate * 2.0 * damping * quickness) * part
-			value += rate * part
+		var fades := damping * quickness
+		var turns := quickness * sqrt(1.0 - damping * damping)
+		var off := value - target
+		var side := (rate + off * fades) / turns
+		var c := cos(turns * delta)
+		var s := sin(turns * delta)
+		var left := exp(-fades * delta)
+		value = target + (off * c + side * s) * left
+		rate = ((side * turns - off * fades) * c - (off * turns + side * fades) * s) * left
+
+
+## A place, or a direction, that goes where it is wanted. When that is somewhere
+## else all at once, it goes on from where it is, as fast as it goes, and what is
+## left of the way there fades.
+class Follower:
+	extends RefCounted
+	## Faster than this against the body (m/s) is a jump
+	var _fastest := 0.0
+	var at := Vector3.ZERO
+	var _rate := Vector3.ZERO
+	var _wish := Vector3.ZERO
+	var _wish_rate := Vector3.ZERO
+	var _off_rate := Vector3.ZERO
+	## The wish is a new one: how fast it moves shows only in the next frame
+	var _anew := false
+
+	func _init(fastest: float) -> void:
+		_fastest = fastest
+
+	func put(there: Vector3) -> void:
+		at = there
+		_wish = there
+		_rate = Vector3.ZERO
+		_wish_rate = Vector3.ZERO
+		_off_rate = Vector3.ZERO
+		_anew = false
+
+	func go(wish: Vector3, delta: float, anew: bool) -> void:
+		if delta <= 0.0:
+			return
+		var off := at - _wish
+		var rate := (wish - _wish) / delta
+		if anew or (rate - _wish_rate).length() > _fastest and not (_anew and rate.length() < 2.0 * _fastest):
+			off = at - wish
+			_off_rate = _rate
+			_wish_rate = Vector3.ZERO
+			_anew = true
+		else:
+			if _anew:
+				_off_rate -= rate
+				_anew = false
+			_wish_rate = rate
+		_wish = wish
+		var left := exp(-HAND_CATCHES_UP * delta)
+		var gathered := _off_rate + off * HAND_CATCHES_UP
+		off = (off + gathered * delta) * left
+		_off_rate = gathered * left - off * HAND_CATCHES_UP
+		_rate = ((wish + off - at) / delta).limit_length(_fastest)
+		at = wish + off
 
 
 ## A ski pole. `reach` 0: trailing from the hand; 1: its tip is at a spot on the
@@ -91,10 +190,19 @@ class Pole:
 	extends RefCounted
 	var reach := 0.0
 	var stuck := false
+	## 0-1: how firmly that spot has the hand
+	var hold := 0.0
 	var in_world := Vector3.ZERO
 	var spot := Vector3.ZERO
+	## Where the hand is wanted, and the pole from it
+	var wish := Vector3.ZERO
+	var wish_way := Vector3.DOWN
 	## Planted for a turn: seconds since the swing began, or -1
 	var turn_time := -1.0
+	## Where the hand is (over the snow under the feet), and which way the pole
+	## points from it
+	var fist := Follower.new(HAND_FASTEST)
+	var way := Follower.new(2.0 * HAND_FASTEST / POLE)
 
 
 # =============================================================================
@@ -130,11 +238,22 @@ var _busy := 0.0
 var _skid := 0.0
 var _brake := 0.0
 var _air := 0.0
-## 0-1: what is being done
+## What W is good for just now, for how long it has been that, and since when
+## nobody holds it
+enum Work { NONE, POLING, UPHILL, TUCK }
+var _work := Work.NONE
+var _work_time := 0.0
+var _let_go_for := 0.0
+## The slope along the skis (radians) without the bumps in it: what is done does
+## not change with every one of them
+var _grade := 0.0
+## 0-1: how far the body is into it
 var _still := 0.0
 var _tuck := 0.0
 var _poling := 0.0
 var _climb := 0.0
+var _polings := Spring.new()
+var _climbing := Spring.new()
 
 ## Metres gone, for the shaking of the snow
 var _gone := 0.0
@@ -144,6 +263,12 @@ var _stride_before := 0.0
 ## Pushing along with both poles: how far through the push, and back again
 var _push := 0.0
 var _pushing := false
+## The push that is on, or the last: 0 slow, 1 brisk; where its poles went in (z)
+## and how far the back was folded when they came out
+var _brisk := 0.0
+var _went_in := 0.0
+var _pushes := false
+var _folded := 0.0
 ## Treading the skis round on the spot
 var _tread := 0.0
 var _turn_side := 0.0
@@ -184,6 +309,9 @@ func enter(sense: ClimberSense, _shown: ClimberPose) -> void:
 		_at_once = true
 		_push = 0.0
 		_pushing = false
+		_pushes = false
+		_folded = 0.0
+		_work = Work.NONE
 		_turn_side = 0.0
 		for pole in _poles:
 			pole.reach = 0.0
@@ -263,14 +391,11 @@ func _read_ride(sense: ClimberSense, on_board: bool) -> void:
 	_air = _near(_air, ramp(0.25, 0.6, sense.height), delta, 9.0)
 	_gone += sense.speed * delta
 
-	# W does three things: a tuck, poling along the flat, stepping uphill
-	# (and the last gets nowhere when it is too steep: then they stand)
-	var stuck := sense.speed < 0.08 and _along > 0.14
-	var uphill := tucked and not stuck and sense.speed < 1.4 and _along > 0.09
-	var flat := tucked and not uphill and sense.speed < 4.5 and absf(_along) < 0.14
-	_climb = _near(_climb, 1.0 if uphill else 0.0, delta, 6.0)
-	_poling = _near(_poling, 1.0 if flat else 0.0, delta, 6.0)
-	_tuck = _near(_tuck, ramp(4.5, 10.0, sense.speed) if tucked and not flat and not uphill else 0.0, delta, 4.0)
+	_choose_work(sense, tucked, on_board)
+	_climb = _turn_to(_climbing, _work == Work.UPHILL, delta, 11.0)
+	_poling = _turn_to(_polings, _work == Work.POLING, delta, 11.0)
+	_tuck = _near(_tuck, ramp(4.5, 10.0, sense.speed) if _work == Work.TUCK else 0.0, delta, 4.0)
+	var stuck := _cannot_go_up(sense)
 	var standing := sense.speed < 0.35 and absf(sense.turning) < 0.3 and (stuck or not tucked)
 	_still = _near(_still, 1.0 if standing else 0.0, delta, 3.0 if standing else 8.0)
 
@@ -279,6 +404,43 @@ func _read_ride(sense: ClimberSense, on_board: bool) -> void:
 
 	_read_lean(sense, ahead, aside, on_board)
 	_read_course(sense)
+
+
+## W does three things: a tuck, poling along the flat (or skating beside a board),
+## stepping uphill. Speed, slope and thumb go to and fro over the borders between
+## them, so what has begun has the better claim.
+func _choose_work(sense: ClimberSense, held: bool, on_board: bool) -> void:
+	_grade = _near(_grade, _along, sense.delta, 4.0)
+	_let_go_for = 0.0 if held else _let_go_for + sense.delta
+	_work_time += sense.delta
+	# Nobody finishes a push with an edge in the snow, in the air or on their back
+	var broken_off := sense.activity == ClimberSense.Activity.CRASHED or sense.is_set(ClimberSense.BRAKING) or _air > 0.5
+	var next := Work.NONE
+	if not broken_off and (held or (_work != Work.NONE and _let_go_for < LINGERS)):
+		next = _best_work(sense, on_board)
+	if next == _work:
+		return
+	if _work != Work.NONE and not broken_off and not _at_once and (_pushing or (_work_time < LASTS and held)):
+		return
+	_work = next
+	_work_time = 0.0
+
+
+func _best_work(sense: ClimberSense, on_board: bool) -> Work:
+	if _cannot_go_up(sense):
+		return Work.NONE
+	var claim := 1.0 + GIVE if _work == Work.UPHILL else 1.0
+	if _grade * claim > UPHILL_FROM and sense.speed < STEPS_UP_TO * claim:
+		return Work.UPHILL
+	claim = 1.0 + GIVE if _work == Work.POLING else 1.0
+	if absf(_grade) < FLAT_UP_TO * claim and sense.speed < (SKATES_UP_TO if on_board else POLES_UP_TO) * claim:
+		return Work.POLING
+	return Work.TUCK
+
+
+## It gets nowhere when it is too steep: then they stand
+func _cannot_go_up(sense: ClimberSense) -> bool:
+	return _along > 0.14 and sense.speed < (0.05 if _work == Work.UPHILL else 0.12)
 
 
 ## The way the snow pushes the climber sideways, and the lean that answers it
@@ -352,11 +514,27 @@ func _ski(sense: ClimberSense, out: ClimberPose) -> void:
 
 ## Steps uphill go with the way, treading round with the turn
 func _time_steps(sense: ClimberSense) -> void:
-	_step_on(sense, STRIDE_LENGTH)
+	_step_on(sense, _stride_length(sense))
 	if _climb > 0.5:
 		_hear_step(ClimberPose.LEFT, 0.0)
 		_hear_step(ClimberPose.RIGHT, 0.5)
 	_tread = fposmod(_tread + minf(absf(sense.turning) * 1.6, 2.4) * 0.5 * sense.delta, 1.0)
+
+
+## 0-1: a slope that is climbed with short steps, leaning into it (17 to 37 degrees)
+func _steeply() -> float:
+	return ramp(0.3, 0.65, _grade)
+
+
+## How far each ski is turned out (radians). They part to a V going straight up, or
+## they would slip back: the wider the steeper it is.
+func _splay() -> float:
+	return _climb * (0.24 * ramp(0.09, 0.30, _along) + 0.14 * _steeply())
+
+
+## Longer steps when there is speed to keep, shorter ones where it is steep
+func _stride_length(sense: ClimberSense) -> float:
+	return lerpf(STRIDE_LENGTH[0], STRIDE_LENGTH[1], ramp(0.4, 1.4, sense.speed)) * lerpf(1.0, 0.8, _steeply())
 
 
 ## The double steps go with the way
@@ -375,8 +553,8 @@ func _hear_step(side: int, down_at: float) -> void:
 ## Both skis on the snow, on their edges, side by side or in a V
 func _lay_skis(sense: ClimberSense, out: ClimberPose) -> void:
 	var half := lerpf(HALF_STANCE, HALF_STANCE_FAST, _glide) + 0.02 * ramp(0.3, 0.6, sense.slope) + 0.02 * sense.unsteady
-	# The skis part to a V going straight up, or they would slip back
-	var splay := 0.24 * _climb * ramp(0.09, 0.30, _along)
+	# (with the legs apart in a V, so that the tails do not cross)
+	var splay := _splay()
 	half = lerpf(half, 0.14 + splay * 0.55, _climb)
 	# The uphill ski, and the one on the inside of a turn, is a little ahead
 	var lead := clampf(0.16 * _across - 0.13 * _lean.value, -0.09, 0.09)
@@ -385,7 +563,7 @@ func _lay_skis(sense: ClimberSense, out: ClimberPose) -> void:
 	for side in 2:
 		var s := ClimberPose.SIDE[side]
 		var foot := out.feet[side]
-		var stepped := _step_of(side)
+		var stepped := _step_of(side, _stride_length(sense))
 		var at := Vector3(s * half * cos(_across), 0.0, -s * lead + stepped.x * _climb + _slide_idly(sense, side))
 		at.y = _ground(sense, at)
 		_middle += at * 0.5
@@ -411,9 +589,9 @@ func _slide_idly(sense: ClimberSense, side: int) -> float:
 
 ## One ski's place in the step uphill: ahead of the climber (x, metres, back is
 ## positive) and off the snow (y). On the snow it stays where it is.
-func _step_of(side: int) -> Vector2:
+func _step_of(side: int, length: float) -> Vector2:
 	const DOWN := 0.64
-	var reach := 0.5 * DOWN * STRIDE_LENGTH
+	var reach := 0.5 * DOWN * length
 	var phase := fposmod(_stride + 0.5 * side, 1.0)
 	if phase < DOWN:
 		return Vector2(-reach + 2.0 * reach * phase / DOWN, 0.0)
@@ -450,7 +628,7 @@ func _stand_on_skis(sense: ClimberSense, out: ClimberPose) -> void:
 	var fold := _fold(crouch)
 	var lean := _lean.value
 	# Gliding, one stands square to the snow; standing still, upright
-	var forward := _along * (0.75 * _glide if _along < 0.0 else 0.0) - 0.10 * _climb * ramp(0.05, 0.3, _along)
+	var forward := _along * (0.75 * _glide if _along < 0.0 else 0.0) - _climb * (0.10 * ramp(0.05, 0.3, _along) + 0.08 * _steeply())
 	forward -= 0.15 * _poling * (1.0 - _crunch())
 	# Tired skiers end up sitting back
 	var back := fold.x + 0.045 * sense.fatigue * _glide
@@ -514,29 +692,101 @@ func _stack(out: ClimberPose, hips: Quaternion, chest: Quaternion, head: Quatern
 ## Both hands on their poles, and the poles where they are of use
 func _hold_poles(sense: ClimberSense, out: ClimberPose) -> void:
 	var chest := _chest_place(out)
-	_push_along(sense)
+	var pushes := _work == Work.POLING
+	var before := _pushing
+	var began := pushes and not _pushes
+	var anew := pushes != _pushes
+	_pushes = pushes
+	if pushes:
+		_push_along(sense, chest.origin.x, began)
+		# (into a push the hands come with the way they are going)
+		anew = anew or (before and not _pushing)
+	else:
+		if anew:
+			_swing_back(1.0)
+			for pole in _poles:
+				pole.reach = 0.0
+		_push = _go(_push, 0.0, sense.delta / PUSH_BACK)
 	for side in 2:
 		var pole := _poles[side]
-		var wish := _hand_wish(sense, chest, side)
-		var trail := _trail(sense, side)
-		_plant(sense, side, wish)
-		var spot := sense.to_model(pole.in_world) if pole.stuck else pole.spot
-		var reach := pole.reach * pole.reach * (3.0 - 2.0 * pole.reach)
-		if _climb > 0.01:
-			spot = spot.lerp(_climbing_spot(sense, side), _climb)
-			reach = lerpf(reach, 1.0, _climb)
-		var fist := wish
-		var way := trail
-		if reach > 0.0:
-			var down := spot - wish
-			down = down.normalized() if down.length_squared() > 0.01 else Vector3.DOWN
-			# It is longer than the hand is high: it swings round by the outside
-			var halfway := sin(PI * reach)
-			fist = wish.lerp(spot - down * POLE, reach) + Vector3(0.0, 0.08 * halfway, 0.0)
-			way = (trail.lerp(down, reach) + Vector3(0.55 * ClimberPose.SIDE[side] * halfway, 0.0, 0.0)).normalized()
-		if reach < 1.0:
-			way = _over_the_snow(sense, fist, way, 0.03 - (POLE_STUCK + 0.03) * reach)
-		_put_hand(out, chest, side, fist, way)
+		var had_hold := pole.stuck
+		if pushes:
+			_swing_or_push(sense, side, chest.origin.x)
+		else:
+			_carry(sense, chest, side)
+		var fist := _reach_for(sense, pole, chest, side, anew or (had_hold and not pole.stuck))
+		_put_hand(out, chest, side, fist, pole.way.at)
+
+
+## From where the hand and its pole are to where they are wanted, as fast as an
+## arm goes and no further than it reaches: where the fist is then
+func _reach_for(sense: ClimberSense, pole: Pole, chest: Transform3D, side: int, anew: bool) -> Vector3:
+	var before := pole.way.at
+	# Counted from the snow, as the body stands on it: the climber's own place hops
+	# a little over it now and then, and the hands are not to answer that
+	var snow := Vector3(0.0, _middle.y, 0.0)
+	if _at_once:
+		pole.fist.put(pole.wish - snow)
+		pole.way.put(pole.wish_way)
+	else:
+		pole.fist.go(pole.wish - snow, sense.delta, anew)
+		pole.way.go(pole.wish_way, sense.delta, anew)
+	var fist := pole.fist.at + snow
+	var way := pole.way.at.normalized()
+	var shoulder := chest * (_shoulder_of(side) - _chest_rest)
+	pole.hold = _go(pole.hold, 1.0, sense.delta / 0.12) if pole.stuck else 0.0
+	if pole.stuck:
+		# The hand turns about the point, which stays where it is
+		var tip := sense.to_model(pole.in_world)
+		var held_way := way.lerp((tip - fist).normalized(), pole.hold).normalized()
+		var held := fist.lerp(tip - held_way * POLE, pole.hold)
+		# (unless the point never got there, or the arm would have to be longer)
+		if tip.distance_to(fist + way * POLE) > 0.3 or held.distance_to(pole.wish) > 0.16 \
+				or held.distance_to(shoulder) > _arm_reach(held - shoulder):
+			_let_go(sense, pole)
+		else:
+			fist = held
+			way = held_way
+	fist = shoulder + (fist - shoulder).limit_length(_arm_reach(fist - shoulder))
+	way = _over_the_snow(sense, fist, way, -POLE_STUCK - 0.02)
+	var turned := before.angle_to(way)
+	if turned > POLE_TURNS * sense.delta and not _at_once:
+		way = before.slerp(way, POLE_TURNS * sense.delta / turned).normalized()
+	pole.fist.at = fist - snow
+	pole.way.at = way
+	return fist
+
+
+## How far a fist gets from the shoulder that way: behind the body the wrist, bent
+## round the pole, is further away than the fist
+static func _arm_reach(from_shoulder: Vector3) -> float:
+	return ARM_REACH - 0.10 * ramp(0.0, 0.35, from_shoulder.z)
+
+
+## Poles that are of no use, or stood on, or turned round, or climbed with
+func _carry(sense: ClimberSense, chest: Transform3D, side: int) -> void:
+	var pole := _poles[side]
+	var wish := _hand_wish(sense, chest, side)
+	var trail := _trail(sense, side)
+	_plant(sense, side, wish)
+	var spot := sense.to_model(pole.in_world) if pole.stuck else pole.spot
+	var reach := pole.reach * pole.reach * (3.0 - 2.0 * pole.reach)
+	if _climb > 0.01:
+		spot = spot.lerp(_climbing_spot(sense, side), _climb)
+		reach = lerpf(reach, 1.0, _climb)
+	var fist := wish
+	var way := trail
+	if reach > 0.0:
+		var down := spot - wish
+		down = down.normalized() if down.length_squared() > 0.01 else Vector3.DOWN
+		# It is longer than the hand is high: it swings round by the outside
+		var halfway := sin(PI * reach)
+		fist = wish.lerp(spot - down * POLE, reach) + Vector3(0.0, 0.08 * halfway, 0.0)
+		way = (trail.lerp(down, reach) + Vector3(0.55 * ClimberPose.SIDE[side] * halfway, 0.0, 0.0)).normalized()
+	if reach < 1.0:
+		way = _over_the_snow(sense, fist, way, 0.03 - (POLE_STUCK + 0.03) * reach)
+	pole.wish = fist
+	pole.wish_way = way
 
 
 ## The way of a pole from the fist, raised if its tip would go through the snow
@@ -582,11 +832,9 @@ func _hand_wish(sense: ClimberSense, chest: Transform3D, side: int) -> Vector3:
 	if _tuck > 0.0:
 		at = at.lerp(Vector3(s * 0.045, 0.03, -0.47), _tuck)
 	if _climb > 0.0:
-		var swing := _step_of(1 - side).x
-		at = at.lerp(Vector3(s * 0.27, -0.24, -0.26 + swing * 0.8), _climb)
+		var swing := _step_of(1 - side, _stride_length(sense)).x
+		at = at.lerp(Vector3(s * (0.27 + HANDS_OUT * _splay()), -0.24, -0.26 + swing * 0.8), _climb)
 	var place := chest.origin + level * at
-	if _poling > 0.0:
-		place = place.lerp(_poling_hand(side), _poling)
 	place.y = maxf(place.y, sense.ground_at(place) + 0.34)
 	return place
 
@@ -608,8 +856,6 @@ func _trail(sense: ClimberSense, side: int) -> Vector3:
 ## Stick a pole in and take it out again: to stand, or to turn round it
 func _plant(sense: ClimberSense, side: int, wish: Vector3) -> void:
 	var pole := _poles[side]
-	if _poling > 0.5:
-		return
 	var s := ClimberPose.SIDE[side]
 	if pole.turn_time >= 0.0:
 		_plant_for_turn(sense, pole, s, wish)
@@ -631,20 +877,19 @@ func _plant(sense: ClimberSense, side: int, wish: Vector3) -> void:
 
 ## The inside pole, touched to the snow as the edges change
 func _plant_for_turn(sense: ClimberSense, pole: Pole, s: float, wish: Vector3) -> void:
-	const SWING := 0.17
 	pole.turn_time += sense.delta
 	if pole.stuck:
 		var off := sense.to_model(pole.in_world) - wish
 		if off.z > 0.45 or off.length() > POLE + 0.50 or pole.turn_time > 0.6:
 			_let_go(sense, pole)
-	elif pole.turn_time < SWING + 0.1 and pole.reach < 1.0:
+	elif pole.turn_time < TURN_PLANT + 0.1 and pole.reach < 1.0:
 		var ahead := Vector3(wish.x + s * 0.03, 0.0, wish.z - 0.40)
 		ahead.y = sense.ground_at(ahead) - POLE_STUCK
 		# As far off as the pole is long
 		var down := wish.y - ahead.y
 		ahead.z = wish.z - sqrt(clampf(POLE * POLE - down * down - 0.015, 0.03, 0.55))
 		pole.spot = ahead
-		pole.reach = _go(pole.reach, 1.0, sense.delta / SWING)
+		pole.reach = _go(pole.reach, 1.0, sense.delta / TURN_PLANT)
 		if pole.reach >= 1.0:
 			_stick(sense, pole)
 	else:
@@ -659,6 +904,8 @@ func _time_pole_plant(sense: ClimberSense, lean: float) -> void:
 		return
 	_turn_side = signf(lean)
 	if _at_once or _tuck > 0.3 or sense.is_set(ClimberSense.BRAKING) or _air > 0.3 or sense.speed < 2.0 or sense.speed > 17.0:
+		return
+	if _work == Work.POLING:
 		return
 	var pole := _poles[ClimberPose.LEFT if lean > 0.0 else ClimberPose.RIGHT]
 	if pole.turn_time < 0.0:
@@ -675,6 +922,9 @@ func _stick(sense: ClimberSense, pole: Pole) -> void:
 func _let_go(sense: ClimberSense, pole: Pole) -> void:
 	pole.stuck = false
 	pole.spot = sense.to_model(pole.in_world)
+	if pole.turn_time >= 0.0:
+		# Once for every turn
+		pole.turn_time = TURN_PLANT + 1.0
 
 
 # =============================================================================
@@ -682,59 +932,133 @@ func _let_go(sense: ClimberSense, pole: Pole) -> void:
 # =============================================================================
 
 ## Both poles at once: reach, fall onto them, push through to behind the hips,
-## and swing up again
-func _push_along(sense: ClimberSense) -> void:
-	if _poling < 0.5:
-		if _pushing:
-			_pushing = false
-			for pole in _poles:
-				_let_go(sense, pole)
-		_push = _go(_push, 0.0, sense.delta / 0.4)
-		return
+## and swing up again. A push is as far on as the poles in the snow are behind,
+## so that it goes with the way at any speed, and through a turn.
+func _push_along(sense: ClimberSense, aside: float, began: bool) -> void:
+	var briskly := ramp(0.4, 3.2, sense.speed)
+	if began:
+		# The hands come up from wherever they are
+		_swing_back(0.55)
+		_brisk = briskly
+		for pole in _poles:
+			pole.reach = 0.0
+			pole.turn_time = -1.0
 	if _pushing:
-		var way := maxf(-sense.local_velocity.z, 0.0) * sense.delta
-		_push = minf(_push + maxf(way / PUSH_LENGTH, sense.delta * 0.85), 1.0)
+		var behind := 0.0
+		for pole in _poles:
+			if not pole.stuck:
+				# It would have gone on like this
+				pole.spot.z -= sense.local_velocity.z * sense.delta
+				pole.spot.y = sense.ground_at(pole.spot) - POLE_STUCK
+			behind += (sense.to_model(pole.in_world).z if pole.stuck else pole.spot.z) * 0.5
+		var length := _between(PUSH_LENGTH)
+		_push = maxf((behind - _went_in) / length, _push + 0.8 * sense.delta)
+		# Against something that does not give way, the points slip
+		var slips := _went_in + _push * length - 0.10 - behind
+		for pole in _poles:
+			if slips > 0.0:
+				if pole.stuck:
+					_let_go(sense, pole)
+				pole.spot.z += slips
 		if _push >= 1.0:
-			_pushing = false
-			for pole in _poles:
-				_let_go(sense, pole)
+			_swing_back(1.0)
 		return
-	_push = _go(_push, 0.0, sense.delta / (0.62 + 0.25 * sense.fatigue))
+	_push -= sense.delta / (PUSH_BACK + 0.25 * sense.fatigue)
+	if _let_go_for > 0.0 or absf(_lean.value) > 0.32:
+		# No key, or far over in a turn: no new push, they stay up in front
+		_push = maxf(_push, 0.12)
+	if _push > 0.0:
+		return
+	_push = 0.0
+	_pushing = true
+	_brisk = briskly
+	_went_in = 0.0
 	for side in 2:
 		var pole := _poles[side]
-		pole.turn_time = -1.0
-		if _push > 0.35:
-			pole.reach = _go(pole.reach, 0.0, sense.delta / 0.22)
-			continue
-		var spot := Vector3(ClimberPose.SIDE[side] * 0.31, 0.0, -0.06)
-		spot.y = sense.ground_at(spot) - POLE_STUCK
-		pole.spot = spot
-		pole.reach = 1.0 - _push / 0.35
-		if _push <= 0.0:
-			_stick(sense, pole)
-	if _push <= 0.0:
-		_pushing = true
+		pole.wish = _push_from(side, Vector3(aside, _middle.y, _middle.z), briskly)
+		_hang_back(sense, pole, side, -POLE_STUCK)
+		_went_in += pole.spot.z * 0.5
+		_stick(sense, pole)
+
+
+## The poles come out: from here on (1 behind, 0 in front) the hands are on their
+## way to the front, and the back straightens from where it is
+func _swing_back(from: float) -> void:
+	var folded := _crunch()
+	_pushing = false
+	_push = from
+	_folded = folded / ramp(0.05, 0.95, from)
+	for pole in _poles:
+		pole.stuck = false
 
 
 ## How far the back is folded onto the poles: it goes first, the arms follow
 func _crunch() -> float:
-	return ramp(0.0, 0.62, _push) if _pushing else ramp(0.05, 0.95, _push)
+	if _pushing:
+		return ramp(0.0, 0.8, _push) * lerpf(0.72, 1.0, _brisk)
+	return ramp(0.05, 0.95, _push) * _folded
 
 
-func _poling_hand(side: int) -> Vector3:
+func _between(slow_and_brisk: Array[float]) -> float:
+	return lerpf(slow_and_brisk[0], slow_and_brisk[1], _brisk)
+
+
+## Where a hand is when its pole goes in
+static func _push_from(side: int, middle: Vector3, briskly: float) -> Vector3:
+	return middle + Vector3(ClimberPose.SIDE[side] * PUSH_HALF_WIDTH[0], lerpf(PUSH_HEIGHT[0], PUSH_HEIGHT[1], briskly),
+			-lerpf(PUSH_AHEAD[0], PUSH_AHEAD[1], briskly))
+
+
+## The point of a pole that hangs back from this hand, so far over the snow. Where
+## that is deep below, the hand (`pole.wish`) comes down to it.
+func _hang_back(sense: ClimberSense, pole: Pole, side: int, above: float) -> void:
+	var tip := pole.wish + Vector3(ClimberPose.SIDE[side] * PUSH_POLE_OUT, 0.0, 0.5)
+	for attempt in 3:
+		tip.y = sense.ground_at(tip) + above
+		tip.z = pole.wish.z + _aslant(minf(pole.wish.y - tip.y, STEEPEST), PUSH_POLE_OUT)
+	pole.wish.y = minf(pole.wish.y, tip.y + STEEPEST)
+	pole.spot = tip
+
+
+## How far back a pole reaches that goes down and out by so much
+static func _aslant(down: float, out: float) -> float:
+	return sqrt(maxf(POLE * POLE - down * down - out * out, 0.0025))
+
+
+## The hand and the pole of one side in a push, or on the way back from it, on
+## both sides of a chest that is this far `aside`
+func _swing_or_push(sense: ClimberSense, side: int, aside: float) -> void:
+	var pole := _poles[side]
 	var s := ClimberPose.SIDE[side]
-	var up := Vector3(s * 0.23, 1.22, -0.50)
-	var through := Vector3(s * 0.27, 0.70 if _pushing else 0.62, -0.10)
-	var behind := Vector3(s * 0.31, 0.74, 0.36)
-	var t := _push if _pushing else ramp(0.0, 1.0, _push)
-	return _middle + up.lerp(through, t).lerp(through.lerp(behind, t), t)
+	var middle := Vector3(aside, _middle.y, _middle.z)
+	if _pushing:
+		# The hand sinks, and the pole says how far ahead of its point it is
+		var tip := sense.to_model(pole.in_world) if pole.stuck else pole.spot
+		var out := s * (tip.x - aside) - PUSH_HALF_WIDTH[0] - PUSH_POLE_OUT
+		if pole.stuck and (absf(out) > 0.26 or sense.height > HANG):
+			_let_go(sense, pole)
+		pole.wish = middle + Vector3(s * (lerpf(PUSH_HALF_WIDTH[0], PUSH_HALF_WIDTH[1], _push) + clampf(out, -0.05, 0.12)),
+				_between(PUSH_HEIGHT) - _between(PUSH_DROP) * _push, 0.0)
+		pole.wish.y = minf(pole.wish.y, tip.y + STEEPEST)
+		pole.wish.z = tip.z - _aslant(pole.wish.y - tip.y, tip.x - pole.wish.x)
+		pole.wish_way = (tip - pole.wish).normalized()
+		return
+	var from := middle + Vector3(s * PUSH_HALF_WIDTH[1], _between(PUSH_HEIGHT) - _between(PUSH_DROP), 0.0)
+	from.z = _middle.z - _between(PUSH_AHEAD) + _between(PUSH_LENGTH) \
+			+ _aslant(_between(PUSH_HEIGHT) + POLE_STUCK, PUSH_POLE_OUT) - _aslant(from.y - _middle.y + POLE_STUCK, PUSH_POLE_OUT)
+	var to := _push_from(side, middle, ramp(0.4, 3.2, sense.speed))
+	# It gets there on its way down and back already, as it goes on with the pole in
+	var t := 1.0 - _push
+	pole.wish = from.lerp(to, t * t * (3.0 - 2.0 * t)) + Vector3(0.0, 0.10, -0.05) * (t * t * (1.0 - t) * 6.75)
+	_hang_back(sense, pole, side, -POLE_STUCK + 0.17 * sin(PI * t))
+	pole.wish_way = (pole.spot - pole.wish).normalized()
 
 
 ## Going up, each pole goes with the other side's ski, and stays where it is in
 ## the snow while that one does
 func _climbing_spot(sense: ClimberSense, side: int) -> Vector3:
-	var stepped := _step_of(1 - side)
-	var spot := Vector3(ClimberPose.SIDE[side] * 0.40, 0.0, stepped.x + 0.10)
+	var stepped := _step_of(1 - side, _stride_length(sense))
+	var spot := Vector3(ClimberPose.SIDE[side] * (0.40 + POLES_OUT * _splay()), 0.0, stepped.x + 0.10)
 	spot.y = sense.ground_at(spot) - POLE_STUCK + stepped.y * 2.0
 	return spot
 
@@ -763,9 +1087,27 @@ func _put_hand(out: ClimberPose, chest: Transform3D, side: int, at: Vector3, way
 	var fingers := Vector3(-s * 0.15, -0.2, -1.0)
 	hand.at = _chest_rest + from_chest * (at - chest.origin)
 	hand.turn = (from_chest.get_rotation_quaternion() * ClimberPose.hand_turn(side, -way, fingers)).normalized()
-	hand.elbow = from_chest * Vector3(s * lerpf(0.75, 0.25, maxf(_tuck, _poling)), -0.8, 0.45 + 0.4 * _poling)
+	var arm := at - chest * (_shoulder_of(side) - _chest_rest)
+	hand.elbow = from_chest * _elbow_behind(side, arm, lerpf(0.55, 0.25, maxf(_tuck, _poling)))
 	hand.fixed = 0.0
 	out.hold(side, &"pole", ClimberProps.UPRIGHT)
+
+
+## The side on which the elbow is of an arm that reaches like this from the
+## shoulder: back and `out` where the arm hangs, and turned with the arm to wherever
+## it goes, so that it never comes to point along the arm and flips over. As a level
+## climber has it, not the chest: bent forward in a tuck that has the arms overhead,
+## and only straight up is there no saying.
+func _elbow_behind(side: int, arm: Vector3, out: float) -> Vector3:
+	arm.y = minf(arm.y, 3.0 * Vector2(arm.x, arm.z).length())
+	if arm.length_squared() < 0.0001:
+		arm = Vector3.DOWN
+	var hanging := Basis(Vector3.UP, _chest_yaw.value) * Vector3(ClimberPose.SIDE[side] * out, 0.0, 1.0)
+	return Quaternion(Vector3.DOWN, arm.normalized()) * hanging
+
+
+static func _shoulder_of(side: int) -> Vector3:
+	return Vector3(ClimberPose.SIDE[side] * ClimberRig.SHOULDER.x, ClimberRig.SHOULDER.y, ClimberRig.SHOULDER.z)
 
 
 ## An open hand out in the air or on the snow
@@ -789,7 +1131,7 @@ func _put_open_hand(out: ClimberPose, chest: Transform3D, side: int, at: Vector3
 ## the left is made on the heels, sitting into it, and one to the right on the
 ## toes, kneeling into it.
 func _ride_board(sense: ClimberSense, out: ClimberPose) -> void:
-	var skating := maxf(_poling, _climb)
+	var skating := minf(_poling + _climb, 1.0)
 	_step_on(sense, _skate_length(sense))
 	if skating > 0.5:
 		_hear_step(ClimberPose.RIGHT, 0.0)
@@ -819,7 +1161,7 @@ func _strap_in(out: ClimberPose, centre: Vector3, turn: Quaternion) -> void:
 
 
 func _skate_length(sense: ClimberSense) -> float:
-	return lerpf(0.5, SKATE_LENGTH, ramp(0.3, 1.5, sense.speed))
+	return lerpf(SKATE_LENGTH[0], SKATE_LENGTH[1], ramp(0.3, 2.0, sense.speed))
 
 
 ## The back foot out of its binding, pushing along beside the board
@@ -1078,6 +1420,12 @@ func _spring(spring: Spring, target: float, delta: float, quickness: float, damp
 		spring.put(target)
 	else:
 		spring.follow(target, delta, quickness, damping)
+
+
+## The body turns to something, or leaves it: 0 to 1 without a jerk at either end
+func _turn_to(spring: Spring, does: bool, delta: float, quickness: float) -> float:
+	_spring(spring, 1.0 if does else 0.0, delta, quickness, 0.99)
+	return clampf(spring.value, 0.0, 1.0)
 
 
 ## Closer to a target, by a share of what is left (`rate` per second)
