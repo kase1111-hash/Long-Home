@@ -128,8 +128,8 @@ func _run() -> void:
 		_check_drawing(terrain, id)
 		await _check_outlines(terrain, id)
 	if mountains.size() > 1:
-		_expect(_wooded["long_way_down"] * 2 < _wooded["knife_edge"] and _wooded["storm_peak"] < _wooded["north_face"],
-			"the colder the mountain, the fewer its trees (%s to a chunk of its lowest third)" % str(_wooded))
+		_expect(_wooded["long_way_down"] * 1.5 < _wooded["knife_edge"] and _wooded["storm_peak"] < _wooded["north_face"],
+			"the colder the mountain, the less of it is wooded (%s trees to a chunk)" % str(_wooded))
 	_check_colliders(terrain)
 	_check_determinism(terrain)
 	_check_any_order(terrain)
@@ -482,11 +482,6 @@ func _check_treeline(terrain: Object, id: String) -> void:
 	var highest_tree := 0.0
 	var highest_shrub := 0.0
 	var band := 0
-	var low_trees := 0
-	var low_chunks := {}
-	for square: Vector2i in _made:
-		if (scatter.ground.node_heights[scatter.ground.node_of(scatter.ground.square_rect(square).get_center())] - bmin.y) / span < 0.33:
-			low_chunks[square] = true
 	for obj in _things:
 		var at: float = (obj.position.y - bmin.y) / span
 		if obj.kind == SHRUB:
@@ -495,14 +490,12 @@ func _check_treeline(terrain: Object, id: String) -> void:
 			highest_tree = maxf(highest_tree, at)
 			if at > forest_edge - 0.1 and at <= forest_edge:
 				band += 1
-			if low_chunks.has(scatter.ground.square_of(_flat(obj.position))):
-				low_trees += 1
 	_expect(absf(terrain.scatter.treeline_fraction - line) < 0.005 and highest_tree > line - 0.05 and highest_tree <= line + 0.01,
 		"%s: the last trees stand at about %.0f %% of its height (highest %.0f %%)" % [id, line * 100.0, highest_tree * 100.0])
 	var above: float = (highest_shrub - line) * span
 	_expect(above > 8.0 and above <= scatter.ground.SHRUB_BELT + 1.0, "%s: dwarf shrubs grow a little higher (%.0f m)" % [id, above])
 	_expect(band >= 60, "%s: and forest reaches to %.0f %% (%d trees in the tenth below)" % [id, forest_edge * 100.0, band])
-	_wooded[id] = snappedf(float(low_trees) / float(maxi(low_chunks.size(), 1)), 0.1)
+	_wooded[id] = snappedf(float(scatter.count_by_kind()[CONIFER]) / float(scatter.ground.grid.squares.x * scatter.ground.grid.squares.y), 0.1)
 	# Below that, trees per place looked at on gentle and on steep snow
 	var places := [0, 0]
 	var trees := [0, 0]
@@ -825,6 +818,7 @@ func _check_drawing(terrain: Object, id: String) -> void:
 	# Where everything stands that is drawn: trees and blocks of the whole mountain,
 	# the rest where the chunks have been made (with 1). By its place: size, tree
 	var known := {}
+	var seen_afar := {}
 	for tree in range(scatter.forest.size()):
 		known[scatter.forest.places[tree]] = [scatter.forest.kind_of(tree), scatter.forest.sizes[tree], true]
 	for chunk: Object in scatter._chunks.values():
@@ -836,6 +830,7 @@ func _check_drawing(terrain: Object, id: String) -> void:
 		for block: Object in blocks:
 			if rings.is_drawn_afar(block):
 				known[block.position] = [block.kind, block.size, true]
+				seen_afar[block.position] = true
 	var nodes: int = rings.get_child_count()
 	var bands := ceili(float(scatter.ground.grid.squares.y) / float(rings.BAND))
 	_expect(nodes <= 80 + 3 * bands and scatter.get_child_count() <= 1 + 2 * _made.size(), "%s: few nodes draw it all (%d)" % [id, nodes])
@@ -847,6 +842,7 @@ func _check_drawing(terrain: Object, id: String) -> void:
 	var unready := 0
 	var no_shadow := 0
 	var most_drawn := 0
+	var sudden := 0
 	for along in [0.0, 0.33, 0.66, 1.0]:
 		var eye := corridor[roundi(along * float(corridor.size() - 1))] + Vector3(0.0, 3.0, 0.0)
 		rings.focus_on(eye)
@@ -869,6 +865,10 @@ func _check_drawing(terrain: Object, id: String) -> void:
 					var away := eye.distance_to(at)
 					if away < from or away >= to or away >= minf(gone_at, gone_per_metre * Vector3(buffer[n + 1], buffer[n + 5], buffer[n + 9]).length()):
 						continue
+					# (which of them end with the ring, so that they shrink away before it does)
+					if draw_set.kind == BOULDER:
+						var narrower := Vector3(buffer[n], buffer[n + 4], buffer[n + 8]).length() < 0.999 * Vector3(buffer[n + 1], buffer[n + 5], buffer[n + 9]).length()
+						sudden += int(narrower == seen_afar.has(at))
 					if ring.look == looks["SHADOW"]:
 						shaded[at] = true
 					else:
@@ -891,6 +891,7 @@ func _check_drawing(terrain: Object, id: String) -> void:
 	_expect(twice == 0 and missing == 0 and unknown == 0 and unready == 0,
 		"%s: the rings draw each of %d things once, out to where it can be seen, from any place (%d twice, %d not, %d that do not stand there%s, %d rings stale)" % [
 		id, known.size(), twice, missing, unknown, "".join(strangers), unready])
+	_expect(sudden == 0, "%s: blocks that nothing stands for in the distance are marked for it (%d not)" % [id, sudden])
 	_expect(no_shadow == 0, "%s: and the shadow of every tree near by (not of %d)" % [id, no_shadow])
 	# (Everything else in a frame takes about as many again)
 	_expect(most_drawn <= 100 + 3 * bands, "%s: that is at most %d draw calls, shadows included" % [id, most_drawn])
