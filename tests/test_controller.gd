@@ -230,6 +230,9 @@ func _test_the_way_to_the_mountain() -> bool:
 	await _press(JOY_BUTTON_A)
 	_has_focus(map, "A on Draw Route takes the pencil up on the map")
 	_expect(map.is_copied() and map.waypoints.size() > 2, "with the normal route still on it (%d waypoints)" % map.waypoints.size())
+	var notes: Label = plan.route_info_panel.get_node("RecommendationsLabel")
+	_expect(notes.text.contains("the normal route") and not notes.text.contains("alternative"),
+		"and nobody advises another line than the easiest (%s)" % notes.text.replace("\n", " / "))
 	var zoom: float = map.zoom
 	await _press(JOY_BUTTON_RIGHT_SHOULDER)
 	_expect(map.zoom > zoom and map.is_copied(), "RB looks closer and marks nothing")

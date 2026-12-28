@@ -150,6 +150,17 @@ func _check_survey(id: String) -> void:
 	var home: float = conditions.arrival_hour(conditions.climb_option(conditions.DEFAULT_CLIMB), mountain) + normal.metrics.minutes / 60.0
 	_expect(home < 18.0, "%s: after a steady climb the normal route ends before dark (%.2f h)" % [id, home])
 
+	# The turnaround of a full route by it, with the pack one has at first
+	var pack: Object = load("res://src/core/data/gear_state.gd").create_standard_loadout()
+	var options := {"has_crampons": pack.has_crampons(), "weight_modifier": pack.get_weight_modifier(), "rope_length": pack.get_rope_length()}
+	var day: Object = conditions.create_for_day(conditions.DEFAULT_CLIMB, conditions.DEFAULT_WEATHER, mountain)
+	day.apply_route_mode(_enums.RouteMode["FULL_ROUTE"])
+	var on_top: float = day.time_of_day + _metrics.measure(normal.get_ascent_line(), terrain, options).minutes / 60.0
+	var down: float = _metrics.measure(normal.line, terrain, options).minutes
+	var latest: float = load("res://src/ui/planning/planning_screen.gd").turnaround_hour(day.calculate_sunset(), down)
+	_expect(latest > on_top + 0.5 and latest + down / 60.0 < day.calculate_sunset() - 1.0,
+		"%s: a full route leaves time to spare before the turnaround (on top %.2f h, turnaround %.2f h, down %.2f h)" % [id, on_top, latest, latest + down / 60.0])
+
 	var names := {}
 	for route in routes:
 		var m = route.metrics

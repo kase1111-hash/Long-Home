@@ -38,8 +38,10 @@ signal day_changed(climb_id: String, weather_id: String)
 ## from having been on the mountain
 const HUT_BOOK_KNOWLEDGE := GameEnums.KnowledgeLevel.ATTEMPTED
 
-## Safety margin kept before sunset when working out the turnaround (hours)
+## Working out the turnaround: the time kept before sunset (hours), and how much
+## longer than the book a tired party takes to get down
 const TURNAROUND_MARGIN := 1.0
+const TIRED_DESCENT := 1.1
 
 ## The strip with the whole mountain beside the map (pixels)
 const MAP_STRIP_WIDTH := 200.0
@@ -607,10 +609,15 @@ func _show_guide_card() -> void:
 
 ## The guidebook line a leg's plan was copied from, as the text calls it
 func _followed_name(leg: int) -> String:
-	for route in guide_routes:
-		if route.id == followed_guide.get(leg) and route.style != RouteSurvey.Style.NORMAL:
-			return route.name
+	if not _is_the_normal_route(leg):
+		for route in guide_routes:
+			if route.id == followed_guide.get(leg):
+				return route.name
 	return "the normal route"
+
+
+func _is_the_normal_route(leg: int) -> bool:
+	return followed_guide.get(leg) == RouteSurvey.STYLE_IDS[RouteSurvey.Style.NORMAL]
 
 
 ## Copy the line being read onto the plan for the leg being edited
@@ -809,7 +816,9 @@ func _update_route_info() -> void:
 	if route_mode == GameEnums.RouteMode.FULL_ROUTE:
 		notes.append("Plan both legs: the way up from the high camp and the way down from the summit.")
 	for recommendation in current_analysis.recommendations:
-		notes.append(str(recommendation))
+		# (there is no easier line than the normal route)
+		if recommendation != RoutePlanner.OTHER_LINE or not _is_the_normal_route(leg):
+			notes.append(str(recommendation))
 	recommendations_label.text = "\n".join(notes)
 
 	# Viability
@@ -835,15 +844,21 @@ func _day_plan_text() -> String:
 		var home_at := summit_at + down.minutes / 60.0
 		lines.append("Alpine start %s · summit ~%s · back ~%s" % [_clock(start), _clock(summit_at), _clock(home_at)])
 		lines.append("Sunset %s · %s" % [_clock(sunset), _daylight_text(sunset - home_at)])
-		# Turn around in time to get down at book pace with a margin, padded
-		# for a tired descent
-		var turnaround := sunset - TURNAROUND_MARGIN - down.minutes / 60.0 * 1.5
-		lines.append("Turnaround: %s. Not on top by then? Go down." % _clock(maxf(turnaround, start)))
+		var turnaround := turnaround_hour(sunset, down.minutes)
+		if turnaround >= summit_at:
+			lines.append("Turnaround: %s. Not on top by then? Go down." % _clock(turnaround))
+		else:
+			lines.append("Too long for one day: when you get to the summit it is too late to be down by dark.")
 	else:
 		var home_at := start + down.minutes / 60.0
 		lines.append("Start %s · back ~%s · sunset %s" % [_clock(start), _clock(home_at), _clock(sunset)])
 		lines.append(_daylight_text(sunset - home_at))
 	return "\n".join(lines)
+
+
+## When to be on the summit at the latest, to be down well before dark
+static func turnaround_hour(sunset: float, minutes_down: float) -> float:
+	return sunset - TURNAROUND_MARGIN - minutes_down / 60.0 * TIRED_DESCENT
 
 
 func _clock(hours: float) -> String:

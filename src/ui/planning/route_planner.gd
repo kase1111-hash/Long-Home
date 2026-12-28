@@ -16,6 +16,9 @@ extends RefCounted
 signal route_analyzed(analysis: RouteAnalysis)
 signal segment_warning(segment_index: int, warning: String)
 
+## What a line past many cliffs is told
+const OTHER_LINE := "Consider alternative route with fewer cliff exposures"
+
 # =============================================================================
 # DATA STRUCTURES
 # =============================================================================
@@ -328,7 +331,7 @@ func _generate_recommendations(analysis: RouteAnalysis) -> Array[String]:
 
 	# Check cliff exposures
 	if analysis.cliff_exposures > 2:
-		recommendations.append("Consider alternative route with fewer cliff exposures")
+		recommendations.append(OTHER_LINE)
 
 	# Check time
 	if analysis.estimated_total_time > 360:
