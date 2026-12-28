@@ -1659,11 +1659,8 @@ func _check_lowered_ground(terrain: Object) -> void:
 	terrain.undo_changes()
 	_expect(_digest(_things) == whole and _astray_from_objects(terrain, middle) == 0, "a fresh mountain is whole")
 	var round_it: Array = _made.keys().filter(func(square: Vector2i) -> bool: return scatter.ground.square_rect(square).grow(30.0).has_point(_flat(middle)))
-	for n in range(round_it.size()):
-		scatter.drop_detail(round_it[n] + terrain.first_chunk)
-		# (some of them have been begun)
-		for _step in range(n % 4 * 2):
-			scatter.detail_step(round_it[n] + terrain.first_chunk, 0)
+	for square: Vector2i in round_it:
+		scatter.drop_detail(square + terrain.first_chunk)
 	terrain.edit_heights(_flat(middle), 14.0, slab)
 	var floating := 0
 	for tree in scatter.forest.near(_flat(middle), 14.0):
@@ -1686,6 +1683,37 @@ func _check_lowered_ground(terrain: Object) -> void:
 	_expect(_digest_now(terrain) == lowered and _astray_from_objects(terrain, middle) == 0, "a mountain put back as it was left has everything where it was")
 	terrain.undo_changes()
 	_expect(_digest_now(terrain) == whole, "and is whole again after that")
+	_check_begun_ground(terrain)
+	_expect(_digest_now(terrain) == whole, "nor does the ground under a chunk that is being made leave anything behind")
+
+
+## A big block goes down with the ground whether the detail of its chunk is not
+## there, has only just been begun or is half made
+func _check_begun_ground(terrain: Object) -> void:
+	var scatter: Object = terrain.scatter
+	var square := Vector2i(-1, -1)
+	for with_blocks: Vector2i in scatter.layout.blocks:
+		if _made.has(with_blocks) and not scatter.layout.blocks[with_blocks].is_empty():
+			square = with_blocks
+			break
+	_expect(square.x >= 0, "a big block on the ground looked at")
+	if square.x < 0:
+		return
+	var block: Object = scatter.layout.blocks[square][0]
+	var before: float = block.position.y
+	var left_behind := PackedInt32Array()
+	for steps in range(8):
+		scatter.drop_detail(square + terrain.first_chunk)
+		for _step in range(steps):
+			scatter.detail_step(square + terrain.first_chunk, 0)
+		terrain.edit_heights(_flat(block.position), block.size + 4.0, func(_p: Vector2) -> float: return -1.0)
+		if absf(block.position.y - before + 1.0) > 0.01:
+			left_behind.append(steps)
+		terrain.undo_changes()
+		if block.position.y != before:
+			left_behind.append(steps)
+	_make(terrain, square)
+	_expect(left_behind.is_empty(), "a big block comes down while its chunk is being made, and goes back (not after %s steps)" % [left_behind])
 
 
 ## A big slab comes down square by square, one a frame, while the camera moves on

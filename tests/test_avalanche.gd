@@ -668,6 +668,9 @@ func _crack_pieces(system: Object) -> PackedVector3Array:
 func _check_trauma(terrain: Object, system: Object, run: Object) -> void:
 	var tree: Object = null
 	var stone: Object = null
+	# (small boulders are known where the ground has its detail)
+	for k in range(0, terrain.corridor.size(), 200):
+		terrain.ensure_area(terrain.corridor[k])
 	for obj in terrain.scatter.objects:
 		var alone := true
 		for other in terrain.scatter.get_objects_near(obj.position, 6.0):
