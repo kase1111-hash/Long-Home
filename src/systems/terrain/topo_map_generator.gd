@@ -27,7 +27,7 @@ var min_segment_length: float = 5.0
 var detail_step: int = 2
 
 ## Boulders at least this big (metres) are printed as landmarks
-const LANDMARK_SIZE := 3.2
+const LANDMARK_SIZE := 4.2
 
 ## Color for major contour lines
 var major_contour_color: Color = Color(0.4, 0.3, 0.2, 0.9)
