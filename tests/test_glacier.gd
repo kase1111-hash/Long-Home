@@ -543,8 +543,15 @@ func _check_skating(system: Object, player: CharacterBody3D) -> void:
 	var along: Vector2 = slot.direction_at(flat)
 	var floor_height: float = player.global_position.y
 	system.start_climb(slot, flat, Vector2(-along.y, along.x))
+	var bones: GDScript = load("res://src/core/data/injury.gd")
 	player.body_state.injuries.clear()
+	player.body_state.add_injury(bones.new(_enums.InjuryType["FRACTURE"], 1.0, _enums.BodyPart["LEFT_LEG"], 0.0))
 	Input.action_press("move_forward")
+	for _f in range(120):
+		await physics_frame
+	var crawl: float = (player.global_position.y - floor_height) * Engine.physics_ticks_per_second / Engine.time_scale / 120.0
+	_expect(crawl > 0.08, "a broken leg makes the climb out slow, not endless (%.2f m/s)" % crawl)
+	player.body_state.injuries.clear()
 	for _f in range(1500):
 		await physics_frame
 		if system.climb_progress > 0.6:

@@ -442,7 +442,7 @@ func _update_climb(delta: float) -> void:
 	if player.input_handler.move_input.length() > 0.3:
 		var speed := climb_speed
 		if player.body_state != null:
-			speed *= player.body_state.get_movement_modifier()
+			speed = player.at_least_a_crawl(speed * player.body_state.get_movement_modifier())
 		var on_wall := climb_progress < WALL_SHARE
 		if on_wall:
 			climb_progress = minf(WALL_SHARE, climb_progress + WALL_SHARE * speed * delta / _wall_work)

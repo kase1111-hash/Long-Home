@@ -211,6 +211,9 @@ func _run() -> void:
 		_expect(not run.summit_reached and run.end_cause.contains("Retreat"), "the retreat is recorded (%s)" % run.end_cause)
 		var retreat_score: Object = run.route_score
 		_expect(retreat_score != null and retreat_score.retreated, "the score knows it was a retreat")
+		var height: float = terrain.get_height_at(part[-1]) - run.high_camp.y
+		_expect(height > 10.0 and absf(run.get_height_descended() - height) < 5.0,
+			"and the way down is counted from where they turned (%.0f m of %.0f m)" % [run.get_height_descended(), height])
 
 	# --- A third that goes on down, past the high camp ---
 	_state_manager.transition_to(int(states["POST_GAME"]))
