@@ -201,7 +201,9 @@ func _save_phase(saves: Node) -> void:
 			break
 	_expect(mountain_expect.has("crevasse_id"), "a bridge was found to break")
 
-	# What the ground looks like now, where it changed most
+	# What the ground looks like now, where it changed most (once what the avalanche
+	# has left to be worked out is done)
+	terrain.flush_pending_meshes()
 	var changes: Dictionary = terrain.get_changes()
 	var heights: Dictionary = changes["heights"]
 	var keys: Array = heights.keys()
