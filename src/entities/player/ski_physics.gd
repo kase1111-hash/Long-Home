@@ -304,7 +304,7 @@ func _push_along(v_along: float, gravity_along: float, surface: GameEnums.Surfac
 	if player.is_against_something():
 		pace = PUSH_OFF_SPEED
 	if player.body_state != null:
-		pace *= player.body_state.get_movement_modifier()
+		pace = player.at_least_a_crawl(pace * player.body_state.get_movement_modifier())
 	if v_along >= pace or v_along < -BACKSLIDE_CAUGHT:
 		return v_along
 	if grade > 0.0:

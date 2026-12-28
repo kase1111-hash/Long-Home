@@ -11,6 +11,9 @@ extends SceneTree
 ##   4. nobody goes from one state into another and back without moving: held by
 ##      a rock on scree, or on rock as steep as a wall
 ##   5. a body that was pressed through the ground comes up again
+##   6. on the edge of a rock, neither on it nor off it, one gets off it, and what a
+##      corner of it holds up does not count as falling
+##   7. a broken leg makes everybody slow, but does not nail them to a slope
 ##
 ##   godot --headless --audio-driver Dummy --path . -s res://tests/test_unstuck.gd
 ##
@@ -28,6 +31,9 @@ const PATIENCE := 12.0
 const THINGS := 10
 const PAIRS := 6
 const CRASHES := 10
+## Low rocks somebody is set down on, and on how many sides of each
+const LOW_ROCKS := 12
+const SIDES := 4
 ## More states than this one after the other, on the spot, is a flicker
 const CALM := 4
 
@@ -54,6 +60,9 @@ var _failures: Array[String] = []
 var _changes: Array[String] = []
 var _deepest: float = 0.0
 var _biggest_step: float = 0.0
+## Seconds without a break in which they fell only by their own account
+var _hanging: float = 0.0
+var _longest_hanging: float = 0.0
 
 
 func _init() -> void:
@@ -88,8 +97,10 @@ func _run() -> void:
 		var things := _pick_things(hash(mountain))
 		await _check_beside(things)
 		await _check_after_crashes(things)
+		await _check_on_rocks()
 		await _check_steep_rock()
 	await _check_climbing()
+	await _check_hurt()
 	await _check_under_the_ground()
 	_finish("")
 
@@ -178,6 +189,41 @@ func _check_after_crashes(things: Array) -> void:
 	_expect(_biggest_step < 0.1, "nobody was put anywhere else in one jump (%.2f m at most while at rest)" % _biggest_step)
 
 
+## Where the body comes to lie on the edge of a low rock from above, and what W, S, A
+## and D do for it there
+func _check_on_rocks() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 12
+	var low := func(thing: Object) -> bool:
+		return thing.is_shaped() and thing.collider_radius > 0.0 and thing.collider_height < 2.0 \
+			and _terrain.get_slope_at(thing.position) < 45.0
+	var rocks: Array = _terrain.scatter.objects.filter(low)
+	var places := 0
+	var stuck: Array[String] = []
+	for i in range(mini(LOW_ROCKS, rocks.size())):
+		var rock: Object = rocks.pop_at(rng.randi_range(0, rocks.size() - 1))
+		for side in range(SIDES):
+			var out := Vector3.FORWARD.rotated(Vector3.UP, TAU * (float(side) / SIDES + 0.07 * float(i)))
+			var spot: Vector3 = rock.position + out * rock.collider_radius * (0.7 + 0.1 * float(i % 5))
+			spot.y = _standing_height(spot) + rock.collider_height + 0.5
+			var ground := _standing_height(spot)
+			while spot.y > ground and not _overlaps(spot, 0.3, 4):
+				spot.y -= 0.02
+			if spot.y <= ground:
+				continue
+			var foot := (side + i) % FEET.size()
+			places += 1
+			_set_down(spot, foot, hash([i, side]))
+			_leave_be(3.0)
+			var way := _best_way_out(spot, foot, hash([i, side]))
+			if way < AWAY:
+				stuck.append("%s at %s (%.1f m)" % [FEET[foot], spot, way])
+		await _rest()
+	_expect(places >= 20, "%d places on the edges of low rocks" % places)
+	_expect(stuck.is_empty(), "somebody pushing gets off every one of them %s" % _some_of(stuck))
+	_expect(_longest_hanging < 0.3, "nobody gathers speed for a fall while a rock holds them (%.2f s at most)" % _longest_hanging)
+
+
 ## The furthest any of the keys leads from a place (it stops at the first that leads away)
 func _best_way_out(spot: Vector3, foot: int, salt: int, state: int = -1, heading: Vector3 = Vector3.INF) -> float:
 	var best := 0.0
@@ -248,6 +294,26 @@ func _check_climbing() -> void:
 			_let_go()
 			_expect(_player.global_position.y - wall.y < 0.3, "nobody climbs 45 degrees on %s (%.2f m in 6 s)" % [what, _player.global_position.y - wall.y])
 		await _rest()
+
+
+## A broken leg, and the slope they lie on after most crashes
+func _check_hurt() -> void:
+	var injury: GDScript = load("res://src/core/data/injury.gd")
+	var spot := _open_snow(30.0)
+	for foot in range(FEET.size()):
+		_set_down(spot, foot, 5)
+		_player.body_state.injuries.append(injury.new(int(_enums.InjuryType["FRACTURE"]), 0.8, int(_enums.BodyPart["LEFT_LEG"]), 0.0))
+		_leave_be(0.3)
+		if foot >= 2:
+			_player.ski.heading = -_terrain.get_slope_direction_at(spot)
+		_look_downhill(spot)
+		var from := _player.global_position
+		Input.action_press("move_forward" if foot >= 2 else "move_back")
+		_leave_be(8.0, false)
+		_let_go()
+		var up_by := _player.global_position.y - from.y
+		_expect(up_by > 0.3 and up_by < 1.5, "%s, a leg broken: one still drags oneself up a slope of 30 degrees (%.2f m higher in 8 s)" % [FEET[foot], up_by])
+	await _rest()
 
 
 # =============================================================================
@@ -517,8 +583,12 @@ func _turn_to(way: Vector3, longest: float) -> float:
 
 
 func _tick() -> void:
+	var height := _player.global_position.y
 	_player._physics_process(TICK)
 	_slides.controller._physics_process(TICK)
+	var falling := (height - _player.global_position.y) / TICK
+	_hanging = _hanging + TICK if -_player.velocity.y > falling + 2.0 else 0.0
+	_longest_hanging = maxf(_longest_hanging, _hanging)
 
 
 func _let_go() -> void:

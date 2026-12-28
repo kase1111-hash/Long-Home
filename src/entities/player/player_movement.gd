@@ -173,7 +173,7 @@ func _update_walking(delta: float) -> void:
 	# Calculate target speed. A stick pushed part of the way walks slower
 	# (keys are all or nothing); never slower than a careful shuffle.
 	var push := clampf(input.length(), MIN_WALK_PUSH, 1.0)
-	var target_speed := player.get_current_speed() * slope_factor * push
+	var target_speed := player.at_least_a_crawl(player.get_current_speed() * slope_factor * push)
 
 	# Apply acceleration toward target
 	target_velocity = move_direction * target_speed
@@ -346,6 +346,7 @@ func _update_downclimbing(delta: float) -> void:
 		speed *= 0.6  # Climbing back up
 	elif absf(along) < 0.5:
 		speed *= 0.8  # Traversing the face
+	speed = player.at_least_a_crawl(speed)
 	# With a rock or a trunk to hold and push off from they get past it, however
 	# steep or icy the ground
 	var held := player.is_against_something()
