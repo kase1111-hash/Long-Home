@@ -374,10 +374,9 @@ func _update_info_panel() -> void:
 	# Time section
 	_add_section_header(content, "Time")
 	_add_info_row(content, "Elapsed", _format_time(run_context.real_time_elapsed))
-	_add_info_row(content, "Current Time", "%.0f:00" % run_context.current_time)
-
-	var daylight := maxf(0, 18.0 - run_context.current_time)
-	_add_info_row(content, "Daylight Left", "~%.1fh" % daylight)
+	var hour := run_context.current_time
+	_add_info_row(content, "Current Time", "%02d:%02d" % [int(hour), int(fmod(hour * 60.0, 60.0))])
+	_add_info_row(content, "Daylight Left", RouteMetrics.format_minutes(run_context.get_daylight_remaining() * 60.0))
 
 	# Separator
 	content.add_child(HSeparator.new())

@@ -757,7 +757,8 @@ func _update_route_info() -> void:
 	else:
 		elevation_label.text = "Descent: %.0fm" % current_analysis.total_elevation_change
 	if metrics != null:
-		time_label.text = "Book time: %s" % RouteMetrics.format_minutes(metrics.minutes)
+		# (the guidebook's own is for a light one)
+		time_label.text = "Book time: %s with this pack" % RouteMetrics.format_minutes(metrics.minutes)
 		grade_label.text = "Grade: %s (%s)" % [metrics.get_full_grade(), AlpineGrade.grade_word(metrics.grade_value)]
 		grade_label.add_theme_color_override("font_color", AlpineGrade.grade_color(metrics.grade_value).lightened(0.2))
 	else:

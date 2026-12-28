@@ -74,6 +74,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Whoever falls through a snow bridge always lands on its snow, close to the wall too, and with a
   broken leg the climb out goes at a crawl instead of taking minutes for every few metres.
 - Whoever turns back below the summit sees how far they have come down from there.
+- The map check in the pause menu tells the time to the minute, and the daylight left until sunset.
 
 ### Added (after play-testing)
 
