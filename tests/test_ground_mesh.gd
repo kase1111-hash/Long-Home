@@ -49,6 +49,8 @@ const NEVER := 1 << 62
 const NOTHING_ON_IT := """
 extends TerrainScatter
 
+var grown := {}
+
 func _ready() -> void:
 	pass
 
@@ -56,10 +58,24 @@ func rebuild(_service: TerrainService) -> void:
 	pass
 
 func start_mountain() -> void:
-	pass
+	grown.clear()
 
 func mountain_step(_budget_us: int) -> bool:
 	return true
+"""
+
+## Or something does, chunk by chunk, and all of it once more after start_mountain
+const GROWS_AGAIN := """
+
+func detail_step(coords: Vector2i, _budget_us: int) -> bool:
+	grown[coords] = true
+	return true
+
+func has_detail(coords: Vector2i) -> bool:
+	return grown.has(coords)
+
+func drop_detail(coords: Vector2i) -> void:
+	grown.erase(coords)
 """
 
 var _enums: Node
@@ -116,6 +132,8 @@ func _run() -> void:
 	_expect(_check_snow_line(), "snow line: checked to the end")
 	_expect(await _check_debris(), "debris: checked to the end")
 	_expect(_check_crevasse(), "crevasse: checked to the end")
+	_expect(_check_border(), "border: checked to the end")
+	_expect(await _check_undoing(), "undoing: checked to the end")
 	_expect(_check_slices(), "slices: checked to the end")
 	_expect(_check_joined(), "joined chunks: checked to the end")
 	_expect(_check_gaps(), "missing chunks: checked to the end")
@@ -956,6 +974,64 @@ func _check_crevasse() -> bool:
 				wrong += 1
 	_expect(new_ice > 3 and other > 3, "where bridges fell in there is ice now, and snow (%d and %d vertices)" % [new_ice, other])
 	_expect(looked_at > 150 and wrong == 0, "and the meshes show the ground as it is after the fall (%d of %d wrong)" % [wrong, looked_at])
+	return true
+
+
+## Ground that moves right beside the border of a chunk: the neighbour, which draws
+## the vertices on it too, leans and looks like it
+func _check_border() -> bool:
+	var coords: Vector2i = _terrain.chunk_coords_at(_terrain.corridor[_terrain.corridor.size() / 3])
+	var res: int = _terrain.chunk_resolution
+	for z in range(-1, 2):
+		for x in range(-1, 2):
+			_make_detail(coords + Vector2i(x, z))
+	var deltas := {}
+	for along in range(8, 14):
+		for place: Vector2i in [Vector2i(1, along), Vector2i(res - 1, along + 8), Vector2i(along, 1), Vector2i(along + 8, res - 1)]:
+			deltas[coords * res + place] = 3.0
+	_terrain.apply_height_deltas(deltas)
+	_terrain.flush_pending_meshes()
+	var behind := {}
+	for z in range(-1, 2):
+		for x in range(-1, 2):
+			var tile: Object = _generator._chunk_at(coords + Vector2i(x, z))
+			var arrays: Array = tile.meshes[0].surface_get_arrays(0)
+			var sheet: Object = _generator._new_sheet(tile, 0)
+			_generator._add_rows(sheet, NEVER)
+			for i in range((res + 1) * (res + 1)):
+				if arrays[Mesh.ARRAY_NORMAL][i].dot(sheet.normals[i]) < 0.999 or not _near(arrays[Mesh.ARRAY_COLOR][i], sheet.shares[i]):
+					behind[Vector2i(x, z)] = behind.get(Vector2i(x, z), 0) + 1
+	_expect(behind.is_empty(), "ground that moves beside a border moves on both sides of it (vertices out of date by chunk: %s)" % behind)
+	return true
+
+
+## The changes of a day are taken back while what grows on the ground begins anew:
+## the finest meshes show the ground as it is known in the end
+func _check_undoing() -> bool:
+	var bare: Node = _terrain.scatter
+	var growing := GDScript.new()
+	growing.source_code = NOTHING_ON_IT + GROWS_AGAIN
+	growing.reload()
+	_terrain.scatter = growing.new()
+	_terrain.add_child(_terrain.scatter)
+	var place: Vector3 = _terrain.corridor[_terrain.corridor.size() / 2]
+	var middle := Vector2(place.x, place.z)
+	_terrain.ensure_area(place, 60.0)
+	var debris := _debris_round(middle, 40.0, 3.0)
+	_terrain.apply_height_deltas(debris, debris)
+	_terrain.flush_pending_meshes()
+	_terrain.undo_changes()
+	_expect(not _terrain.scatter.has_detail(_terrain.chunk_coords_at(place)), "what grew there is gone")
+	_terrain.ensure_area(place, 60.0)
+	var wrong := 0
+	var ground := _ground_round(middle, 40.0)
+	for vertex: int in ground:
+		if ground[vertex][1] != _strongest(_generator.shares_of(ground[vertex][0])):
+			wrong += 1
+	_expect(ground.size() > 1000 and wrong == 0, "with the debris gone the ground looks like what it is (%d of %d vertices do not)" % [wrong, ground.size()])
+	_terrain.scatter.queue_free()
+	_terrain.scatter = bare
+	await process_frame
 	return true
 
 

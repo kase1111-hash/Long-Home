@@ -980,16 +980,17 @@ func _chunks_round(vertices: Array[Vector2i]) -> Dictionary:
 	return areas
 
 
-## The chunks whose meshes show these vertices: a mesh reaches one vertex into
-## the chunks south and east of it
+## The chunks whose meshes show these vertices or lean with them: a mesh reaches
+## one vertex into the chunks south and east of it, and one more all round it says
+## how it slopes at its edges
 func _chunks_drawn_round(vertices: Array[Vector2i]) -> Array[Vector2i]:
 	var res := chunk_resolution
 	var drawn := {}
 	for key in vertices:
 		var home := Vector2i(floori(float(key.x) / float(res)), floori(float(key.y) / float(res)))
 		var place := key - home * res
-		for z in range(-1 if place.y == 0 else 0, 1):
-			for x in range(-1 if place.x == 0 else 0, 1):
+		for z in range(-1 if place.y <= 1 else 0, 2 if place.y == res - 1 else 1):
+			for x in range(-1 if place.x <= 1 else 0, 2 if place.x == res - 1 else 1):
 				drawn[home + Vector2i(x, z)] = true
 	var found: Array[Vector2i] = []
 	for coords: Vector2i in drawn:
@@ -1089,7 +1090,7 @@ func _read_surfaces_of(runs: Array[Vector2i]) -> void:
 
 ## Have the meshes and the collider of a chunk made again
 func _rebuild_chunk(coords: Vector2i) -> void:
-	if has_detail(coords):
+	if generator.has_detail(coords):
 		# At its edges a fine mesh shows the ground of its neighbours too
 		for z in range(coords.y - 1, coords.y + 2):
 			for x in range(coords.x - 1, coords.x + 2):
