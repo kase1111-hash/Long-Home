@@ -90,6 +90,8 @@ var _drawn_ahead: Array[int] = []
 var _drawn_looks: Dictionary = {}
 
 var _prompt: PanelContainer = null
+## A plain ground behind the note, over the world that is being put together
+var _cover: ColorRect = null
 var _note: PanelContainer = null
 var _note_label: Label = null
 
@@ -113,6 +115,12 @@ func _ready() -> void:
 	var symbols: Array[Font] = [load(SYMBOLS_FONT) as Font]
 	(ThemeDB.fallback_font as FontFile).fallbacks = symbols
 
+	_cover = ColorRect.new()
+	_cover.visible = false
+	_cover.color = RenderingServer.get_default_clear_color()
+	_cover.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cover.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(_cover)
 	_prompt = _make_panel(PROMPT_TEXT, 24)
 	_note = _make_panel("", 30)
 	_note_label = _note.get_child(0) as Label
@@ -345,6 +353,8 @@ func announce(text: String) -> void:
 		# which would make the next one as long again)
 		_steps_at_once = Engine.max_physics_steps_per_frame
 		Engine.max_physics_steps_per_frame = 1
+		# (Nor does the time count that they wait)
+		GameStateManager.set_process(false)
 		if _fade != null and _fade.is_running():
 			_fade.kill()
 		else:
@@ -369,6 +379,7 @@ func done() -> void:
 		return
 	_note.visible = false
 	Engine.max_physics_steps_per_frame = _steps_at_once
+	GameStateManager.set_process(true)
 	_fade_sound(0.0, 1.0, FADE_IN)
 	if _away:
 		_pause()
@@ -379,9 +390,10 @@ func is_waiting() -> bool:
 
 
 ## Draw nothing of the world while a descent is set up piece by piece. The
-## rehearsal shows it again
+## rehearsal draws it again, and uncovers it in the end
 func hide_world() -> void:
 	get_tree().root.disable_3d = true
+	_cover.visible = true
 
 
 ## The sound is mixed by the thread that is about to be busy: it would break
@@ -411,7 +423,10 @@ func rehearse(world: Node) -> void:
 	var camera := view.get_camera_3d()
 	if camera == null:
 		view.disable_3d = false
+		_cover.visible = false
 		return
+	# (Pieces of a mountain without the rest are nothing to look at)
+	_cover.visible = true
 	var stand_ins: Array[Node] = []
 	for emitter in world.find_children("*", "CPUParticles3D", true, false):
 		stand_ins.append(_stand_in_for(emitter as GeometryInstance3D))
@@ -468,6 +483,7 @@ func rehearse(world: Node) -> void:
 			await _bring_in(things, is_lit, is_first)
 			is_first = false
 	view.msaa_3d = usual
+	_cover.visible = false
 	for i in 2:
 		await get_tree().process_frame
 	for one in stand_ins:
@@ -478,7 +494,7 @@ func rehearse(world: Node) -> void:
 
 
 ## Have what looks as nothing has before drawn, one look in a picture, or a few if
-## that is quick and not all of it is new. Nobody sees these pictures, so each holds
+## that is quick and not all of it is new. These pictures are covered, so each holds
 ## nothing but what it is there for: a slow graphics card would take long over the
 ## whole world every time
 func _bring_in(things: Array[Node], is_lit: bool, is_new: bool) -> void:

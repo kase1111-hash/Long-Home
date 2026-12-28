@@ -225,6 +225,12 @@ func _check_makes_way(surveyor: Node, terrain: Object) -> void:
 	var left: Array = surveyor._printer.left
 	_expect(left.size() == 2 and left[0] > 1000 and left[1] <= surveyor.RIDING_BUDGET_USEC - 1000,
 		"on the way down it takes what the ground ahead leaves of its time, if that is worth it (%s us)" % [left])
+	left.clear()
+	terrain.busy_usec = 5 * surveyor.RIDING_BUDGET_USEC
+	for _frame in range(10):
+		surveyor._process(0.016)
+	_expect(left.size() == 5 and left.min() > 1000, "and has a turn in every other frame where that leaves nothing (%d of 10)" % left.size())
+	terrain.busy_usec = 0
 	states.current_state = was
 	surveyor._printer = printer
 

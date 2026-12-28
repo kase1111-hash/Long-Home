@@ -118,10 +118,13 @@ func _run() -> void:
 	_expect(not page.playing, "nor do frames count for the page's measurements")
 	await _until(func() -> bool: return root.disable_3d or not host.is_waiting(), 10.0)
 	_expect(root.disable_3d and Engine.max_physics_steps_per_frame == 1, "nothing of the world is drawn while it is set up, and no picture has to catch up with the last one")
+	_expect(host._cover.is_visible_in_tree() and host._cover.get_index() < host._note.get_index() and host._cover.get_global_rect() == root.get_visible_rect(),
+		"behind the note is a plain ground")
 	root.propagate_notification(Node.NOTIFICATION_WM_WINDOW_FOCUS_OUT)
 	await _until(func() -> bool: return _main.player != null and not host.is_waiting(), 40.0)
 	_expect(_state() == "PAUSED" and _main.player != null, "a player who went away during the wait finds the descent paused")
-	_expect(not root.disable_3d and Engine.max_physics_steps_per_frame == 8, "with the world to see, and the game keeping its pace again")
+	_expect(not root.disable_3d and not host._cover.visible and Engine.max_physics_steps_per_frame == 8, "with the world to see, and the game keeping its pace again")
+	_expect(_state_manager.current_run.real_time_elapsed == 0.0, "the run's clock has not begun to run (%.2f s)" % _state_manager.current_run.real_time_elapsed)
 	var avalanches: Node = _locator.get_service("AvalancheSystem")
 	_expect(not avalanches.active or avalanches._first_left == 0, "the last day's avalanches that can be seen from the start lie there")
 	_expect(not (_locator.get_service("EnvironmentService") as Node).get_visuals().horizon.is_building(), "and the land all round is there")
@@ -133,7 +136,7 @@ func _run() -> void:
 	await _seconds(1.0)
 	_expect(is_equal_approx(AudioServer.get_bus_volume_db(0), loud), "the sound is as loud as before the wait")
 	_expect(_state() == "DESCENT" and host._prompt.visible, "without the mouse the game goes on, and says how to give it")
-	_expect(page.playing, "and the page is told that it is being played")
+	_expect(page.playing and _state_manager.current_run.real_time_elapsed > 0.5, "and the page is told that it is being played, and the clock runs")
 	_expect(quality._on, "and from here on its frames count for the automatic picture")
 	_locator.get_service("GameSettings").set_value("picture", quality.Choice.LOW)
 	_expect(page.picture.begins_with("Low: anti-aliasing off"), "a change of picture is passed on (%s)" % page.picture)
@@ -169,15 +172,18 @@ func _run() -> void:
 	_expect(programs.size() >= 4 and not_ahead == 0, "and what stands and lies further down, trees, rock and their shadows (%d of %d missing)" % [not_ahead, programs.size()])
 	var drawn_in: Array[int] = []
 	var brought: Array[int] = [0]
+	var in_pieces := 0
 	for i in 600:
 		if over[0]:
 			break
+		in_pieces += int(not host._cover.visible and not (ground.visible and rings.visible))
 		if root.msaa_3d not in drawn_in:
 			drawn_in.append(root.msaa_3d)
 		await _wait(1)
 		if host._drawn_looks.size() > brought[-1]:
 			brought.append(host._drawn_looks.size())
-	_expect(ground.visible and rings.visible, "and the whole world is to be seen when that is over")
+	_expect(ground.visible and rings.visible and not host._cover.visible, "and the whole world is to be seen when that is over")
+	_expect(in_pieces == 0, "but not before: nobody sees it in pieces (%d pictures)" % in_pieces)
 	var most_at_once := 0
 	for i in range(1, brought.size()):
 		most_at_once = maxi(most_at_once, brought[i] - brought[i - 1])
