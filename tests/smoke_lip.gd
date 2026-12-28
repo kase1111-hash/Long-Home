@@ -7,7 +7,9 @@ extends "res://tests/smoke_ski.gd"
 ##   3. who slides over it, skis still on, keeps to the snow as well
 ##   4. a hop where there is no lip is judged by the ground it comes down on: on a
 ##      slope one rides away from it, on the level it is as hard as one falls
-##   5. nothing else lets go of the skis on the line and beside it: no drift, no
+##   5. a bank that rises in front of a rider or a slider turns the speed they
+##      have and adds none: nobody is thrown up higher than that speed carries
+##   6. nothing else lets go of the skis on the line and beside it: no drift, no
 ##      roll of snow
 ##
 ##   godot --headless --audio-driver Dummy --path . -s res://tests/smoke_lip.gd [-- --board]
@@ -73,6 +75,7 @@ func _run() -> void:
 		var slide := await _slide(player, terrain, lip, down, 10.0)
 		_expect(slide["air"] < 0.35 and slide["state"] == "SLIDING", "who slides over it keeps to the snow (%.2f s in the air, then %s)" % [slide["air"], slide["state"]])
 	await _check_hop(player, terrain)
+	await _check_banks(player, terrain)
 	Engine.time_scale = 1.0
 	Engine.physics_ticks_per_second = 60
 	_check_open_snow(player, terrain, lips)
@@ -158,6 +161,58 @@ func _check_hop(player: Node3D, terrain: Object) -> void:
 		break
 	var hard := await _hop(player, terrain, line[level], (line[level + 6] - line[level]).normalized(), 2.5)
 	_expect(hard > 5.0, "on the level it comes down as hard as one falls (%.1f m/s on %.0f degrees)" % [hard, terrain.get_slope_at(_on_map(line[level]))])
+
+
+## At 9 m/s against banks beside the line, on skis and on one's back
+func _check_banks(player: Node3D, terrain: Object) -> void:
+	var banks := _find_banks(terrain)
+	_expect(banks.size() >= 4, "banks to ride against (%d)" % banks.size())
+	var most := {"SKIING": 0.0, "SLIDING": 0.0}
+	for bank in banks:
+		for state: String in most:
+			player.change_state(_enums.PlayerMovementState["SKIING"])
+			_place(player, terrain, Vector2(bank.x, bank.y))
+			var way := _on_map(Vector2.from_angle(bank.z))
+			player.velocity = way * 9.0
+			player.look_at(player.global_position + way, Vector3.UP)
+			player.ski.heading = way
+			player.set_stability(1.0)
+			if state == "SLIDING":
+				player.current_cell = terrain.get_cell_at(player.global_position)
+				player.start_slide(true, "test")
+			var height := player.global_position.y
+			for _i in range(75):
+				await physics_frame
+				# (what a body has of speed and height, as the height it would take one to)
+				var carries: float = player.global_position.y - height + player.velocity.length_squared() / 19.62
+				most[state] = maxf(most[state], carries - 81.0 / 19.62)
+	for state: String in most:
+		_expect(most[state] < 1.0, "a bank throws nobody higher than their speed carries (%s, %.1f m too high)" % [state, most[state]])
+
+
+## Where snow that is nearly level for 8 metres rises 4 to 7.5 m in the next 5.
+## x, y: place on the map; z: which way to go
+func _find_banks(terrain: Object) -> Array[Vector3]:
+	var found: Array[Vector3] = []
+	var line: PackedVector2Array = terrain.procedural_result.corridor
+	for i in range(30, line.size() - 30, 6):
+		var along := (line[i + 4] - line[i - 4]).normalized()
+		for off in range(-45, 46, 6):
+			var from := line[i] + along.orthogonal() * float(off)
+			for turn in range(12):
+				var way := Vector2.from_angle(TAU / 12.0 * float(turn))
+				var level: float = terrain.get_height_at(_on_map(from))
+				var fall: float = level - terrain.get_height_at(_on_map(from + way * 8.0))
+				var rise: float = terrain.get_height_at(_on_map(from + way * 14.0)) - terrain.get_height_at(_on_map(from + way * 9.0))
+				var half: float = level - terrain.get_height_at(_on_map(from + way * 4.0))
+				if fall > -0.3 and fall < 2.0 and absf(half - fall * 0.5) < 0.5 and rise > 4.2 and rise < 7.5:
+					found.append(Vector3(from.x, from.y, way.angle()))
+					break
+			if not found.is_empty() and Vector2(found[-1].x, found[-1].y) == from:
+				break
+		if found.size() == 6:
+			break
+	return found
 
 
 func _on_map(at: Vector2) -> Vector3:

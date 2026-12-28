@@ -35,6 +35,7 @@ func _run() -> void:
 	_check_glissade()
 	_check_self_arrest()
 	_check_skis()
+	_check_slope_plane()
 	_finish("")
 
 
@@ -235,6 +236,25 @@ func _check_skis() -> void:
 	_expect(_tm.ski_sink_drag(powder, false) > _tm.ski_sink_drag(firm, false), "deep powder slows skis")
 	_expect(_tm.ski_sink_drag(powder, true) < _tm.ski_sink_drag(powder, false), "a board floats better in powder")
 	_expect(not _tm.is_skiable(_surface["ROCK_DRY"]) and _tm.is_skiable(firm), "skis do not run on rock")
+
+
+# =============================================================================
+# THE SLOPE UNDER A SLIDE
+# =============================================================================
+
+## On the floor the body only knows how fast it goes over the map; the slope
+## gives it back the way down or up
+func _check_slope_plane() -> void:
+	var over := Vector3(8.0, 0.0, 0.0)
+	var down := Vector3(sin(deg_to_rad(30.0)), cos(deg_to_rad(30.0)), 0.0)
+	var up := Vector3(-sin(deg_to_rad(45.0)), cos(deg_to_rad(45.0)), 0.0)
+	var speed: float = _tm.onto_slope_plane(over, down, 5.0).length()
+	_expect(absf(speed - 8.0 / cos(deg_to_rad(30.0))) < 0.01, "going down 30 deg the speed over the map is not all of it (%.2f m/s)" % speed)
+	var steady: Vector3 = _tm.onto_slope_plane(over, up, 8.0 / cos(deg_to_rad(45.0)))
+	_expect(absf(steady.x - 8.0) < 0.01 and absf(steady.y - 8.0) < 0.01, "a steady climb goes on as it was")
+	var met: Vector3 = _tm.onto_slope_plane(over, up, 8.5)
+	_expect(absf(met.length() - 8.5) < 0.01 and absf(met.dot(up)) < 0.01,
+		"a bank turns the speed one has and adds none (8.5 before it, %.2f m/s up it)" % met.length())
 
 
 # =============================================================================

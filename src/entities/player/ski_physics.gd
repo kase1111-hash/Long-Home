@@ -201,7 +201,7 @@ func physics_step(delta: float) -> void:
 		return
 
 	var normal := cell.normal if wedged else player.get_floor_normal()
-	velocity = TractionModel.onto_slope_plane(velocity, normal)
+	velocity = TractionModel.onto_slope_plane(velocity, normal, speed)
 	speed = velocity.length()
 
 	# Stamping out a platform to step in or out of the bindings: stand still
