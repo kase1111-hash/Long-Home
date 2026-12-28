@@ -401,7 +401,7 @@ func _trembling() -> float:
 func _find_run() -> Object:
 	var snow := [
 		int(_enums.SurfaceType["SNOW_FIRM"]), int(_enums.SurfaceType["SNOW_SOFT"]),
-		int(_enums.SurfaceType["SNOW_PACKED"]),
+		int(_enums.SurfaceType["SNOW_PACKED"]), int(_enums.SurfaceType["SNOW_POWDER"]),
 	]
 	var cells: Array = _terrain.find_cells(_terrain.corridor[SEARCH_AT], SEARCH_RADIUS, func(cell: Object) -> bool:
 		return cell.slope_angle >= 24.0 and cell.slope_angle <= 30.0 \

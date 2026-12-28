@@ -86,7 +86,7 @@ func _run() -> void:
 func _check_downclimb(player: Node3D, terrain: Object) -> void:
 	var snow := [
 		int(_enums.SurfaceType["SNOW_FIRM"]), int(_enums.SurfaceType["SNOW_SOFT"]),
-		int(_enums.SurfaceType["SNOW_PACKED"]),
+		int(_enums.SurfaceType["SNOW_PACKED"]), int(_enums.SurfaceType["SNOW_POWDER"]),
 	]
 	var cells: Array = terrain.find_cells(player.global_position, SEARCH_RADIUS,
 		func(cell: Object) -> bool:
@@ -238,6 +238,11 @@ func _check_edge(player: Node3D, terrain: Object) -> void:
 	var listen := func(message: String, _duration: float) -> void: said.append(message)
 	_event_bus.diegetic_message.connect(listen)
 	var pivot: Node = player.get_node_or_null("CameraPivot")
+	# This is about where the body goes. A throw into the rocks at the edge can kill,
+	# and the run would be over
+	var deadly: Object = _locator.get_service("FatalityDetector")
+	deadly.fatal_single_injury = INF
+	deadly.fatal_injury_total = INF
 
 	for out: Vector3 in [Vector3.LEFT, Vector3.RIGHT, Vector3.FORWARD, Vector3.BACK]:
 		var side: String = {Vector3.LEFT: "west", Vector3.RIGHT: "east", Vector3.FORWARD: "north", Vector3.BACK: "south"}[out]
@@ -287,6 +292,9 @@ func _check_edge(player: Node3D, terrain: Object) -> void:
 		for _tick in range(int(6.0 * Engine.physics_ticks_per_second / Engine.time_scale)):
 			await physics_frame
 			nearest = minf(nearest, half - (player.global_position - middle).dot(out))
+			if player.current_state == int(_enums.PlayerMovementState["INCAPACITATED"]):
+				player.body_state.injuries.clear()
+				player.change_state(_enums.PlayerMovementState["STANDING"])
 		_expect(nearest > 1.0 and terrain.has_terrain_at(player.global_position) and player.global_position.y > terrain.get_height_at(player.global_position) - 0.5,
 			"%s: thrown at it at %.0f m/s, the climber stays on the mountain (%.1f m from the edge at the nearest)" % [side, EDGE_THROW, nearest])
 		_expect(_state_manager.current_state == int(_enums.GameState["DESCENT"]), "%s: and the descent goes on" % side)

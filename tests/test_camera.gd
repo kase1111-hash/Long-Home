@@ -229,7 +229,7 @@ func _check_buried(player: Node3D, pivot: Node3D, terrain: Object) -> void:
 func _check_moving(player: Node3D, pivot: Node3D, terrain: Object) -> void:
 	var snow := [
 		int(_enums.SurfaceType["SNOW_FIRM"]), int(_enums.SurfaceType["SNOW_SOFT"]),
-		int(_enums.SurfaceType["SNOW_PACKED"]),
+		int(_enums.SurfaceType["SNOW_PACKED"]), int(_enums.SurfaceType["SNOW_POWDER"]),
 	]
 	var cells: Array = terrain.find_cells(player.global_position, SEARCH_RADIUS, func(cell: Object) -> bool:
 		return cell.slope_angle >= 36.0 and cell.slope_angle <= 42.0 \
