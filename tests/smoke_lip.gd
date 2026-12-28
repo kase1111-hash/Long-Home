@@ -5,7 +5,8 @@ extends "res://tests/smoke_ski.gd"
 ##      0.5 to 1.1 seconds, who then comes down on skis and rides on
 ##   2. slowly over its edge one keeps to the snow
 ##   3. who slides over it, skis still on, keeps to the snow as well
-##   4. a hop where there is no lip comes down as hard as one falls
+##   4. a hop where there is no lip is judged by the ground it comes down on: on a
+##      slope one rides away from it, on the level it is as hard as one falls
 ##   5. nothing else lets go of the skis on the line and beside it: no drift, no
 ##      roll of snow
 ##
@@ -138,36 +139,55 @@ func _slide(player: Node3D, terrain: Object, lip: Vector2, down: Vector3, speed:
 	return out
 
 
-## A metre above the snow of a run, on skis at 12 m/s: only behind a lip does one
-## come down softly on the slope
+## Hops at 12 m/s that no lip gave: a metre above the snow of a run, and higher up
+## over the most level ground at the summit
 func _check_hop(player: Node3D, terrain: Object) -> void:
+	var line: PackedVector2Array = terrain.procedural_result.corridor
+	var level := 2
+	for i in range(2, 30):
+		if terrain.get_slope_at(_on_map(line[i])) < terrain.get_slope_at(_on_map(line[level])):
+			level = i
 	for stretch in terrain.procedural_result.stretches:
 		if stretch.kind != RUN:
 			continue
-		var line: PackedVector2Array = terrain.procedural_result.corridor
 		var i: int = (stretch.from_index + stretch.to_index) / 2 - 12
-		var way := (line[i + 6] - line[i]).normalized()
-		# (first out of the slide before, and off the ground)
-		player.change_state(_enums.PlayerMovementState["SKIING"])
-		for _i in range(3):
-			_place(player, terrain, line[i])
-			player.velocity = Vector3.ZERO
-			player.global_position.y += 1.0
-			await physics_frame
-		_place(player, terrain, line[i])
-		player.velocity = Vector3(way.x * 6.0, terrain.get_height_at(player.global_position + Vector3(way.x, 0.0, way.y) * 6.0) - terrain.get_height_at(player.global_position), way.y * 6.0).normalized() * 12.0
-		player.global_position.y += 1.0
-		player.look_at(player.global_position + Vector3(way.x, 0.0, way.y), Vector3.UP)
-		player.ski.heading = Vector3(way.x, 0.0, way.y)
-		player.set_stability(1.0)
-		var blow := [0.0]
-		var landed := func(impact: float) -> void: blow[0] = maxf(blow[0], impact)
-		player.landed.connect(landed)
-		for _i in range(72):
-			await physics_frame
-		player.landed.disconnect(landed)
-		_expect(blow[0] > 5.0, "a hop where there is no lip comes down as hard as one falls (%.1f m/s)" % blow[0])
-		return
+		var crashes := _crashes
+		var blow := await _hop(player, terrain, line[i], (line[i + 6] - line[i]).normalized(), 1.0)
+		_expect(blow > 1.5 and blow < 4.5 and _crashes == crashes,
+			"a hop on a slope where there is no lip is no blow (%.1f m/s across %.0f degrees)" % [blow, terrain.get_slope_at(_on_map(line[i]))])
+		break
+	var hard := await _hop(player, terrain, line[level], (line[level + 6] - line[level]).normalized(), 2.5)
+	_expect(hard > 5.0, "on the level it comes down as hard as one falls (%.1f m/s on %.0f degrees)" % [hard, terrain.get_slope_at(_on_map(line[level]))])
+
+
+func _on_map(at: Vector2) -> Vector3:
+	return Vector3(at.x, 0.0, at.y)
+
+
+## From height metres above the snow, going with the slope: how hard one comes down
+func _hop(player: Node3D, terrain: Object, at: Vector2, way: Vector2, height: float) -> float:
+	# (first out of the slide before, and off the ground)
+	player.change_state(_enums.PlayerMovementState["SKIING"])
+	for _i in range(3):
+		_place(player, terrain, at)
+		player.velocity = Vector3.ZERO
+		player.global_position.y += height
+		await physics_frame
+	_place(player, terrain, at)
+	var ahead := _on_map(way) * 6.0
+	ahead.y = terrain.get_height_at(player.global_position + ahead) - terrain.get_height_at(player.global_position)
+	player.velocity = ahead.normalized() * 12.0
+	player.global_position.y += height
+	player.look_at(player.global_position + _on_map(way), Vector3.UP)
+	player.ski.heading = _on_map(way)
+	player.set_stability(1.0)
+	var blow := [0.0]
+	var landed := func(impact: float) -> void: blow[0] = maxf(blow[0], impact)
+	player.landed.connect(landed)
+	for _i in range(72):
+		await physics_frame
+	player.landed.disconnect(landed)
+	return blow[0]
 
 
 ## Nothing but a lip is taken for one: not where the line goes and beside it, and
