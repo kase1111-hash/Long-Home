@@ -240,6 +240,7 @@ func _check_drawing() -> void:
 	_expect(_survey.is_drawn(terrain) and frames > 10 and lines.call() == whole, "the surveyor draws it while the game goes on (%d frames)" % frames)
 	await process_frame
 	_expect(not surveyor.is_processing(), "and rests when it is done")
+	_check_makes_way(surveyor, terrain)
 
 	var drawn: Object = _survey._drawing
 	var at: Vector3 = terrain.corridor[terrain.corridor.size() / 2]
@@ -247,6 +248,32 @@ func _check_drawing() -> void:
 	_expect(_survey.is_drawn(terrain), "an avalanche does not rub the guidebook out")
 	terrain.undo_changes()
 	_expect(_survey.is_drawn(terrain) and _survey._drawing == drawn, "nor does a new day on the same mountain")
+
+
+## On the way down the surveyor has what the ground ahead leaves of a frame
+func _check_makes_way(surveyor: Node, terrain: Object) -> void:
+	var states: Node = root.get_node("/root/GameStateManager")
+	var was: int = states.current_state
+	var printer: Object = surveyor._printer
+	var counting := GDScript.new()
+	counting.source_code = "extends \"res://src/systems/terrain/topo_map_generator.gd\"\nvar left := []\nfunc go_on(_terrain: TerrainService, until_usec: int) -> bool:\n\tleft.append(until_usec - Time.get_ticks_usec())\n\treturn false\n"
+	counting.reload()
+	surveyor._printer = counting.new()
+	states.current_state = _enums.GameState["DESCENT"]
+	for busy: int in [surveyor.RIDING_BUDGET_USEC, 0, 1000]:
+		terrain.busy_usec = busy
+		surveyor._process(0.016)
+	var left: Array = surveyor._printer.left
+	_expect(left.size() == 2 and left[0] > 1000 and left[1] <= surveyor.RIDING_BUDGET_USEC - 1000,
+		"on the way down it takes what the ground ahead leaves of its time, if that is worth it (%s us)" % [left])
+	left.clear()
+	terrain.busy_usec = 5 * surveyor.RIDING_BUDGET_USEC
+	for _frame in range(10):
+		surveyor._process(0.016)
+	_expect(left.size() == 5 and left.min() > 1000, "and has a turn in every other frame where that leaves nothing (%d of 10)" % left.size())
+	terrain.busy_usec = 0
+	states.current_state = was
+	surveyor._printer = printer
 
 
 ## Work that is done a little in every frame. (One slice in ten may be longer: the

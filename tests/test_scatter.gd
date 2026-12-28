@@ -868,55 +868,68 @@ func _check_drawing(terrain: Object, id: String) -> void:
 	var no_shadow := 0
 	var most_drawn := 0
 	var sudden := 0
+	var too_small := 0
+	var beyond := 0
 	for along in [0.0, 0.33, 0.66, 1.0]:
-		var eye := corridor[roundi(along * float(corridor.size() - 1))] + Vector3(0.0, 3.0, 0.0)
-		rings.focus_on(eye)
-		var times := {}
-		var shaded := {}
-		var drawn := 0
-		for draw_set in rings.draw_sets:
-			for ring in draw_set.rings:
-				var buffer := _drawn(rings, draw_set, ring)
-				if buffer.size() != ring.instance.multimesh.instance_count * 12 or ring.instance.visible != (buffer.size() > 0):
-					unready += 1
-				if buffer.size() > 0:
-					drawn += 1 if ring.instance.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_ON else 2
-				var from: float = ring.material.get_shader_parameter("drawn_from")
-				var to: float = ring.material.get_shader_parameter("drawn_to")
-				var gone_at: float = ring.material.get_shader_parameter("gone_at")
-				var gone_per_metre: float = ring.material.get_shader_parameter("gone_per_metre")
-				for n in range(0, buffer.size(), 12):
-					var at := Vector3(buffer[n + 3], buffer[n + 7], buffer[n + 11])
-					var away := eye.distance_to(at)
-					if away < from or away >= to or away >= minf(gone_at, gone_per_metre * Vector3(buffer[n + 1], buffer[n + 5], buffer[n + 9]).length()):
-						continue
-					# (which of them end with the ring, so that they shrink away before it does)
-					if draw_set.kind == BOULDER:
-						var narrower := Vector3(buffer[n], buffer[n + 4], buffer[n + 8]).length() < 0.999 * Vector3(buffer[n + 1], buffer[n + 5], buffer[n + 9]).length()
-						sudden += int(narrower == seen_afar.has(at))
-					if ring.look == looks["SHADOW"]:
-						shaded[at] = true
-					else:
-						times[at] = int(times.get(at, 0)) + 1
-						if not known.has(at) and strangers.size() < 5:
-							strangers.append("%s %s in the %s ring at %s" % [_scatter_script.KIND_NAMES[draw_set.kind], draw_set.variant, rings.LOOK_NAMES[ring.look], at])
-		for at: Vector3 in times:
-			if times[at] > 1:
-				twice += 1
-			if not known.has(at):
-				unknown += 1
-		for at: Vector3 in known:
-			var away := eye.distance_to(at)
-			var to := _seen_to(rings, known[at][0], known[at][1], known[at][2])
-			if away < to - 0.01 and not times.has(at):
-				missing += 1
-			if known[at][0] == CONIFER and away < rings._reach["shade"] - 0.01 and not shaded.has(at):
-				no_shadow += 1
-		most_drawn = maxi(most_drawn, drawn)
+		var focus := corridor[roundi(along * float(corridor.size() - 1))] + Vector3(0.0, 3.0, 0.0)
+		rings.focus_on(focus)
+		# (The camera goes on for some metres before the rings follow)
+		for eye: Vector3 in [focus, focus + Vector3(4.5, 2.0, -6.0)]:
+			var times := {}
+			var shaded := {}
+			var drawn := 0
+			for draw_set in rings.draw_sets:
+				for ring in draw_set.rings:
+					var buffer := _drawn(rings, draw_set, ring)
+					if buffer.size() != ring.instance.multimesh.instance_count * 12 or ring.instance.visible != (buffer.size() > 0):
+						unready += 1
+					if buffer.size() > 0:
+						drawn += 1 if ring.instance.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_ON else 2
+					var from: float = ring.material.get_shader_parameter("drawn_from")
+					var to: float = ring.material.get_shader_parameter("drawn_to")
+					var gone_at: float = ring.material.get_shader_parameter("gone_at")
+					var gone_per_metre: float = ring.material.get_shader_parameter("gone_per_metre")
+					for n in range(0, buffer.size(), 12):
+						var at := Vector3(buffer[n + 3], buffer[n + 7], buffer[n + 11])
+						var away := eye.distance_to(at)
+						var size := Vector3(buffer[n + 1], buffer[n + 5], buffer[n + 9]).length()
+						# (a tile is 23 m across)
+						if draw_set.kind == BOULDER and ring.hold == rings.Hold["ROUND"] and size < rings.SMALL_BLOCK \
+								and Vector2(at.x - focus.x, at.z - focus.z).length() > rings.SMALL_BLOCK * gone_per_metre + rings._slack_of(ring) + 23.0:
+							too_small += 1
+						if ring.look == looks["NEAR"] and ring.hold == rings.Hold["ROUND"] and focus.distance_to(at) > ring.outer + rings._slack_of(ring) + 0.01:
+							beyond += 1
+						if away < from or away >= to or away >= minf(gone_at, gone_per_metre * size):
+							continue
+						# (which of them end with the ring, so that they shrink away before it does)
+						if draw_set.kind == BOULDER:
+							var narrower := Vector3(buffer[n], buffer[n + 4], buffer[n + 8]).length() < 0.999 * size
+							sudden += int(narrower == seen_afar.has(at))
+						if ring.look == looks["SHADOW"]:
+							shaded[at] = true
+						else:
+							times[at] = int(times.get(at, 0)) + 1
+							if not known.has(at) and strangers.size() < 5:
+								strangers.append("%s %s in the %s ring at %s" % [_scatter_script.KIND_NAMES[draw_set.kind], draw_set.variant, rings.LOOK_NAMES[ring.look], at])
+			for at: Vector3 in times:
+				if times[at] > 1:
+					twice += 1
+				if not known.has(at):
+					unknown += 1
+			for at: Vector3 in known:
+				var away := eye.distance_to(at)
+				var to := _seen_to(rings, known[at][0], known[at][1], known[at][2])
+				if away < to - 0.01 and not times.has(at):
+					missing += 1
+				if known[at][0] == CONIFER and away < rings._reach["shade"] - 0.01 and not shaded.has(at):
+					no_shadow += 1
+			most_drawn = maxi(most_drawn, drawn)
 	_expect(twice == 0 and missing == 0 and unknown == 0 and unready == 0,
 		"%s: the rings draw each of %d things once, out to where it can be seen, from any place (%d twice, %d not, %d that do not stand there%s, %d rings stale)" % [
 		id, known.size(), twice, missing, unknown, "".join(strangers), unready])
 	_expect(sudden == 0, "%s: blocks that nothing stands for in the distance are marked for it (%d not)" % [id, sudden])
+	_expect(too_small == 0, "%s: and a small one is not handed over where it is long gone (%d are)" % [id, too_small])
+	_expect(beyond == 0, "%s: nor does a full mesh wait for the camera further off than it goes before the rings follow (%d)" % [id, beyond])
 	_expect(no_shadow == 0, "%s: and the shadow of every tree near by (not of %d)" % [id, no_shadow])
 	# (Everything else in a frame takes about as many again)
 	_expect(most_drawn <= 100 + 3 * bands, "%s: that is at most %d draw calls, shadows included" % [id, most_drawn])

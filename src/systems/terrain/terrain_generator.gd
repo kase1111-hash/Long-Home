@@ -305,12 +305,7 @@ func _update_lod_from_camera(at_once: bool = true) -> void:
 
 ## The ground shader with its textures; _dress_for_mountain() gives it the colours
 func _create_ground_material() -> ShaderMaterial:
-	if _noise_map == null or _wind_map == null or _cell_maps.is_empty():
-		var started := Time.get_ticks_msec()
-		_noise_map = _make_noise_map()
-		_wind_map = _make_wind_map()
-		_cell_maps = _make_cell_maps()
-		print("[TerrainGenerator] Ground textures made in %d ms" % (Time.get_ticks_msec() - started))
+	make_textures(NEVER)
 	var material := ShaderMaterial.new()
 	material.shader = GROUND_SHADER
 	material.set_shader_parameter("noise_map", _noise_map)
@@ -318,6 +313,21 @@ func _create_ground_material() -> ShaderMaterial:
 	material.set_shader_parameter("cell_map", _cell_maps[0])
 	material.set_shader_parameter("third_cell_map", _cell_maps[1])
 	return material
+
+
+## Make the textures of the ground shader, one after the other until this time
+## (Time.get_ticks_usec). True when all of them are there. The first generator needs
+## them; in a browser they are made before it, with pictures in between
+static func make_textures(until_usec: int) -> bool:
+	if _noise_map == null:
+		_noise_map = _make_noise_map()
+	elif _wind_map == null:
+		_wind_map = _make_wind_map()
+	elif _cell_maps.is_empty():
+		_cell_maps = _make_cell_maps()
+	if not _cell_maps.is_empty():
+		return true
+	return make_textures(until_usec) if Time.get_ticks_usec() < until_usec else false
 
 
 ## The colours and beds of this mountain's rock, how much grows between it and

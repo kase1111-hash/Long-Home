@@ -421,6 +421,25 @@ func _check_live(terrain: Object) -> void:
 	_expect(not terrain.has_pending_meshes(), "and is drawn before the climber sets out")
 	_expect(_deepest_old_debris(terrain) > 0.3, "old debris lies on the slopes")
 
+	# In a browser the first ones are laid in slices behind the note
+	var laid: Array[Array] = []
+	var slices := 0
+	var browser: GDScript = load("res://src/systems/web/browser_host.gd")
+	for is_sliced: bool in [false, true]:
+		terrain.undo_changes()
+		browser.in_slices = is_sliced
+		system._on_descent_ready()
+		var changed: bool = terrain.modified
+		while not system.lay_first(0):
+			slices += 1
+		laid.append([changed, terrain.grid.heights.duplicate(), system._recent_places.duplicate()])
+	browser.in_slices = false
+	_expect(laid[0][0] and not laid[1][0] and slices > 20, "they can be laid in slices (%d)" % slices)
+	_expect(laid[0][1] == laid[1][1] and laid[0][2] == laid[1][2], "and are the same then")
+	recent = system.find_children("RecentAvalanche*", "", false, false).filter(func(one: Node) -> bool: return not one.is_queued_for_deletion())
+	system.natural_scale = 0.0
+	system.trigger_scale = 0.0
+
 	# Stand safe on the summit while the mountain moves
 	_place(player, terrain, Vector2(terrain.start_position.x, terrain.start_position.z))
 	for _f in range(3000):
@@ -923,7 +942,15 @@ func _check_small_steps(terrain: Object, system: Object) -> void:
 	var known: Object = system.field
 	system.field = known.get_script().begin(terrain, system.conditions)
 	system._recent_places = PackedVector2Array([Vector2(terrain.goal_position.x, terrain.goal_position.z)])
+	# (Physics frames that follow a long picture in one go share the work of one)
+	var times := 0
+	for _tick in range(8):
+		var before := [system.field._tile, system.field._row, system.field._known.count(1)]
+		system._physics_process(1.0 / 60.0)
+		times += int(before != [system.field._tile, system.field._row, system.field._known.count(1)])
+	_expect(times == 1, "after a long picture the snow is not read on in every physics frame there is to catch up (%d of 8)" % times)
 	while system._recent_dice == null and not system._recent_places.is_empty():
+		system._worked_in = -1
 		system._physics_process(1.0 / 60.0)
 	_expect(system._was_at.is_finite() and system.field._next_tile(system._was_at, system.NEAR_REACH) < 0, "the snow round the climber is read first")
 	system._recent_places.clear()

@@ -7,10 +7,11 @@ extends Node3D
 ## Each mesh variant has a few MultiMeshInstance3D nodes, one per ring round the
 ## camera (_rings_for). What a chunk holds of it stands in one buffer, sorted by
 ## tiles of 16 m, so what lies in a ring is a handful of slices, put together
-## afresh when the camera has moved a few metres (_fill). Which tiles those are is
-## reckoned generously; the shader leaves out what is nearer or further than the
-## ring's own edges (view_from, drawn_from, drawn_to), so that every object is
-## drawn exactly once, and lets things shrink away where they are no longer seen.
+## afresh when the camera has moved a few metres (_fill). That takes in what the
+## ring comes to until the next time; the shader leaves out what is nearer or
+## further than the ring's own edges (view_from, drawn_from, drawn_to), so that
+## every object is drawn exactly once, and lets things shrink away where they are
+## no longer seen.
 ##
 ## Trees and big blocks are known for the whole mountain (add_known), and so is
 ## the forest in the distance: it stands still in blocks as deep as BAND, each
@@ -37,7 +38,7 @@ const TILE_COUNT := TILES * TILES
 ## The rings follow the camera in two companies, the near ones and those that
 ## reach further than WIDE (metres). For each: how far the camera moves before they
 ## follow, a few of them in every frame, and how much further it may be by when
-## the last of them has. So much further than its edges a ring takes tiles in.
+## the last of them has. So much further than its edges a ring takes things in.
 ## After a longer jump (a cut to another camera) they follow at once
 const WIDE := 100.0
 const FOLLOW: Array[float] = [4.0, 20.0]
@@ -89,6 +90,10 @@ const LEAST_DISTANT := 2.3
 ## it is: nobody sees it, but the shader can tell by it that nothing stands for the
 ## block in the distance (shown() in scatter_rock.gdshader)
 const PASSING := 0.998
+## Blocks under this size (metres), half of them all, are gone long before the ring
+## ends that draws them ("boulders_small"), and are not even handed over from there
+## on
+const SMALL_BLOCK := 1.0
 
 ## In the distance all trees are drawn as one of three (by variant, a
 ## ScatterMeshes.Conifer), and boulders as a bare or as a snowy block
@@ -121,9 +126,11 @@ const BOULDER_STYLES: Array[int] = [
 
 ## What one chunk holds of a mesh variant: the placement of every instance, 12
 ## floats each, and which is the first of each tile (and at the end how many
-## there are)
+## there are). Small blocks (SMALL_BLOCK) come after all others, tile by tile again
 class Part:
 	var transforms: PackedFloat32Array = PackedFloat32Array()
+	## Where each of them stands
+	var places: PackedVector3Array = PackedVector3Array()
 	var firsts: PackedInt32Array = PackedInt32Array()
 
 
@@ -141,6 +148,8 @@ class Ring:
 	var material: ShaderMaterial = null
 	var inner: float = 0.0
 	var outer: float = INF
+	## At so many times its size a thing is gone (of an authored mesh nothing is)
+	var gone_per_metre: float = INF
 	## Which of the two companies it follows the camera with (WIDE)
 	var company: int = 0
 	var is_waiting: bool = false
@@ -204,7 +213,8 @@ var _eye: Vector3 = Vector3.INF
 ## Rings to be filled, for each company: number of the set * 64 + number of the
 ## ring
 var _waiting: Array[PackedInt32Array] = [PackedInt32Array(), PackedInt32Array()]
-## Ring's edges -> the tiles in it: chunk, first tile, past-the-last tile, ...
+## Ring's edges and company -> the tiles in it: chunk, first tile, past-the-last
+## tile, whether all that stands there is taken, ...
 var _tile_lists: Dictionary = {}
 
 
@@ -271,9 +281,6 @@ func set_picture_detail(level: int) -> void:
 			for ring in draw_set.rings:
 				if ring.look != spec["look"]:
 					continue
-				ring.inner = spec["from"]
-				ring.outer = spec["to"]
-				ring.company = 1 if ring.outer >= WIDE else 0
 				_set_edges(ring, spec)
 				if ring.hold == Hold.BANDS:
 					_see_no_further(ring.instance)
@@ -476,10 +483,14 @@ func _make_materials() -> void:
 			_materials[Vector2i(kind, spec["look"])] = usual.duplicate()
 
 
-## Tell the shader of a ring where its edges are
+## Where a ring begins and ends, for itself and for its shader
 func _set_edges(ring: Ring, spec: Dictionary) -> void:
+	ring.inner = spec["from"]
+	ring.outer = spec["to"]
+	ring.company = 1 if ring.outer >= WIDE else 0
 	if ring.material == null:
 		return
+	ring.gone_per_metre = spec["gone_per_metre"]
 	ring.material.set_shader_parameter("drawn_from", ring.inner)
 	ring.material.set_shader_parameter("drawn_to", minf(ring.outer, 1.0e6))
 	ring.material.set_shader_parameter("gone_at", spec["gone"])
@@ -622,14 +633,11 @@ func _new_ring(draw_set: DrawSet, spec: Dictionary, band: int) -> Ring:
 	ring.look = spec["look"]
 	ring.hold = spec["hold"]
 	ring.band = band
-	ring.inner = spec["from"]
-	ring.outer = spec["to"]
-	ring.company = 1 if ring.outer >= WIDE else 0
 	ring.shadow = spec["shadow"]
 	ring.mesh = _mesh_for(draw_set.kind, draw_set.variant, ring.look)
 	if not _authored.has(Vector3i(draw_set.kind, draw_set.variant, ring.look)):
 		ring.material = _materials[Vector2i(draw_set.kind, ring.look)]
-		_set_edges(ring, spec)
+	_set_edges(ring, spec)
 	var instance := MultiMeshInstance3D.new()
 	instance.name = "%s_%d_%s" % [TerrainScatter.KIND_NAMES[draw_set.kind], draw_set.variant, LOOK_NAMES[ring.look]]
 	if ring.hold == Hold.BANDS:
@@ -660,6 +668,7 @@ func add_known(square: Vector2i, forest: ScatterForest, from: int, to: int, bloc
 		for n in range(order.size()):
 			var tree := order[n] & 0xFFFFFF
 			_write(part.transforms, n * 12, forest.basis_of(tree), forest.sizes[tree], forest.places[tree])
+			part.places[n] = forest.places[tree]
 			forest.draw_places[tree] = n
 		draw_sets[number].known[square] = part
 	_add_objects(square, blocks.filter(is_drawn_afar), true)
@@ -687,7 +696,7 @@ func _add_objects(square: Vector2i, objects: Array, is_known: bool) -> Array:
 	var by_set := {}
 	for index in range(objects.size()):
 		var obj: TerrainScatter.ScatterObject = objects[index]
-		_sort_in(by_set, set_number(obj.kind, obj.variant), square, obj.position, index)
+		_sort_in(by_set, set_number(obj.kind, obj.variant), square, obj.position, index, obj.kind == TerrainScatter.Kind.BOULDER and obj.size < SMALL_BLOCK)
 	for number: int in by_set:
 		var order: PackedInt32Array = by_set[number]
 		order.sort()
@@ -698,18 +707,19 @@ func _add_objects(square: Vector2i, objects: Array, is_known: bool) -> Array:
 			if not is_known and obj.kind == TerrainScatter.Kind.BOULDER:
 				basis.x *= PASSING
 			_write(part.transforms, n * 12, basis, obj.size, obj.position)
+			part.places[n] = obj.position
 			obj.draw_place = Vector2i(number, n)
 		(draw_sets[number].known if is_known else draw_sets[number].near)[square] = part
 	return by_set.keys()
 
 
 ## Enter something in the list of its set: the tile it lies in, then its number
-func _sort_in(by_set: Dictionary, number: int, square: Vector2i, position: Vector3, index: int) -> void:
+func _sort_in(by_set: Dictionary, number: int, square: Vector2i, position: Vector3, index: int, is_small: bool = false) -> void:
 	var side := _ground.cell * float(_ground.grid.chunk_resolution)
 	var x := clampi(int(((position.x - _ground.origin.x) / side - float(square.x)) * float(TILES)), 0, TILES - 1)
 	var z := clampi(int(((position.z - _ground.origin.y) / side - float(square.y)) * float(TILES)), 0, TILES - 1)
 	var list: PackedInt32Array = by_set.get(number, PackedInt32Array())
-	list.append((z * TILES + x) << 24 | index)
+	list.append(((TILE_COUNT if is_small else 0) + z * TILES + x) << 24 | index)
 	by_set[number] = list
 
 
@@ -717,8 +727,9 @@ func _sort_in(by_set: Dictionary, number: int, square: Vector2i, position: Vecto
 func _new_part(order: PackedInt32Array) -> Part:
 	var part := Part.new()
 	part.transforms.resize(order.size() * 12)
-	part.firsts.resize(TILE_COUNT + 1)
-	for tile in range(TILE_COUNT + 1):
+	part.places.resize(order.size())
+	part.firsts.resize(TILE_COUNT * 2 + 1)
+	for tile in range(part.firsts.size()):
 		part.firsts[tile] = order.bsearch(tile << 24)
 	return part
 
@@ -749,6 +760,7 @@ func move(square: Vector2i, place: Vector2i, is_known: bool, by: float) -> void:
 	var part: Part = (draw_set.known if is_known else draw_set.near).get(square)
 	if part != null:
 		part.transforms[place.y * 12 + 7] += by
+		part.places[place.y].y += by
 
 
 ## A chunk's part of a set is not what it was: fill the rings that show it anew.
@@ -795,8 +807,8 @@ func focus_on(point: Vector3) -> void:
 
 func _set_focus(company: int, point: Vector3) -> void:
 	_focuses[company] = point
-	for key: Vector2 in _tile_lists.keys():
-		if (key.y >= WIDE) == (company == 1):
+	for key: Vector4 in _tile_lists.keys():
+		if int(key.z) == company:
 			_tile_lists.erase(key)
 	for number in range(draw_sets.size()):
 		var rings := draw_sets[number].rings
@@ -826,21 +838,45 @@ func _gather(draw_set: DrawSet, ring: Ring) -> PackedFloat32Array:
 			for part: Part in draw_sets[number].known.values():
 				drawn.append_array(part.transforms)
 		return drawn
-	var tiles := _tiles_in(ring)
-	for n in range(0, tiles.size(), 4):
-		var square := Vector2i(tiles[n], tiles[n + 1])
-		for parts: Dictionary in [draw_set.known, draw_set.near]:
-			var part: Part = parts.get(square)
-			if part == null:
-				continue
-			if tiles[n + 2] == 0 and tiles[n + 3] == TILE_COUNT:
-				drawn.append_array(part.transforms)
-				continue
-			var from := part.firsts[tiles[n + 2]]
-			var to := part.firsts[tiles[n + 3]]
-			if to > from:
-				drawn.append_array(part.transforms.slice(from * 12, to * 12))
+	if not draw_set.known.is_empty():
+		_take(drawn, draw_set.known, ring, ring.outer, false)
+	if not draw_set.near.is_empty():
+		_take(drawn, draw_set.near, ring, ring.outer, false)
+		if draw_set.kind == TerrainScatter.Kind.BOULDER:
+			_take(drawn, draw_set.near, ring, minf(ring.outer, SMALL_BLOCK * ring.gone_per_metre), true)
 	return drawn
+
+
+## Add what stands in a ring out to an edge: its small blocks, or all the rest. Of
+## tiles that an edge goes through, full meshes are picked one by one: a third of
+## them would lie outside. For cheap ones that would cost more than it saves
+func _take(drawn: PackedFloat32Array, parts: Dictionary, ring: Ring, edge: float, are_small: bool) -> void:
+	var tiles := _tiles_in(ring, edge)
+	var middle := _focuses[ring.company]
+	var inner := pow(maxf(ring.inner - _slack_of(ring), 0.0), 2.0)
+	var outer := pow(edge + _slack_of(ring), 2.0)
+	var begin := TILE_COUNT if are_small else 0
+	for n in range(0, tiles.size(), 5):
+		var part: Part = parts.get(Vector2i(tiles[n], tiles[n + 1]))
+		if part == null:
+			continue
+		var from := part.firsts[begin + tiles[n + 2]]
+		var to := part.firsts[begin + tiles[n + 3]]
+		if tiles[n + 4] == 0:
+			# An edge goes through these tiles: only what is within it, up to the
+			# first that is not, and on from there
+			var places := part.places
+			for i in range(from, to):
+				var away := middle.distance_squared_to(places[i])
+				if away < outer and away >= inner:
+					continue
+				if i > from:
+					drawn.append_array(part.transforms.slice(from * 12, i * 12))
+				from = i + 1
+		if to - from == part.places.size():
+			drawn.append_array(part.transforms)
+		elif to > from:
+			drawn.append_array(part.transforms.slice(from * 12, to * 12))
 
 
 ## One block of the forest in the distance, and how far it reaches
@@ -933,22 +969,24 @@ static func _spans_along(begin: float, width: float, count: int, to_middle: bool
 	return spans
 
 
-## The tiles a ring takes in, as runs: chunk x, chunk z, first tile, past-the-last
-## tile. With our own shader those that can hold anything between its edges; for an
-## authored mesh those whose middle lies there
-func _tiles_in(ring: Ring) -> PackedInt32Array:
+## The tiles a ring takes in out to an edge, as runs: chunk x, chunk z, first tile,
+## past-the-last tile, and 0 if an edge goes through them and what stands there is
+## to be picked one by one (_take), else 1. With our own shader those that can hold
+## anything between its edges; for an authored mesh those whose middle lies there
+func _tiles_in(ring: Ring, edge: float) -> PackedInt32Array:
 	var is_exact := ring.material == null
-	var key := Vector2(ring.inner - (0.5 if is_exact else 0.0), ring.outer)
+	var is_picked := ring.look == Look.NEAR and not is_exact
+	var key := Vector4(ring.inner - (0.5 if is_exact else 0.0), edge, ring.company, 1.0 if is_picked else 0.0)
 	if _tile_lists.has(key):
 		return _tile_lists[key]
 	var runs := PackedInt32Array()
 	_tile_lists[key] = runs
-	if ring.outer <= ring.inner:
+	if edge <= ring.inner:
 		return runs
 	var middle := _focuses[ring.company]
 	var slack := 0.0 if is_exact else _slack_of(ring)
 	var inner := maxf(ring.inner - slack, 0.0)
-	var outer := ring.outer + slack
+	var outer := edge + slack
 	var side := _ground.cell * float(_ground.grid.chunk_resolution)
 	var at := (Vector2(middle.x, middle.z) - _ground.origin) / side
 	var reach := outer / side
@@ -980,20 +1018,27 @@ func _tiles_in(ring: Ring) -> PackedInt32Array:
 			if near >= outer or far < inner:
 				continue
 			if far < outer and near >= inner:
-				runs.append_array(PackedInt32Array([square.x, square.y, 0, TILE_COUNT]))
+				runs.append_array(PackedInt32Array([square.x, square.y, 0, TILE_COUNT, 1]))
 				continue
-			var from := -1
+			var from := 0
+			var was := -1
 			for n in range(TILE_COUNT):
 				var on_x := (x * TILES + n % TILES) * 2
 				var on_z := (z * TILES + n / TILES) * 2
-				if tiles_x[on_x] + tiles_z[on_z] + near_y < outer and tiles_x[on_x + 1] + tiles_z[on_z + 1] + far_y >= inner:
-					if from < 0:
-						from = n
-				elif from >= 0:
-					runs.append_array(PackedInt32Array([square.x, square.y, from, n]))
-					from = -1
-			if from >= 0:
-				runs.append_array(PackedInt32Array([square.x, square.y, from, TILE_COUNT]))
+				near = tiles_x[on_x] + tiles_z[on_z] + near_y
+				far = tiles_x[on_x + 1] + tiles_z[on_z + 1] + far_y
+				# (-1: outside, 0: an edge goes through it, 1: inside)
+				var how := -1
+				if near < outer and far >= inner:
+					how = 1 if not is_picked or far < outer and near >= inner else 0
+				if how == was:
+					continue
+				if was >= 0:
+					runs.append_array(PackedInt32Array([square.x, square.y, from, n, was]))
+				from = n
+				was = how
+			if was >= 0:
+				runs.append_array(PackedInt32Array([square.x, square.y, from, TILE_COUNT, was]))
 	_tile_lists[key] = runs
 	return runs
 

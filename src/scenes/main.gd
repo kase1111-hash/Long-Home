@@ -780,7 +780,6 @@ func _show_planning() -> void:
 				if wait == _planning_waits and GameStateManager.current_state != GameEnums.GameState.DESCENT:
 					browser.done()
 				return
-			browser.done()
 		else:
 			_ensure_terrain_loaded(mountain.id)
 
@@ -801,6 +800,9 @@ func _show_planning() -> void:
 		planning_screen.refresh()
 
 	UIFocus.take(planning_screen.confirm_button)
+	if browser != null:
+		# (Making the screen takes a moment too)
+		browser.done()
 
 	print("[Main] Planning screen loaded")
 
@@ -882,12 +884,18 @@ func _start_descent() -> void:
 
 	if browser != null:
 		await browser.announce(SETTING_OUT_TEXT)
+		browser.hide_world()
 
 	# Initialize gameplay systems (terrain, environment, player, goal, HUD);
 	# the world is revealed inside, once the climber and camera are placed
 	await _initialize_descent_systems()
 
 	if browser != null:
+		var avalanche_system := ServiceLocator.get_service("AvalancheSystem") as AvalancheSystem
+		if avalanche_system != null:
+			await _work_in_slices(avalanche_system.lay_first)
+		# (The climber dresses in the first frame, and is to be rehearsed dressed)
+		await _let_a_picture_by()
 		await browser.rehearse(world)
 
 	# From here on frames count. In a browser the note stays up while the picture
@@ -928,7 +936,10 @@ func _initialize_descent_systems() -> void:
 
 	# 2. Initialize environment services
 	_setup_environment(run)
+	await _let_a_picture_by()
+	await _work_in_slices(environment_service.get_visuals().horizon.step)
 	RouteCard.get_ready(run, terrain_service)
+	await _let_a_picture_by()
 
 	# 2b. Create gameplay simulation systems (body, sliding, rope, risk, fatal, tutorial)
 	_bootstrap_descent_systems()
@@ -936,6 +947,7 @@ func _initialize_descent_systems() -> void:
 		var avalanche_system := ServiceLocator.get_service("AvalancheSystem") as AvalancheSystem
 		if avalanche_system != null:
 			avalanche_system.pending_restore = mountain_saved["avalanches"]
+	await _let_a_picture_by()
 
 	# 3. Spawn player at start position
 	_spawn_player(run)
@@ -1031,6 +1043,9 @@ func _have_terrain_at_hand(mountain_id: String) -> bool:
 ## more (nobody loads on then; the next call goes on from there, or begins anew
 ## for another mountain).
 func _load_in_slices(mountain_id: String, text: String, is_wanted: Callable) -> bool:
+	await _work_in_slices(TerrainGenerator.make_textures)
+	if not is_wanted.call():
+		return false
 	if _have_terrain_at_hand(mountain_id):
 		return true
 	while not terrain_service.step_loading(LOADING_SLICE_MS):
@@ -1039,6 +1054,21 @@ func _load_in_slices(mountain_id: String, text: String, is_wanted: Callable) -> 
 		if not is_wanted.call():
 			return false
 	return true
+
+
+## Go on with a piece of work a slice at a time until all of it is done. It is told
+## until when it may take (Time.get_ticks_usec), and says whether it is done; what
+## was done in one go already costs nothing here.
+func _work_in_slices(work: Callable) -> void:
+	while not work.call(Time.get_ticks_usec() + int(LOADING_SLICE_MS * 1000.0)):
+		await get_tree().process_frame
+
+
+## In a browser the page shows a picture between two steps of setting out, instead
+## of standing still for all of them together
+func _let_a_picture_by() -> void:
+	if browser != null:
+		await get_tree().process_frame
 
 
 func _setup_environment(run: RunContext) -> void:

@@ -19,7 +19,8 @@ extends Node3D
 ##
 ## Built once for each mountain from seeded noise and a handful of peaks, always
 ## the same for the same mountain. Purely to look at: nothing here has a
-## collider or casts a shadow.
+## collider or casts a shadow. That is half a second of work and more: in a
+## browser, which stands still meanwhile, it is done a slice at a time (start, step).
 
 # =============================================================================
 # CONSTANTS
@@ -221,6 +222,18 @@ var _ridge_marks: PackedFloat32Array = PackedFloat32Array()
 ## The terrain it was built for (TerrainService.load_serial)
 var _built_serial: int = -1
 
+## What is still to be done of the build under way: each step does one part of its
+## work, is told which, and says whether that was the last of it
+var _steps: Array[Callable] = []
+var _part: int = 0
+var _build_usec: int = 0
+## The rim smoothed over a few and over many vertices, how it slopes, and how
+## steeply the flank below falls in the end (while the flanks are being shaped)
+var _near_rim: PackedFloat32Array = PackedFloat32Array()
+var _broad_rim: PackedFloat32Array = PackedFloat32Array()
+var _broad_slope: PackedFloat32Array = PackedFloat32Array()
+var _falls: PackedFloat32Array = PackedFloat32Array()
+
 
 # =============================================================================
 # LIFECYCLE
@@ -246,38 +259,83 @@ func _init() -> void:
 
 ## (Re)build everything round the terrain now loaded in the service
 func build(terrain: TerrainService) -> void:
+	start(terrain)
+	step(TerrainDetail.NEVER)
+
+
+## Begin to do so; step() goes on with it
+func start(terrain: TerrainService) -> void:
 	if terrain == null or terrain.generator == null or not terrain.is_loaded() or terrain.load_serial == _built_serial:
 		return
-	var started := Time.get_ticks_usec()
 	_built_serial = terrain.load_serial
-	_clear()
-	_read_mountain(terrain)
-	_find_middle_line(terrain.grid)
-	_read_rim(terrain)
-	_measure_levels(terrain.grid)
-	_place_eyes()
-	_lay_out_rows()
-	_raise_peaks()
-	_shape_flanks()
-	_shape_land()
-	_find_normals(_row_start.size())
-	_paint_flanks()
-	_paint_land()
-	_build_meshes(terrain)
-	_plant_trees()
-	_dress_land(terrain)
-	build_ms = roundi((Time.get_ticks_usec() - started) / 1000.0)
-	print("[HorizonRange] %s: %d massifs, valley floor at %.0f m, %.1f k triangles and %d trees in %d ms" % [
-		terrain.current_mountain, _peaks.size(), _lowest - VALLEY_DEPTH, triangle_count / 1000.0, tree_places.size(), build_ms
-	])
+	_build_usec = 0
+	_part = 0
+	_steps = [
+		_whole(func() -> void:
+			_clear()
+			_read_mountain(terrain)
+			_find_middle_line(terrain.grid)
+			_read_rim(terrain)),
+		_whole(func() -> void:
+			_measure_levels(terrain.grid)
+			_place_eyes()),
+		_whole(_lay_out_rows),
+		_whole(_raise_peaks),
+		_shape_flanks,
+		_shape_land,
+		_whole(func() -> void: _find_normals(_row_start.size())),
+		_whole(_paint_flanks),
+		_whole(_paint_land),
+		_build_flanks.bind(terrain),
+		_whole(_build_land),
+		_whole(_plant_trees),
+		_whole(func() -> void:
+			_dress_land(terrain)
+			print("[HorizonRange] %s: %d massifs, valley floor at %.0f m, %.1f k triangles and %d trees" % [
+				terrain.current_mountain, _peaks.size(), _lowest - VALLEY_DEPTH, triangle_count / 1000.0, tree_places.size()])),
+	]
+
+
+## Go on building until this time (Time.get_ticks_usec). True when all is there
+func step(until_usec: int) -> bool:
+	var started := Time.get_ticks_usec()
+	var was_building := is_building()
+	while is_building():
+		if _steps[0].call(_part):
+			_steps.pop_front()
+			_part = 0
+		else:
+			_part += 1
+		if Time.get_ticks_usec() >= until_usec:
+			break
+	_build_usec += Time.get_ticks_usec() - started
+	if was_building and not is_building():
+		build_ms = roundi(_build_usec / 1000.0)
+		print("[HorizonRange] Built in %d ms" % build_ms)
+	return not is_building()
+
+
+func is_building() -> bool:
+	return not _steps.is_empty()
+
+
+## A step that does its work in one go
+static func _whole(work: Callable) -> Callable:
+	return func(_which: int) -> bool:
+		work.call()
+		return true
 
 
 ## The ground at the rim may have changed (an avalanche, a fallen bridge): let
 ## the flanks begin at its new heights again. Only what lies outside the change
 ## is worked out anew
 func follow_rim(terrain: TerrainService) -> void:
-	if terrain == null or terrain.load_serial != _built_serial or _flanks.is_empty():
+	if terrain == null or terrain.load_serial != _built_serial:
 		return
+	# (What has not been begun yet will read the rim as it is by then)
+	if is_building() and _build_usec == 0:
+		return
+	step(TerrainDetail.NEVER)
 	# (A vertex leans with its neighbours)
 	var read := _rim_in(terrain.changed_area.grow(1.5 * terrain.grid.cell_size))
 	if read.is_empty():
@@ -801,32 +859,27 @@ func _add_peak(rng: RandomNumberGenerator, lap: Vector2, away: float, over: floa
 
 
 ## The flanks: they leave the rim as steeply as the ground does there, turn over
-## into faces and ridges, and break up into ribs and gullies further down
-func _shape_flanks() -> void:
+## into faces and ridges, and break up into ribs and gullies further down. A row at
+## a time, after what they begin with
+func _shape_flanks(part: int) -> bool:
+	if part == 0:
+		_measure_falls()
+	else:
+		_shape_flank_row(part)
+	return part + 1 >= _row_away.size() or _row_away[part + 1] > FLANK_REACH
+
+
+func _measure_falls() -> void:
 	var count := _corners[4]
 	var raw := PackedFloat32Array()
 	raw.resize(count + 1)
 	for i in range(count + 1):
 		raw[i] = _rim[i].y
-	var near := _smoothed(raw, 5)
-	var broad := _smoothed(raw, 32)
-	var slope := _smoothed(_rim_slope, 10)
-
-	var ribs := FastNoiseLite.new()
-	ribs.seed = _seed
-	ribs.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
-	ribs.frequency = 1.0
-	ribs.fractal_type = FastNoiseLite.FRACTAL_RIDGED
-	ribs.fractal_octaves = 3
-	var bumps := FastNoiseLite.new()
-	bumps.seed = _seed + 1
-	bumps.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
-	bumps.frequency = 1.0 / 26.0
-	bumps.fractal_octaves = 2
-
-	# How steeply each part of the flank falls in the end
-	var fall := PackedFloat32Array()
-	fall.resize(count + 1)
+	_near_rim = _smoothed(raw, 5)
+	_broad_rim = _smoothed(raw, 32)
+	_broad_slope = _smoothed(_rim_slope, 10)
+	var ribs := _rib_noise()
+	_falls.resize(count + 1)
 	for i in range(count + 1):
 		var place := _lap_of(Vector2(_rim[i].x, _rim[i].z))
 		var lap := Vector2(place.x, place.y)
@@ -837,39 +890,70 @@ func _shape_flanks() -> void:
 		var gentle := 1.0 - smoothstep(0.35, 1.1, _apart(lap, _down))
 		var ray := _rays[i] * 1.3
 		var face := FACE_FALL * (1.0 + 0.22 * ribs.get_noise_2d(ray.x + 9.0, ray.y)) * (1.0 - 0.32 * gentle)
-		fall[i] = lerpf(face, RIDGE_FALL, ridge)
-
-	for row in range(1, _row_away.size()):
-		var away := _row_away[row]
-		if away > FLANK_REACH:
-			break
-		var slots := _row_slots[row]
-		var at := _row_start[row]
-		var to_near := smoothstep(0.0, 14.0, away)
-		var to_broad := smoothstep(10.0, 95.0, away)
-		var carried := 24.0 * (1.0 - exp(-away / 24.0))
-		var fallen := away - 42.0 * (1.0 - exp(-away / 42.0))
-		var rib_height := 24.0 * smoothstep(5.0, 110.0, away) + 34.0 * smoothstep(90.0, 380.0, away)
-		var bump_height := 1.3 * smoothstep(0.0, 10.0, away) + 4.0 * smoothstep(10.0, 80.0, away)
-		var down := away / 330.0
-		# (In the end it goes under the ground out there)
-		var sunk := 400.0 * smoothstep(0.7 * FLANK_REACH, FLANK_REACH, away)
-		for k in range(slots.size() - 1):
-			var i := slots[k]
-			var point := _points[at + k]
-			var height := lerpf(lerpf(raw[i], near[i], to_near), broad[i], to_broad)
-			height += slope[i] * carried - fall[i] * fallen - sunk
-			# Ribs run down the fall line: the noise is drawn out that way
-			var ray := _rays[at + k] * 5.2
-			height += rib_height * (ribs.get_noise_3d(ray.x, down, ray.y) - 0.25)
-			height += bump_height * bumps.get_noise_2dv(Vector2(point.x, point.z))
-			point.y = height
-			_points[at + k] = point
-		_points[at + slots.size() - 1] = _points[at]
+		_falls[i] = lerpf(face, RIDGE_FALL, ridge)
 
 
-## The valley, the massifs and the lake, joined to the foot of the flanks
-func _shape_land() -> void:
+func _rib_noise() -> FastNoiseLite:
+	var ribs := FastNoiseLite.new()
+	ribs.seed = _seed
+	ribs.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	ribs.frequency = 1.0
+	ribs.fractal_type = FastNoiseLite.FRACTAL_RIDGED
+	ribs.fractal_octaves = 3
+	return ribs
+
+
+func _shape_flank_row(row: int) -> void:
+	var ribs := _rib_noise()
+	var bumps := FastNoiseLite.new()
+	bumps.seed = _seed + 1
+	bumps.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	bumps.frequency = 1.0 / 26.0
+	bumps.fractal_octaves = 2
+	var away := _row_away[row]
+	var slots := _row_slots[row]
+	var at := _row_start[row]
+	var to_near := smoothstep(0.0, 14.0, away)
+	var to_broad := smoothstep(10.0, 95.0, away)
+	var carried := 24.0 * (1.0 - exp(-away / 24.0))
+	var fallen := away - 42.0 * (1.0 - exp(-away / 42.0))
+	var rib_height := 24.0 * smoothstep(5.0, 110.0, away) + 34.0 * smoothstep(90.0, 380.0, away)
+	var bump_height := 1.3 * smoothstep(0.0, 10.0, away) + 4.0 * smoothstep(10.0, 80.0, away)
+	var down := away / 330.0
+	# (In the end it goes under the ground out there)
+	var sunk := 400.0 * smoothstep(0.7 * FLANK_REACH, FLANK_REACH, away)
+	for k in range(slots.size() - 1):
+		var i := slots[k]
+		var point := _points[at + k]
+		var height := lerpf(lerpf(_rim[i].y, _near_rim[i], to_near), _broad_rim[i], to_broad)
+		height += _broad_slope[i] * carried - _falls[i] * fallen - sunk
+		# Ribs run down the fall line: the noise is drawn out that way
+		var ray := _rays[at + k] * 5.2
+		height += rib_height * (ribs.get_noise_3d(ray.x, down, ray.y) - 0.25)
+		height += bump_height * bumps.get_noise_2dv(Vector2(point.x, point.z))
+		point.y = height
+		_points[at + k] = point
+	_points[at + slots.size() - 1] = _points[at]
+
+
+## The valley, the massifs and the lake, joined to the foot of the flanks. A row at
+## a time, from the last one of the flanks on
+func _shape_land(part: int) -> bool:
+	var first_row := FLANK_ROWS.size() - 1
+	if part == 0:
+		_land_shares.resize(_points.size() - _row_start[first_row])
+		_land_shares.fill(Color(0.0, 0.0, 0.0, 0.0))
+	_shape_land_row(first_row + part)
+	if first_row + part + 1 < _row_away.size():
+		return false
+	_point_the_summits()
+	return true
+
+
+func _shape_land_row(row: int) -> void:
+	var away := _row_away[row]
+	if away < 200.0:
+		return
 	var rough := FastNoiseLite.new()
 	rough.seed = _seed + 2
 	rough.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
@@ -884,100 +968,93 @@ func _shape_land() -> void:
 	rolling.fractal_octaves = 2
 
 	var first_row := FLANK_ROWS.size() - 1
-	_land_shares.resize(_points.size() - _row_start[first_row])
-	_land_shares.fill(Color(0.0, 0.0, 0.0, 0.0))
 	var lake_along := Vector2.from_angle(LAP_START + _down.x + PI * 0.5)
 	var lake_level := _floor_under(_lake.x, _lake.y) - 8.0
-	for row in range(first_row, _row_away.size()):
-		var away := _row_away[row]
-		if away < 200.0:
-			continue
-		var at := _row_start[row]
-		var count := _row_slots[row].size() - 1
-		var radius := _mean_radius + away
-		var land := PackedFloat32Array()
-		var bend := PackedFloat32Array()
-		var ice := PackedFloat32Array()
-		land.resize(count)
-		bend.resize(count)
-		ice.resize(count)
-		land.fill(-INF)
-		# (The middle of the valley, and side valleys that rise away from it)
-		var rise := maxf(radius - 1300.0, 0.0) * 0.045
-		# (From one end of a long mountain the last massifs at the other end are seen
-		# from the side: they come down to the ground before it ends)
-		var left_standing := 1.0 - smoothstep(PEAKS_END, OUTER_RADIUS - 40.0, radius)
-		for k in range(count):
-			var point := _points[at + k]
-			bend[k] = rolling.get_noise_2d(point.x, point.z)
+	var at := _row_start[row]
+	var count := _row_slots[row].size() - 1
+	var radius := _mean_radius + away
+	var land := PackedFloat32Array()
+	var bend := PackedFloat32Array()
+	var ice := PackedFloat32Array()
+	land.resize(count)
+	bend.resize(count)
+	ice.resize(count)
+	land.fill(-INF)
+	# (The middle of the valley, and side valleys that rise away from it)
+	var rise := maxf(radius - 1300.0, 0.0) * 0.045
+	# (From one end of a long mountain the last massifs at the other end are seen
+	# from the side: they come down to the ground before it ends)
+	var left_standing := 1.0 - smoothstep(PEAKS_END, OUTER_RADIUS - 40.0, radius)
+	for k in range(count):
+		var point := _points[at + k]
+		bend[k] = rolling.get_noise_2d(point.x, point.z)
 
-		# The massifs, each only over the part of the row that it reaches
-		if away >= ROUND_AT:
-			for peak in _peaks:
-				if absf(radius - peak.away) >= peak.reach:
-					continue
-				var half_ridges := 0.5 * peak.ridges
-				# One that would stand out over the edge of the land falls steeply
-				# behind its summit: seen from the side it still comes to a point
-				var behind := 0.0
-				if peak.away + peak.reach > OUTER_RADIUS:
-					behind = maxf(radius - peak.away, 0.0) * 0.8
-				# From the point nearest to it on to either side, for as long as it
-				# reaches
-				var nearest := _slot_at(peak.lap, radius, count)
-				var found := PackedInt32Array()
-				for way: int in [1, -1]:
-					for step in range(0 if way > 0 else 1, count / 2):
-						var k := posmod(nearest + way * step, count)
-						if Vector2(_points[at + k].x - peak.x, _points[at + k].z - peak.z).length() >= peak.reach:
-							break
-						found.append(k)
-				for k in found:
-					var point := _points[at + k]
-					var dx := point.x - peak.x
-					var dz := point.z - peak.z
-					var distance := sqrt(dx * dx + dz * dz)
-					var part := distance / peak.reach
-					var around := atan2(dz, dx)
-					var turned := around - peak.turn + peak.bend * part + 0.5 * bend[k]
-					# 0 on a ridge, 1 in the middle of a face
-					var face := absf(sin(half_ridges * turned))
-					face = maxf(face * (2.0 - face), part * part)
-					var fall := lerpf(peak.ridge_fall, peak.face_fall, face)
-					var height := peak.top - distance * fall * (1.0 - PEAK_HOLLOW * part) - behind
-					if height > land[k]:
-						land[k] = height
-						ice[k] = 0.0
-						if peak.glacier > -10.0:
-							var beside := absf(wrapf(around - peak.glacier + peak.bend * part + 0.5 * bend[k], -PI, PI)) * half_ridges
-							ice[k] = (1.0 - smoothstep(0.35, 0.75, beside)) * smoothstep(0.12, 0.25, part) * (1.0 - smoothstep(0.5, 0.62, part))
+	# The massifs, each only over the part of the row that it reaches
+	if away >= ROUND_AT:
+		for peak in _peaks:
+			if absf(radius - peak.away) >= peak.reach:
+				continue
+			var half_ridges := 0.5 * peak.ridges
+			# One that would stand out over the edge of the land falls steeply
+			# behind its summit: seen from the side it still comes to a point
+			var behind := 0.0
+			if peak.away + peak.reach > OUTER_RADIUS:
+				behind = maxf(radius - peak.away, 0.0) * 0.8
+			# From the point nearest to it on to either side, for as long as it
+			# reaches
+			var nearest := _slot_at(peak.lap, radius, count)
+			var found := PackedInt32Array()
+			for way: int in [1, -1]:
+				for step in range(0 if way > 0 else 1, count / 2):
+					var k := posmod(nearest + way * step, count)
+					if Vector2(_points[at + k].x - peak.x, _points[at + k].z - peak.z).length() >= peak.reach:
+						break
+					found.append(k)
+			for k in found:
+				var point := _points[at + k]
+				var dx := point.x - peak.x
+				var dz := point.z - peak.z
+				var distance := sqrt(dx * dx + dz * dz)
+				var part := distance / peak.reach
+				var around := atan2(dz, dx)
+				var turned := around - peak.turn + peak.bend * part + 0.5 * bend[k]
+				# 0 on a ridge, 1 in the middle of a face
+				var face := absf(sin(half_ridges * turned))
+				face = maxf(face * (2.0 - face), part * part)
+				var fall := lerpf(peak.ridge_fall, peak.face_fall, face)
+				var height := peak.top - distance * fall * (1.0 - PEAK_HOLLOW * part) - behind
+				if height > land[k]:
+					land[k] = height
+					ice[k] = 0.0
+					if peak.glacier > -10.0:
+						var beside := absf(wrapf(around - peak.glacier + peak.bend * part + 0.5 * bend[k], -PI, PI)) * half_ridges
+						ice[k] = (1.0 - smoothstep(0.35, 0.75, beside)) * smoothstep(0.12, 0.25, part) * (1.0 - smoothstep(0.5, 0.62, part))
 
-		for k in range(count):
-			var point := _points[at + k]
-			var ridge := rough.get_noise_2d(point.x, point.z)
-			var bottom := _floor_under(point.x, point.z)
-			var ground := bottom + 26.0 * bend[k] + rise * (1.0 + bend[k])
-			var height := land[k]
-			var above := clampf((height - bottom) / 380.0, 0.0, 1.0)
-			# Spurs and gullies, more of them the higher the ground; ice fills them
-			height += above * (1.0 - 0.8 * ice[k]) * 120.0 * (ridge - 0.35)
-			if left_standing < 1.0 and height > ground:
-				height = lerpf(ground, height, left_standing)
-			height = _join(height, ground, 45.0)
-			if away < FLANK_REACH:
-				# (Close to the rim only the flank counts)
-				var held := height - 500.0 * (1.0 - smoothstep(200.0, 420.0, away))
-				height = _join(point.y, held, 60.0)
-			# The lake lies level
-			var to_lake := Vector2(point.x - _lake.x, point.z - _lake.y)
-			var beside_lake := Vector2(to_lake.dot(lake_along) / LAKE_LENGTH, to_lake.cross(lake_along) / LAKE_WIDTH).length()
-			height = lerpf(lake_level, height, smoothstep(1.05, 1.7, beside_lake))
-			point.y = height
-			_points[at + k] = point
-			_land_shares[at + k - _row_start[first_row]] = Color(0.0, ice[k] * above, 0.0, clampf(ridge * 0.5 + 0.5, 0.0, 1.0))
-		_points[at + count] = _points[at]
-		_land_shares[at + count - _row_start[first_row]] = _land_shares[at - _row_start[first_row]]
-	_point_the_summits()
+	for k in range(count):
+		var point := _points[at + k]
+		var ridge := rough.get_noise_2d(point.x, point.z)
+		var bottom := _floor_under(point.x, point.z)
+		var ground := bottom + 26.0 * bend[k] + rise * (1.0 + bend[k])
+		var height := land[k]
+		var above := clampf((height - bottom) / 380.0, 0.0, 1.0)
+		# Spurs and gullies, more of them the higher the ground; ice fills them
+		height += above * (1.0 - 0.8 * ice[k]) * 120.0 * (ridge - 0.35)
+		if left_standing < 1.0 and height > ground:
+			height = lerpf(ground, height, left_standing)
+		height = _join(height, ground, 45.0)
+		if away < FLANK_REACH:
+			# (Close to the rim only the flank counts)
+			var held := height - 500.0 * (1.0 - smoothstep(200.0, 420.0, away))
+			height = _join(point.y, held, 60.0)
+		# The lake lies level
+		var to_lake := Vector2(point.x - _lake.x, point.z - _lake.y)
+		var beside_lake := Vector2(to_lake.dot(lake_along) / LAKE_LENGTH, to_lake.cross(lake_along) / LAKE_WIDTH).length()
+		height = lerpf(lake_level, height, smoothstep(1.05, 1.7, beside_lake))
+		point.y = height
+		_points[at + k] = point
+		_land_shares[at + k - _row_start[first_row]] = Color(0.0, ice[k] * above, 0.0, clampf(ridge * 0.5 + 0.5, 0.0, 1.0))
+	_points[at + count] = _points[at]
+	_land_shares[at + count - _row_start[first_row]] = _land_shares[at - _row_start[first_row]]
 
 
 ## The point of a row that lies nearest to a place, by how far round it is
@@ -1138,18 +1215,22 @@ func _dress_land(terrain: TerrainService) -> void:
 # MESHES
 # =============================================================================
 
-func _build_meshes(terrain: TerrainService) -> void:
-	for piece in range(_cuts.size() - 1):
-		var flank := _new_instance("Flank%d" % piece)
-		flank.material_override = terrain.generator.terrain_material
-		flank.visibility_range_end = FAR_FROM
-		_flanks.append(flank)
-		var far := _new_instance("FarFlank%d" % piece)
-		far.material_override = terrain.generator.terrain_material
-		far.visibility_range_begin = FAR_FROM
-		_far_flanks.append(far)
-		_dress_flank(piece)
-		triangle_count += flank.mesh.surface_get_array_index_len(0) / 3
+## The flanks, piece by piece
+func _build_flanks(piece: int, terrain: TerrainService) -> bool:
+	var flank := _new_instance("Flank%d" % piece)
+	flank.material_override = terrain.generator.terrain_material
+	flank.visibility_range_end = FAR_FROM
+	_flanks.append(flank)
+	var far := _new_instance("FarFlank%d" % piece)
+	far.material_override = terrain.generator.terrain_material
+	far.visibility_range_begin = FAR_FROM
+	_far_flanks.append(far)
+	_dress_flank(piece)
+	triangle_count += flank.mesh.surface_get_array_index_len(0) / 3
+	return piece + 2 >= _cuts.size()
+
+
+func _build_land() -> void:
 	_land = _new_instance("Land")
 	_land.mesh = _land_mesh()
 	_land.material_override = _land_material

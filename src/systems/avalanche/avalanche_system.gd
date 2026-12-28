@@ -83,6 +83,9 @@ const RECENT_UNSEEN := 160.0
 ## Microseconds of a physics frame for that, and for reading the snowpack ahead
 const RECENT_BUDGET := 1500
 const FIELD_BUDGET := 700
+## Reading ahead goes on in so many physics frames between two pictures: at 30
+## pictures in a second that is still all of them
+const FIELD_TIMES := 2
 ## Simulation substep (seconds)
 const SUBSTEP := 1.0 / 30.0
 ## Work that is done in one piece has this much time (microseconds)
@@ -187,10 +190,16 @@ var _signs_left: int = MOST_SIGNS
 ## Where the climber was a physics frame ago (xz), and how far that is (metres)
 var _was_at: Vector2 = Vector2.INF
 var _moved: float = 0.0
+## The last frame in which snow was read or avalanches of the last day were laid,
+## and in how many physics frames since the picture before
+var _worked_in: int = -1
+var _times_worked: int = 0
 ## The last day's avalanches that are still to be laid on the mountain: the place
 ## on the route each is to be near. And the one that is being worked out: the cell
 ## it starts in, then the snow itself
 var _recent_places: PackedVector2Array = PackedVector2Array()
+## How many of them have to be there before anything else happens (lay_first)
+var _first_left: int = 0
 var _recent_start: int = -1
 var _recent_flow: AvalancheFlow = null
 var _recent_tries: int = 0
@@ -237,26 +246,38 @@ func _on_descent_ready() -> void:
 	if conditions == null or not _resolve():
 		active = false
 		return
-	var started := Time.get_ticks_msec()
 	field = AvalancheField.begin(terrain_service, conditions)
 	_rng.seed = conditions.seed ^ 0x5A17
 	_signs_left = _most_signs()
 	active = true
 	if saved.is_empty():
 		_choose_recent_places()
-		for _k in range(mini(RECENT_FIRST, _recent_places.size())):
-			_place_next_recent(NEVER, true)
+		_first_left = mini(RECENT_FIRST, _recent_places.size())
+		if not BrowserHost.in_slices:
+			lay_first(NEVER)
 	else:
 		# A run picked up again: the mountain already carries what slid (the
 		# terrain was put back as it was left); show it, and go on from there
 		_restore(saved)
 	if player != null and not player.landed.is_connected(_on_player_landed):
 		player.landed.connect(_on_player_landed)
-	print("[AvalancheSystem] %s danger (%s), %d avalanches of the last day lie there, %d more to come, ready in %d ms" % [
+	print("[AvalancheSystem] %s danger (%s), %d avalanches of the last day lie there, %d more to come" % [
 		AvalancheConditions.LEVEL_NAMES[conditions.get_max_danger()],
 		"/".join(Array(conditions.danger).map(func(d: int) -> String: return str(d))),
-		_settled.size(), _recent_places.size(), Time.get_ticks_msec() - started
+		_settled.size(), _recent_places.size()
 	])
+
+
+## Lay those avalanches of the last day on the mountain that the climber may see
+## from the start, until this time (Time.get_ticks_usec). True when they are all
+## there; nothing slides before that.
+func lay_first(until_usec: int) -> bool:
+	while _first_left > 0:
+		if _place_next_recent(until_usec, true):
+			_first_left -= 1
+		if _first_left > 0 and Time.get_ticks_usec() >= until_usec:
+			return false
+	return true
 
 
 func _on_run_ended(_run: RunContext, _outcome: GameEnums.ResolutionType) -> void:
@@ -288,6 +309,7 @@ func _reset() -> void:
 	_was_at = Vector2.INF
 	_moved = 0.0
 	_recent_places.clear()
+	_first_left = 0
 	_recent_start = -1
 	_recent_flow = null
 	_recent_dice = null
@@ -310,7 +332,7 @@ func _resolve() -> bool:
 
 
 func _physics_process(delta: float) -> void:
-	if not active or field == null:
+	if not active or field == null or _first_left > 0:
 		return
 	if GameStateManager.current_state != GameEnums.GameState.DESCENT or not GameStateManager.is_run_active():
 		return
@@ -320,9 +342,16 @@ func _physics_process(delta: float) -> void:
 	_measure_way()
 	_update_loading(delta)
 	_step_flows(delta)
+	# (After a long picture several physics frames follow each other, and together
+	# they would make the next one as long)
+	if _worked_in != Engine.get_process_frames():
+		_worked_in = Engine.get_process_frames()
+		_times_worked = 0
+	_times_worked += 1
 	if _recent_places.is_empty():
-		field.go_on(_was_at, NATURAL_REACH + 80.0, Time.get_ticks_usec() + FIELD_BUDGET)
-	elif flows.is_empty():
+		if _times_worked <= FIELD_TIMES:
+			field.go_on(_was_at, NATURAL_REACH + 80.0, Time.get_ticks_usec() + FIELD_BUDGET)
+	elif flows.is_empty() and _times_worked == 1:
 		# (the snow the climber could set off comes before any of it)
 		var until := Time.get_ticks_usec() + RECENT_BUDGET
 		if field.go_on(_was_at, NEAR_REACH, until):
@@ -729,6 +758,7 @@ func _is_in_the_way(flow: AvalancheFlow, before_the_start: bool) -> bool:
 
 ## Lay all of them that are still to come on the mountain now
 func finish_recent_avalanches() -> void:
+	_first_left = 0
 	while not _recent_places.is_empty():
 		_place_next_recent(NEVER, true)
 

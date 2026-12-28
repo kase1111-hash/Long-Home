@@ -181,6 +181,8 @@ const START_RADIUS := 96.0
 
 ## Which detail is made when
 var _detail: TerrainDetail = null
+## How long the ground round the climber has taken in this frame (microseconds)
+var busy_usec: int = 0
 
 ## Cells made lately (vertex -> TerrainCell): the same few are asked for again
 ## and again
@@ -513,8 +515,10 @@ func has_detail(coords: Vector2i) -> bool:
 func _process(_delta: float) -> void:
 	if grid == null or is_loading:
 		return
+	var started := Time.get_ticks_usec()
 	if not _finish_an_edit():
 		_detail.work()
+	busy_usec = Time.get_ticks_usec() - started
 
 
 # =============================================================================
