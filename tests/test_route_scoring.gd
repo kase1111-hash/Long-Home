@@ -63,6 +63,7 @@ func _run() -> void:
 	for id in MOUNTAINS:
 		_main._ensure_terrain_loaded(id)
 		await process_frame
+		_check_high_camp(id)
 		_check_survey(id)
 
 	_main._ensure_terrain_loaded("long_way_down")
@@ -116,6 +117,20 @@ func _check_grade_scale() -> void:
 # =============================================================================
 # SURVEY AND BOOK TIMES
 # =============================================================================
+
+## Nobody pitches a tent on a boulder. The place is asked for as the map asks for
+## it, while there is nobody near for whom the ground there would have been made
+func _check_high_camp(id: String) -> void:
+	var terrain: Object = _locator.get_service("TerrainService")
+	var high_camp: GDScript = load("res://src/systems/high_camp.gd")
+	var camp: Vector3 = high_camp.place_on(terrain)
+	terrain.ensure_area(camp, 40.0)
+	var in_the_way := 0
+	for object: Object in terrain.scatter.get_objects_near(camp, high_camp.PAD_RADIUS):
+		if object.collider_radius > 0.0:
+			in_the_way += 1
+	_expect(in_the_way == 0, "%s: the high camp stands on free ground (%d things in the way)" % [id, in_the_way])
+
 
 func _check_survey(id: String) -> void:
 	var terrain: Object = _locator.get_service("TerrainService")
