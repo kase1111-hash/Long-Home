@@ -635,6 +635,11 @@ func is_in_crevasse() -> bool:
 	return in_crevasse != null or climbing
 
 
+## Down where a bridge has given way? Its snow lies at the bottom, under the climber
+func is_on_a_fallen_bridge() -> bool:
+	return in_crevasse != null and in_crevasse.bridged
+
+
 ## HUD activity text ("" when nothing crevasse-related is happening)
 func get_activity_text() -> String:
 	if climbing:

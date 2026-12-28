@@ -99,9 +99,9 @@ const GAP := 6.0
 
 ## What to do, shown on the map meanwhile: with the pencil in hand, with the
 ## focus on the strip, and with the mouse over the map
-const PENCIL_HINT := "Arrows, D-pad or left stick move the pencil  ·  {choose} marks a waypoint  ·  {erase} takes it back  ·  {page} zoom  ·  {back} when done"
+const PENCIL_HINT := "Arrows, D-pad or left stick: pencil  ·  {choose}: waypoint  ·  {erase}: take it back  ·  {page}: zoom  ·  {back}: done"
 const STRIP_HINT := "Up and down move along the mountain  ·  {page} zoom"
-const MOUSE_HINT := "Wheel or drag: move along the mountain  ·  Ctrl + wheel: zoom  ·  double click: waypoint  ·  Backspace: take it back"
+const MOUSE_HINT := "Wheel or drag: move the map  ·  Ctrl + wheel: zoom  ·  double click: waypoint  ·  Backspace: take it back"
 
 ## Terrain service reference
 var terrain_service: TerrainService

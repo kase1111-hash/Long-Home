@@ -532,6 +532,15 @@ func _check_falls(terrain: Object, system: Object, player: CharacterBody3D) -> v
 	_expect(restless == 0, "and lies where they land (%d go on sliding and falling)" % restless)
 	_expect(refused == 0, "pushing against a wall starts the climb (%d times it does not)" % refused)
 
+	# (too slow a landing to do anything but be felt)
+	var blows: Array[float] = []
+	var listen := func(blow: float) -> void: blows.append(blow)
+	player.landed.connect(listen)
+	player.current_cell.surface_type = ICE
+	player._on_landed(Vector3.DOWN * 4.0)
+	player.landed.disconnect(listen)
+	_expect(system.is_in_crevasse() and blows.size() == 1 and blows[0] < 3.0, "the snow of the bridge breaks the fall close to the wall too (%s of 4 m/s)" % str(blows))
+
 
 ## A spent climber's points skate: they are back at the bottom in a moment, unhurt
 func _check_skating(system: Object, player: CharacterBody3D) -> void:
@@ -545,7 +554,7 @@ func _check_skating(system: Object, player: CharacterBody3D) -> void:
 	system.start_climb(slot, flat, Vector2(-along.y, along.x))
 	var bones: GDScript = load("res://src/core/data/injury.gd")
 	player.body_state.injuries.clear()
-	player.body_state.add_injury(bones.new(_enums.InjuryType["FRACTURE"], 1.0, _enums.BodyPart["LEFT_LEG"], 0.0))
+	player.body_state.add_injury(bones.new(_enums.InjuryType["FRACTURE"], 0.9, _enums.BodyPart["LEFT_LEG"], 0.0))
 	Input.action_press("move_forward")
 	for _f in range(120):
 		await physics_frame

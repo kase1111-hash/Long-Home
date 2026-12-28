@@ -996,6 +996,10 @@ func _on_landed(pre_velocity: Vector3) -> void:
 		normal = terrain_service.get_normal_at(global_position)
 	var impact := maxf(0.0, -pre_velocity.dot(normal))
 	var surface := current_cell.surface_type if current_cell else GameEnums.SurfaceType.ROCK_DRY
+	var crevasses := ServiceLocator.get_service("CrevasseSystem") as CrevasseSystem
+	if crevasses != null and crevasses.is_on_a_fallen_bridge():
+		# (the cell is wider than the slot: it can read as the ice of the wall)
+		surface = GameEnums.SurfaceType.SNOW_SOFT
 	var cushioned := impact / TractionModel.landing_softness(surface)
 	landed.emit(cushioned)
 
