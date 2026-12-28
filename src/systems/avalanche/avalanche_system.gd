@@ -83,6 +83,9 @@ const RECENT_UNSEEN := 160.0
 ## Microseconds of a physics frame for that, and for reading the snowpack ahead
 const RECENT_BUDGET := 1500
 const FIELD_BUDGET := 700
+## Reading ahead goes on in so many physics frames between two pictures: at 30
+## pictures in a second that is still all of them
+const FIELD_TIMES := 2
 ## Simulation substep (seconds)
 const SUBSTEP := 1.0 / 30.0
 ## Work that is done in one piece has this much time (microseconds)
@@ -187,8 +190,10 @@ var _signs_left: int = MOST_SIGNS
 ## Where the climber was a physics frame ago (xz), and how far that is (metres)
 var _was_at: Vector2 = Vector2.INF
 var _moved: float = 0.0
-## The last frame in which snow was read or avalanches of the last day were laid
+## The last frame in which snow was read or avalanches of the last day were laid,
+## and in how many physics frames since the picture before
 var _worked_in: int = -1
+var _times_worked: int = 0
 ## The last day's avalanches that are still to be laid on the mountain: the place
 ## on the route each is to be near. And the one that is being worked out: the cell
 ## it starts in, then the snow itself
@@ -334,18 +339,20 @@ func _physics_process(delta: float) -> void:
 	_measure_way()
 	_update_loading(delta)
 	_step_flows(delta)
-	# (once for each picture: after a long one several physics frames follow each
-	# other, and would make the next as long)
-	if _worked_in == Engine.get_process_frames():
-		pass
-	elif _recent_places.is_empty():
-		field.go_on(_was_at, NATURAL_REACH + 80.0, Time.get_ticks_usec() + FIELD_BUDGET)
-	elif flows.is_empty():
+	# (After a long picture several physics frames follow each other, and together
+	# they would make the next one as long)
+	if _worked_in != Engine.get_process_frames():
+		_worked_in = Engine.get_process_frames()
+		_times_worked = 0
+	_times_worked += 1
+	if _recent_places.is_empty():
+		if _times_worked <= FIELD_TIMES:
+			field.go_on(_was_at, NATURAL_REACH + 80.0, Time.get_ticks_usec() + FIELD_BUDGET)
+	elif flows.is_empty() and _times_worked == 1:
 		# (the snow the climber could set off comes before any of it)
 		var until := Time.get_ticks_usec() + RECENT_BUDGET
 		if field.go_on(_was_at, NEAR_REACH, until):
 			_place_next_recent(until, false)
-	_worked_in = Engine.get_process_frames()
 
 	if caught_flow != null or buried:
 		_update_caught(delta)

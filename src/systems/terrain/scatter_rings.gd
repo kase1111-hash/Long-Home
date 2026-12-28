@@ -74,9 +74,9 @@ const SHADE_FORWARD := 260.0
 const GONE_PER_METRE := 200.0
 
 ## What a ring draws: the full mesh, the cheap one, the cheap one in the shadow
-## map only, the cheapest in the distance, or that one round the camera
-enum Look { NEAR, FAR, SHADOW, DISTANT, MIDDLE }
-const LOOK_NAMES := { Look.NEAR: "near", Look.FAR: "far", Look.SHADOW: "shadow", Look.DISTANT: "distant", Look.MIDDLE: "middle" }
+## map only, or the cheapest
+enum Look { NEAR, FAR, SHADOW, DISTANT }
+const LOOK_NAMES := { Look.NEAR: "near", Look.FAR: "far", Look.SHADOW: "shadow", Look.DISTANT: "distant" }
 
 ## How a ring holds what it draws: what lies round the camera now, or all that is
 ## known of the mountain, in one piece or in blocks (BAND)
@@ -87,12 +87,12 @@ enum Hold { ROUND, WHOLE, BANDS }
 ## the detail of their chunk
 const LEAST_DISTANT := 2.3
 ## A block that only the detail of its chunk knows is drawn so much narrower than
-## it is: nobody sees it, but the shader can tell by it which of two rings the block
-## is in (shown() in scatter_rock.gdshader)
+## it is: nobody sees it, but the shader can tell by it that nothing stands for the
+## block in the distance (shown() in scatter_rock.gdshader)
 const PASSING := 0.998
-## Such a block is a few pixels wide where one of 1 m is gone ("boulders_small"):
-## from there on it is drawn as one of the cheapest (Look.MIDDLE), and those smaller
-## than this (metres), half of them all, are not even handed over
+## Blocks under this size (metres), half of them all, are gone long before the ring
+## ends that draws them ("boulders_small"), and are not even handed over from there
+## on
 const SMALL_BLOCK := 1.0
 
 ## In the distance all trees are drawn as one of three (by variant, a
@@ -149,8 +149,8 @@ class Ring:
 	var material: ShaderMaterial = null
 	var inner: float = 0.0
 	var outer: float = INF
-	## Out to where blocks are in it that only the detail of their chunk knows
-	var passing_outer: float = INF
+	## At so many times its size a thing is gone (of an authored mesh nothing is)
+	var gone_per_metre: float = INF
 	## Which of the two companies it follows the camera with (WIDE)
 	var company: int = 0
 	var is_waiting: bool = false
@@ -326,7 +326,7 @@ func prepare(palette: MountainPalette, snow: float, seed_value: int, override_di
 	for kind: int in TerrainScatter.Kind.values():
 		for variant in range(int(TerrainScatter.VARIANTS[kind])):
 			for spec in _rings_for(kind, false):
-				if spec["look"] in [Look.DISTANT, Look.MIDDLE] and _distant_variant(kind, variant) != variant:
+				if spec["look"] == Look.DISTANT and _distant_variant(kind, variant) != variant:
 					continue
 				_to_make.append(Vector3i(kind, variant, spec["look"]))
 			if kind in [TerrainScatter.Kind.BOULDER, TerrainScatter.Kind.SERAC]:
@@ -394,8 +394,6 @@ func _own_mesh(kind: int, variant: int, look: Look) -> Mesh:
 ## the far one; without a far one it is drawn there too. The forest in the distance
 ## and its shadows are always those made here.
 func _mesh_for(kind: int, variant: int, look: Look) -> Mesh:
-	if look == Look.MIDDLE:
-		look = Look.DISTANT
 	var key := Vector3i(kind, variant, look)
 	if _meshes.has(key):
 		return _meshes[key]
@@ -479,16 +477,14 @@ func _make_materials() -> void:
 			_materials[Vector2i(kind, spec["look"])] = usual.duplicate()
 
 
-## Where a ring begins and ends, for itself and for its shader. (An authored mesh
-## has none that could leave out some of its blocks: it keeps them all)
+## Where a ring begins and ends, for itself and for its shader
 func _set_edges(ring: Ring, spec: Dictionary) -> void:
 	ring.inner = spec["from"]
 	ring.outer = spec["to"]
-	ring.passing_outer = spec["passing_to"] if ring.material != null else ring.outer
 	ring.company = 1 if ring.outer >= WIDE else 0
 	if ring.material == null:
 		return
-	ring.material.set_shader_parameter("passing_to", minf(ring.passing_outer, 1.0e6))
+	ring.gone_per_metre = spec["gone_per_metre"]
 	ring.material.set_shader_parameter("drawn_from", ring.inner)
 	ring.material.set_shader_parameter("drawn_to", minf(ring.outer, 1.0e6))
 	ring.material.set_shader_parameter("gone_at", spec["gone"])
@@ -560,13 +556,9 @@ func _rings_for(kind: int, authored: bool) -> Array[Dictionary]:
 		TerrainScatter.Kind.BOULDER:
 			var boulders: float = _reach["boulders"]
 			var distant: float = _reach["boulders_distant"]
-			var small: float = _reach["boulders_small"]
-			var far := _ring(Look.FAR, boulders, distant, off, Hold.ROUND, distant * 1.2, small)
-			far["passing_to"] = small * SMALL_BLOCK
 			return [
-				_ring(Look.NEAR, 0.0, boulders, on, Hold.ROUND, distant, small),
-				far,
-				_ring(Look.MIDDLE, small * SMALL_BLOCK, distant, off, Hold.ROUND, distant, small),
+				_ring(Look.NEAR, 0.0, boulders, on, Hold.ROUND, distant, _reach["boulders_small"]),
+				_ring(Look.FAR, boulders, distant, off, Hold.ROUND, distant * 1.2, _reach["boulders_small"]),
 				_ring(Look.DISTANT, distant, INF, off, Hold.WHOLE, gone, GONE_PER_METRE),
 			]
 		# Of these there are so few that a second ring costs more than it saves
@@ -584,7 +576,7 @@ func _rings_for(kind: int, authored: bool) -> Array[Dictionary]:
 
 
 static func _ring(look: Look, from: float, to: float, shadow: int, hold: Hold = Hold.ROUND, gone: float = 1.0e6, gone_per_metre: float = 1.0e6) -> Dictionary:
-	return {"look": look, "from": from, "to": to, "passing_to": to, "shadow": shadow, "hold": hold, "gone": gone, "gone_per_metre": gone_per_metre}
+	return {"look": look, "from": from, "to": to, "shadow": shadow, "hold": hold, "gone": gone, "gone_per_metre": gone_per_metre}
 
 
 ## The mountain whose things are drawn from now on
@@ -608,7 +600,7 @@ func set_number(kind: int, variant: int) -> int:
 	draw_set.authored = _authored.has(Vector3i(kind, variant, Look.NEAR))
 	var far_variant := _distant_variant(kind, variant)
 	for spec in _rings_for(kind, draw_set.authored):
-		if spec["look"] in [Look.DISTANT, Look.MIDDLE] and far_variant != variant:
+		if spec["look"] == Look.DISTANT and far_variant != variant:
 			continue
 		for band in range(ceili(float(_ground.grid.squares.y) / float(BAND)) if spec["hold"] == Hold.BANDS else 1):
 			draw_set.rings.append(_new_ring(draw_set, spec, band))
@@ -721,7 +713,7 @@ func _sort_in(by_set: Dictionary, number: int, square: Vector2i, position: Vecto
 	var x := clampi(int(((position.x - _ground.origin.x) / side - float(square.x)) * float(TILES)), 0, TILES - 1)
 	var z := clampi(int(((position.z - _ground.origin.y) / side - float(square.y)) * float(TILES)), 0, TILES - 1)
 	var list: PackedInt32Array = by_set.get(number, PackedInt32Array())
-	list.append((z * TILES + x + (TILE_COUNT if is_small else 0)) << 24 | index)
+	list.append(((TILE_COUNT if is_small else 0) + z * TILES + x) << 24 | index)
 	by_set[number] = list
 
 
@@ -731,7 +723,7 @@ func _new_part(order: PackedInt32Array) -> Part:
 	part.transforms.resize(order.size() * 12)
 	part.places.resize(order.size())
 	part.firsts.resize(TILE_COUNT * 2 + 1)
-	for tile in range(TILE_COUNT * 2 + 1):
+	for tile in range(part.firsts.size()):
 		part.firsts[tile] = order.bsearch(tile << 24)
 	return part
 
@@ -774,12 +766,12 @@ func _touch(number: int, square: Vector2i, is_known: bool) -> void:
 	for r in range(draw_set.rings.size()):
 		if draw_set.rings[r].hold == Hold.ROUND and _is_in_reach(square, draw_set.rings[r]):
 			_let_wait(number, r)
-	var distant := draw_sets[draw_set.in_distance]
-	for r in range(distant.rings.size()):
-		var ring := distant.rings[r]
-		if (ring.look == Look.MIDDLE and _is_in_reach(square, ring)
-				or is_known and (ring.hold == Hold.WHOLE or ring.hold == Hold.BANDS and ring.band == square.y / BAND)):
-			_let_wait(draw_set.in_distance, r)
+	if is_known:
+		var distant := draw_sets[draw_set.in_distance]
+		for r in range(distant.rings.size()):
+			var ring := distant.rings[r]
+			if ring.hold == Hold.WHOLE or ring.hold == Hold.BANDS and ring.band == square.y / BAND:
+				_let_wait(draw_set.in_distance, r)
 
 
 func _let_wait(number: int, r: int) -> void:
@@ -840,51 +832,45 @@ func _gather(draw_set: DrawSet, ring: Ring) -> PackedFloat32Array:
 			for part: Part in draw_sets[number].known.values():
 				drawn.append_array(part.transforms)
 		return drawn
-	if ring.look == Look.MIDDLE:
-		for number in draw_set.stands_for:
-			if not _authored.has(Vector3i(draw_sets[number].kind, draw_sets[number].variant, Look.FAR)):
-				_take(drawn, draw_sets[number].near, ring, ring.outer, false)
-		return drawn
 	if not draw_set.known.is_empty():
-		_take(drawn, draw_set.known, ring, ring.outer, true)
+		_take(drawn, draw_set.known, ring, ring.outer, false)
 	if not draw_set.near.is_empty():
-		_take(drawn, draw_set.near, ring, ring.passing_outer, true)
+		_take(drawn, draw_set.near, ring, ring.outer, false)
+		if draw_set.kind == TerrainScatter.Kind.BOULDER:
+			_take(drawn, draw_set.near, ring, minf(ring.outer, SMALL_BLOCK * ring.gone_per_metre), true)
 	return drawn
 
 
-## Add what stands in a ring out to an edge, with the small blocks among it or
-## without. Of tiles that an edge goes through, full meshes are picked one by one:
-## a third of them would lie outside. For cheap ones that would cost more than it
-## saves
-func _take(drawn: PackedFloat32Array, parts: Dictionary, ring: Ring, edge: float, with_small: bool) -> void:
+## Add what stands in a ring out to an edge: its small blocks, or all the rest. Of
+## tiles that an edge goes through, full meshes are picked one by one: a third of
+## them would lie outside. For cheap ones that would cost more than it saves
+func _take(drawn: PackedFloat32Array, parts: Dictionary, ring: Ring, edge: float, are_small: bool) -> void:
 	var tiles := _tiles_in(ring, edge)
 	var middle := _focuses[ring.company]
 	var inner := pow(maxf(ring.inner - _slack_of(ring), 0.0), 2.0)
 	var outer := pow(edge + _slack_of(ring), 2.0)
+	var begin := TILE_COUNT if are_small else 0
 	for n in range(0, tiles.size(), 5):
 		var part: Part = parts.get(Vector2i(tiles[n], tiles[n + 1]))
 		if part == null:
 			continue
-		var is_whole := tiles[n + 4] == 1
-		if is_whole and with_small and tiles[n + 2] == 0 and tiles[n + 3] == TILE_COUNT:
+		var from := part.firsts[begin + tiles[n + 2]]
+		var to := part.firsts[begin + tiles[n + 3]]
+		if tiles[n + 4] == 0:
+			# An edge goes through these tiles: only what is within it, up to the
+			# first that is not, and on from there
+			var places := part.places
+			for i in range(from, to):
+				var away := middle.distance_squared_to(places[i])
+				if away < outer and away >= inner:
+					continue
+				if i > from:
+					drawn.append_array(part.transforms.slice(from * 12, i * 12))
+				from = i + 1
+		if to - from == part.places.size():
 			drawn.append_array(part.transforms)
-			continue
-		for of_small in range(2 if with_small else 1):
-			var from := part.firsts[of_small * TILE_COUNT + tiles[n + 2]]
-			var to := part.firsts[of_small * TILE_COUNT + tiles[n + 3]]
-			if not is_whole:
-				# An edge goes through these tiles: only what is within it, up to the
-				# first that is not, and on from there
-				var places := part.places
-				for i in range(from, to):
-					var away := middle.distance_squared_to(places[i])
-					if away < outer and away >= inner:
-						continue
-					if i > from:
-						drawn.append_array(part.transforms.slice(from * 12, i * 12))
-					from = i + 1
-			if to > from:
-				drawn.append_array(part.transforms.slice(from * 12, to * 12))
+		elif to > from:
+			drawn.append_array(part.transforms.slice(from * 12, to * 12))
 
 
 ## One block of the forest in the distance, and how far it reaches

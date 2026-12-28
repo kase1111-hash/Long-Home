@@ -253,8 +253,8 @@ Obstacles are on physics layer 3 (`OBSTACLE_LAYER`
 which blocks and séracs over 1.4 m are on too; the drone's line of sight looks at all layers, and
 it keeps off the ground by the height map. `ScatterRings` draws the objects in rings round the
 camera and tells the foliage shader where the climber is, so that trees in between make way.
-Blocks under 2.3 m are drawn as one of the two cheapest shapes from about 100 m on (`Look.MIDDLE`),
-and those under 1 m, which are gone by then, are not handed over. When
+A full mesh is handed over only as far as the ring goes, a cheap one tile by tile, and small
+blocks (`SMALL_BLOCK`) only out to where they are gone. When
 heights change (`terrain_updated`), what stands on lowered ground comes down with it: change heights
 only through `apply_height_deltas`, `edit_heights` or `restore_changes`. A headless run does not
 compile shaders: after an edit of `scatter_rock.gdshader` or `scatter_foliage.gdshader` look at a

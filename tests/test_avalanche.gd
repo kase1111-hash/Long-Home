@@ -932,7 +932,15 @@ func _check_small_steps(terrain: Object, system: Object) -> void:
 	var known: Object = system.field
 	system.field = known.get_script().begin(terrain, system.conditions)
 	system._recent_places = PackedVector2Array([Vector2(terrain.goal_position.x, terrain.goal_position.z)])
+	# (Physics frames that follow a long picture in one go share the work of one)
+	var times := 0
+	for _tick in range(8):
+		var before := [system.field._tile, system.field._row, system.field._known.count(1)]
+		system._physics_process(1.0 / 60.0)
+		times += int(before != [system.field._tile, system.field._row, system.field._known.count(1)])
+	_expect(times == 1, "after a long picture the snow is not read on in every physics frame there is to catch up (%d of 8)" % times)
 	while system._recent_dice == null and not system._recent_places.is_empty():
+		system._worked_in = -1
 		system._physics_process(1.0 / 60.0)
 	_expect(system._was_at.is_finite() and system.field._next_tile(system._was_at, system.NEAR_REACH) < 0, "the snow round the climber is read first")
 	system._recent_places.clear()
