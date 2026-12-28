@@ -203,6 +203,21 @@ static func clear_cache() -> void:
 	_cache.clear()
 
 
+## The guidebook line a climb follows best, or null. (The climb of a full route
+## is only the part of a line above the high camp; see match_route)
+static func match_climb(path: PackedVector3Array, routes: Array[GuideRoute]) -> GuideRoute:
+	var climbs: Array[GuideRoute] = []
+	var whole: Array[GuideRoute] = []
+	for route in routes:
+		var climb := GuideRoute.new()
+		climb.line = route.get_ascent_line()
+		if _length_xz(path) >= 0.5 * _length_xz(climb.line):
+			climbs.append(climb)
+			whole.append(route)
+	var matched := match_route(path, climbs)
+	return whole[climbs.find(matched)] if matched != null else null
+
+
 ## The guidebook line this travelled path follows best, or null (fraction of
 ## the path within tolerance must reach min_share)
 static func match_route(path: PackedVector3Array, routes: Array[GuideRoute], tolerance: float = 20.0, min_share: float = 0.7) -> GuideRoute:
@@ -218,21 +233,6 @@ static func match_route(path: PackedVector3Array, routes: Array[GuideRoute], tol
 			best_share = share
 			best = route
 	return best
-
-
-## The same for the way up of a full route, which is only the part of a line
-## above the high camp
-static func match_climb(path: PackedVector3Array, routes: Array[GuideRoute]) -> GuideRoute:
-	var climbs: Array[GuideRoute] = []
-	var whole: Array[GuideRoute] = []
-	for route in routes:
-		var climb := GuideRoute.new()
-		climb.line = route.get_ascent_line()
-		if _length_xz(path) >= 0.5 * _length_xz(climb.line):
-			climbs.append(climb)
-			whole.append(route)
-	var matched := match_route(path, climbs)
-	return whole[climbs.find(matched)] if matched != null else null
 
 
 ## Fraction of the path (by length, sampled every few metres) within
