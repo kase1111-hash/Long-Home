@@ -34,6 +34,11 @@ const SUN_ENERGY_MAX := 0.8
 
 ## Ambient colour = horizon colour pulled this far toward the zenith colour
 const AMBIENT_ZENITH_MIX := 0.35
+## The same with the sun low: its glow stands over the horizon alone, and what lies
+## in the shade has the blue of the sky overhead, or the snow would look like mud
+const AMBIENT_ZENITH_MIX_LOW := 0.72
+## How far the haze in front of far mountains goes with it
+const HAZE_ZENITH_MIX_LOW := 0.35
 ## Ambient energy in full daylight / deep night (night is relatively higher
 ## so moonlit snow still reads as a shape instead of a void)
 const AMBIENT_ENERGY_DAY := 0.45
@@ -804,6 +809,9 @@ func _update_sky_and_fog(elevation: float, cloud: float, visibility: float, weat
 		top = GOLDEN_TOP.lerp(DAY_TOP, t)
 		horizon_color = GOLDEN_HORIZON.lerp(DAY_HORIZON, t)
 
+	# How much of the light is that of a low sun
+	var low := 1.0 - smoothstep(6.0, 25.0, elevation)
+
 	# Overall brightness of the sky (keeps overcast/whiteout dark at night)
 	var brightness := clampf((elevation + 6.0) / 20.0, 0.06, 1.0)
 
@@ -821,7 +829,7 @@ func _update_sky_and_fog(elevation: float, cloud: float, visibility: float, weat
 			horizon_color = horizon_color.lerp(WHITEOUT_TINT * brightness, 0.9)
 
 	# Fog takes the horizon colour and whitens as visibility drops
-	var fog_color := horizon_color.lerp(FOG_WHITE * brightness, 1.0 - visibility)
+	var fog_color := horizon_color.lerp(top, HAZE_ZENITH_MIX_LOW * low).lerp(FOG_WHITE * brightness, 1.0 - visibility)
 
 	# The sky shader paints the sun disc as light colour x energy. When that
 	# is dimmer than the surrounding sky (low sun, storm) it would read as a
@@ -857,8 +865,10 @@ func _update_sky_and_fog(elevation: float, cloud: float, visibility: float, weat
 			ambient *= 1.6
 		GameEnums.WeatherState.WHITEOUT:
 			ambient *= 1.2
-	environment.ambient_light_color = horizon_color.lerp(top, AMBIENT_ZENITH_MIX)
-	environment.ambient_light_energy = ambient
+	# (With the sun low only the colour changes, not how bright it is)
+	var plain := horizon_color.lerp(top, AMBIENT_ZENITH_MIX)
+	environment.ambient_light_color = horizon_color.lerp(top, lerpf(AMBIENT_ZENITH_MIX, AMBIENT_ZENITH_MIX_LOW, low))
+	environment.ambient_light_energy = ambient * plain.get_luminance() / maxf(environment.ambient_light_color.get_luminance(), 0.001)
 
 	# --- Fog ---------------------------------------------------------------
 	# Exponential mapping: 1.0 -> faint haze, 0.05 -> whiteout

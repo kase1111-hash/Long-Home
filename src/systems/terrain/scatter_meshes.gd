@@ -1429,9 +1429,10 @@ static func _grain_texture() -> ImageTexture:
 	var plate := PackedByteArray()
 	plate.resize(count)
 	for i in range(count):
-		# Thin lines between the plates
+		# Thin lines between the plates, here and there: round every plate they would
+		# make a wall of masonry
 		var line := clampi((24 - gaps[i]) * 16, 0, 255)
-		line = line * clampi((where[i] - 80) * 5, 0, 255) / 255
+		line = line * clampi((where[i] - 115) * 5, 0, 255) / 255
 		plate[i] = int(lerpf(PLATE_DARKEST * 255.0, 255.0, float(plates[i]) / 255.0)) * (255 - line) / 255
 		height[i] = clampi(tone[i] - line / 3, 0, 255)
 	var relief := Image.create_from_data(GRAIN_SIZE, GRAIN_SIZE, false, Image.FORMAT_L8, height)
