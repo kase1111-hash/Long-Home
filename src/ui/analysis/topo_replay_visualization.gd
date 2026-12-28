@@ -1,7 +1,8 @@
 class_name TopoReplayVisualization
 extends Control
 ## The run on the map: the line you travelled drawn over the topo, where
-## things happened, and a playhead to go through the day again.
+## things happened, and a playhead to go through the day again. The window goes
+## along with the playhead; the strip beside it has the whole mountain and line.
 ##
 ## Design Philosophy:
 ## - Let players understand their journey
@@ -33,6 +34,11 @@ const PLAYHEAD_RADIUS := 8.0
 const MARKER_RADIUS := 6.0
 const TIMELINE_HEIGHT := 34.0
 const PATH_WIDTH := 2.5
+
+## At least this much of the length of the mountain is on the screen (metres)
+const VIEW_LENGTH := 850.0
+## The strip with the whole mountain (pixels)
+const STRIP_WIDTH := 170.0
 
 ## Marker colours by kind of moment (RunMoments.Kind)
 const MARKER_COLORS := {
@@ -75,18 +81,13 @@ var path_points_3d: PackedVector3Array
 var path_timestamps: PackedFloat64Array
 var path_modes: PackedByteArray
 
-## The same line on the map, for the rectangle the map is drawn in now
+## The same line seen from above (world xz)
 var path_points_2d: PackedVector2Array
-var _points_rect: Rect2 = Rect2()
 
 ## Key moments (RunMoments)
 var moments: Array[Dictionary] = []
 
-var topo_texture: ImageTexture
-var map_bounds_min: Vector2
-var map_bounds_max: Vector2
-
-## Playback, in game hours
+## Playback, in game hours, and where the climber was then (world xz)
 var is_playing: bool = false
 var playback_time: float = 0.0
 var playback_speed: float = 1.0
@@ -109,7 +110,8 @@ var _scrubbing: bool = false
 var background: ColorRect
 var title_label: Label
 var map_panel: Panel
-var map_display: Control
+var map_display: MapPane
+var map_strip: MapStrip
 var timeline_track: Control
 var play_button: Button
 var speed_button: Button
@@ -173,12 +175,22 @@ func _build_map_column(parent: Control) -> void:
 	map_panel.add_theme_stylebox_override("panel", style)
 	column.add_child(map_panel)
 
-	map_display = Control.new()
+	map_display = MapPane.new()
 	map_display.set_anchors_preset(Control.PRESET_FULL_RECT)
-	map_display.clip_contents = true
+	map_display.offset_right = -STRIP_WIDTH - 10.0
+	map_display.fit_length(VIEW_LENGTH)
 	map_display.draw.connect(_on_map_draw)
 	map_display.gui_input.connect(_on_map_input)
 	map_panel.add_child(map_display)
+
+	map_strip = MapStrip.beside(map_display)
+	map_strip.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
+	map_strip.offset_left = -STRIP_WIDTH
+	map_strip.offset_right = -4.0
+	map_strip.offset_top = 4.0
+	map_strip.offset_bottom = -4.0
+	map_strip.draw.connect(_on_strip_draw)
+	map_panel.add_child(map_strip)
 
 	legend = HBoxContainer.new()
 	legend.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -257,7 +269,8 @@ func _process(delta: float) -> void:
 		if path_draw_progress >= 1.0:
 			path_draw_progress = 1.0
 			is_drawing_path = false
-		map_display.queue_redraw()
+		if not path_points_2d.is_empty():
+			map_display.centre_on(path_points_2d[_shown_points() - 1])
 
 	# Then the day can be played through
 	if is_playing and not is_drawing_path:
@@ -318,8 +331,7 @@ func _extract_path_data() -> void:
 	path_points_3d = run_context.path_history.duplicate()
 	path_timestamps = run_context.path_timestamps.duplicate()
 	path_modes = run_context.path_modes.duplicate()
-	path_points_2d.clear()
-	_points_rect = Rect2()
+	path_points_2d = MapSheet.from_above(path_points_3d)
 
 	if path_timestamps.size() > 0:
 		total_duration = path_timestamps[path_timestamps.size() - 1]
@@ -330,55 +342,12 @@ func _extract_path_data() -> void:
 
 
 func _generate_topo_map() -> void:
-	topo_texture = null
 	var terrain_service := ServiceLocator.get_service("TerrainService") as TerrainService
-	if terrain_service == null:
-		return
-
-	# Map data and image are shared with the other map displays (generated
-	# once per terrain load)
-	var topo_generator := TopoMapGenerator.new()
-	var map_data := topo_generator.get_terrain_map(terrain_service)
-	if map_data == null:
-		return
-	map_bounds_min = map_data.bounds_min
-	map_bounds_max = map_data.bounds_max
-	var image := topo_generator.get_terrain_image(terrain_service, Vector2i(1024, 1024))
-	if image != null:
-		topo_texture = ImageTexture.create_from_image(image)
-
-
-## Where the map is drawn: as large as fits, to scale, centred
-func _map_rect() -> Rect2:
-	var area := map_display.size
-	var world := map_bounds_max - map_bounds_min
-	if area.x <= 0.0 or area.y <= 0.0 or world.x <= 0.0 or world.y <= 0.0:
-		return Rect2(Vector2.ZERO, area)
-	var scale := minf(area.x / world.x, area.y / world.y)
-	var drawn := world * scale
-	return Rect2((area - drawn) * 0.5, drawn)
-
-
-func _world_to_screen(world_pos: Vector2) -> Vector2:
-	var rect := _map_rect()
-	var world := map_bounds_max - map_bounds_min
-	if world.x == 0.0 or world.y == 0.0:
-		return rect.position
-	return rect.position + (world_pos - map_bounds_min) / world * rect.size
-
-
-## The line in map coordinates, redone whenever the map is laid out afresh
-## (the first time this screen opens its size is not known yet)
-func _ensure_path_2d() -> void:
-	var rect := _map_rect()
-	if rect == _points_rect and path_points_2d.size() == path_points_3d.size():
-		return
-	_points_rect = rect
-	path_points_2d.resize(path_points_3d.size())
-	for i in range(path_points_3d.size()):
-		var point := path_points_3d[i]
-		path_points_2d[i] = _world_to_screen(Vector2(point.x, point.z))
-	playhead_position = _get_position_at_time(playback_time)
+	if terrain_service != null:
+		map_display.follow_terrain(terrain_service)
+	map_display.fit_length(VIEW_LENGTH)
+	if not path_points_2d.is_empty():
+		map_display.centre_on(path_points_2d[0])
 
 
 func _populate_legend() -> void:
@@ -457,15 +426,12 @@ func _get_moment_color(moment: Dictionary) -> Color:
 # =============================================================================
 
 func _on_map_draw() -> void:
-	var rect := _map_rect()
-	if topo_texture != null:
-		map_display.draw_texture_rect(topo_texture, rect, false)
-
-	_ensure_path_2d()
 	if path_points_2d.size() < 2:
 		var font := get_theme_default_font()
-		map_display.draw_string(font, rect.position + Vector2(16, 28), "No line was recorded on this run.",
-			HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.75, 0.75, 0.8))
+		var plate := Rect2(12, 12, 250, 28)
+		map_display.draw_rect(plate, Color(0.08, 0.09, 0.12, 0.85))
+		map_display.draw_string(font, plate.position + Vector2(10, 19), "No line was recorded on this run.",
+			HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.85, 0.85, 0.9))
 		return
 
 	_draw_path()
@@ -473,13 +439,31 @@ func _on_map_draw() -> void:
 	_draw_playhead()
 
 
+func _on_strip_draw() -> void:
+	if path_points_2d.size() < 2:
+		return
+	MapSheet.draw_way(map_strip, path_points_2d.slice(0, _shown_points()), Color(0.75, 0.25, 0.1, 0.95), 2.0, map_strip.to_screen())
+	for moment in moments:
+		var position_3d: Vector3 = moment["position"]
+		map_strip.draw_circle(map_strip.world_to_map(Vector2(position_3d.x, position_3d.z)), 3.0, _get_moment_color(moment))
+	if not is_drawing_path:
+		map_strip.draw_circle(map_strip.world_to_map(playhead_position), 4.5, Color(0.2, 0.2, 0.25))
+		map_strip.draw_circle(map_strip.world_to_map(playhead_position), 3.2, Color(1.0, 0.95, 0.9))
+
+
+## Points of the line that have been drawn by now
+func _shown_points() -> int:
+	return clampi(ceili(path_points_2d.size() * path_draw_progress), mini(2, path_points_2d.size()), path_points_2d.size())
+
+
 ## The line, each stretch in the colour of how it was travelled
 func _draw_path() -> void:
 	var count := path_points_2d.size()
-	var shown := clampi(int(ceil(count * path_draw_progress)), 2, count)
+	var shown := _shown_points()
+	var to_screen := map_display.to_screen()
 
 	# A dark casing keeps the line readable over contours
-	map_display.draw_polyline(path_points_2d.slice(0, shown), Color(0.05, 0.05, 0.07, 0.75), PATH_WIDTH + 2.5, true)
+	MapSheet.draw_way(map_display, path_points_2d.slice(0, shown), Color(0.05, 0.05, 0.07, 0.75), PATH_WIDTH + 2.5, to_screen)
 
 	var start := 0
 	while start < shown - 1:
@@ -487,14 +471,14 @@ func _draw_path() -> void:
 		var end := start + 1
 		while end < shown - 1 and _mode_at(end) == mode:
 			end += 1
-		map_display.draw_polyline(path_points_2d.slice(start, end + 1), MODE_COLORS.get(mode, MODE_COLORS[RouteMetrics.MODE_FOOT]),
-			PATH_WIDTH, true)
+		MapSheet.draw_way(map_display, path_points_2d.slice(start, end + 1), MODE_COLORS.get(mode, MODE_COLORS[RouteMetrics.MODE_FOOT]),
+			PATH_WIDTH, to_screen)
 		start = end
 
 	# Where the day began, and where it ended
-	map_display.draw_arc(path_points_2d[0], 5.0, 0.0, TAU, 20, Color(1, 1, 1, 0.9), 2.0, true)
+	map_display.draw_arc(map_display.world_to_map(path_points_2d[0]), 5.0, 0.0, TAU, 20, Color(1, 1, 1, 0.9), 2.0, true)
 	if shown == count:
-		map_display.draw_circle(path_points_2d[count - 1], 4.0, Color(1, 1, 1, 0.95))
+		map_display.draw_circle(map_display.world_to_map(path_points_2d[count - 1]), 4.0, Color(1, 1, 1, 0.95))
 
 
 ## The travel mode of the stretch that starts at a path sample
@@ -511,7 +495,7 @@ func _draw_moment_markers() -> void:
 		if is_drawing_path and float(moment["time"]) / maxf(total_duration, 0.0001) > path_draw_progress:
 			continue
 		var position_3d: Vector3 = moment["position"]
-		var screen_pos := _world_to_screen(Vector2(position_3d.x, position_3d.z))
+		var screen_pos := map_display.world_to_map(Vector2(position_3d.x, position_3d.z))
 		var radius := MARKER_RADIUS
 		if i == selected_moment:
 			radius *= 1.5
@@ -523,8 +507,9 @@ func _draw_moment_markers() -> void:
 func _draw_playhead() -> void:
 	if is_drawing_path or path_points_2d.is_empty():
 		return
-	map_display.draw_circle(playhead_position, PLAYHEAD_RADIUS, Color(1.0, 0.95, 0.9, 0.95))
-	map_display.draw_arc(playhead_position, PLAYHEAD_RADIUS, 0.0, TAU, 24, Color(0.2, 0.2, 0.25), 2.0, true)
+	var at := map_display.world_to_map(playhead_position)
+	map_display.draw_circle(at, PLAYHEAD_RADIUS, Color(1.0, 0.95, 0.9, 0.95))
+	map_display.draw_arc(at, PLAYHEAD_RADIUS, 0.0, TAU, 24, Color(0.2, 0.2, 0.25), 2.0, true)
 
 
 func _on_timeline_draw() -> void:
@@ -551,11 +536,12 @@ func _refresh_playhead() -> void:
 	playhead_position = _get_position_at_time(playback_time)
 	time_label.text = "%s / %s      %s" % [
 		RunMoments.elapsed(playback_time), RunMoments.elapsed(total_duration), RunMoments.clock(run_context, playback_time)]
-	map_display.queue_redraw()
+	if not is_drawing_path and not path_points_2d.is_empty():
+		map_display.centre_on(playhead_position)
 	timeline_track.queue_redraw()
 
 
-## Where on the map the climber was a number of game hours into the run
+## Where the climber was a number of game hours into the run (world xz)
 func _get_position_at_time(time: float) -> Vector2:
 	if path_points_2d.is_empty():
 		return Vector2.ZERO
@@ -626,7 +612,7 @@ func _on_map_input(event: InputEvent) -> void:
 		# A click on a marker selects its moment
 		for i in moments.size():
 			var position_3d: Vector3 = moments[i]["position"]
-			var screen_pos := _world_to_screen(Vector2(position_3d.x, position_3d.z))
+			var screen_pos := map_display.world_to_map(Vector2(position_3d.x, position_3d.z))
 			if event.position.distance_to(screen_pos) < MARKER_RADIUS * 2.0:
 				_on_moment_clicked(i)
 				return

@@ -108,7 +108,8 @@ static func _label(text: String, size: int, color: Color) -> Label:
 
 ## The card a climber carries for this run: the planned line for the leg
 ## they are on (ascent or descent), measured on the terrain and titled with
-## the guidebook line it follows. Cached on the run per leg.
+## the guidebook line it follows. Cached on the run per leg, once the guidebook
+## is there (until then it is just the climber's own line).
 static func for_run(run: RunContext, terrain: TerrainService) -> Dictionary:
 	if run == null or terrain == null:
 		return {}
@@ -123,8 +124,7 @@ static func for_run(run: RunContext, terrain: TerrainService) -> Dictionary:
 	var title := "Your line"
 	var description := ""
 	var copied_id := str(run.get_meta("guide_route", "")) if not climbing else ""
-	var routes := RouteSurvey.survey(terrain)
-	for route in routes:
+	for route in RouteSurvey.lines(terrain):
 		var line := route.get_ascent_line() if climbing else route.line
 		var share := RouteSurvey.share_near(plan, line, 15.0)
 		if route.id == copied_id or share >= 0.95:
@@ -135,5 +135,6 @@ static func for_run(run: RunContext, terrain: TerrainService) -> Dictionary:
 		if share >= 0.8:
 			title = "Your line, near the %s" % route.name
 	var card := {"title": title, "metrics": metrics, "ascending": climbing, "description": description}
-	run.set_meta(cache_key, card)
+	if RouteSurvey.is_drawn(terrain):
+		run.set_meta(cache_key, card)
 	return card

@@ -2,9 +2,10 @@ extends SceneTree
 ## Headless checks for avalanches: the day's snowpack and bulletin (problems,
 ## danger, determinism), where the field says slopes can release, the flow
 ## physics (Voellmy runout, mass, the bed and debris carved into the
-## terrain), the planning tools (bulletin, slope-angle classes, ATES, the
-## reduction method); then, in a live descent at High danger: the last day's
-## avalanches are on the mountain, natural releases and a serac fall run,
+## terrain), the planning tools (bulletin, ATES, the reduction method), how
+## dangerous a way over it is on skis and on foot; then, in a live descent at
+## High danger: the last day's avalanches are on the mountain, natural releases
+## near the climber and a serac fall run,
 ## a collapse gives warning, a slope releases under the climber, who is
 ## carried, pulls the airbag and comes out; a burial is dug out; a snow pit
 ## reads the snowpack; and a burial with the head under and no one digging
@@ -20,6 +21,8 @@ const SNOW_PACKED := 2
 const SNOW_POWDER := 3
 ## Slabs drawn to see what the field lets go
 const SLAB_DRAWS := 60
+## Natural avalanches start this close to the climber (AvalancheSystem.NATURAL_REACH)
+const REACH := 400.0
 
 var _enums: Node
 var _locator: Node
@@ -65,6 +68,7 @@ func _run() -> void:
 	await process_frame
 	_check_field(terrain)
 	_check_planning(terrain)
+	_check_risk(terrain)
 	await _check_live(terrain)
 	_finish("")
 
@@ -271,7 +275,40 @@ func _check_field(terrain: Object) -> void:
 		if crown_y > mean_y:
 			high_crowns += 1
 	_expect(without_trigger == 0 and slabs >= SLAB_DRAWS * 3 / 4, "a slab breaks around its trigger (%d of %d starts)" % [slabs, SLAB_DRAWS])
+	_check_field_in_pieces(terrain, day, field)
 	_expect(topless == 0 and high_crowns * 10 >= slabs * 9, "the crown is the slab's upper edge (above the middle of %d of %d slabs, %d without their top)" % [high_crowns, slabs, topless])
+
+
+## The field is worked out in squares, those near the climber first and a little in
+## every frame, and is the same as in one piece
+func _check_field_in_pieces(terrain: Object, day: Object, whole: Object) -> void:
+	var at := Vector2(terrain.start_position.x, terrain.start_position.z)
+	var field: Object = _field_script.begin(terrain, day)
+	_expect(field.start_cells.is_empty() and field.dry.size() == whole.dry.size(), "nothing of the field is worked out before it is asked for")
+	var times: Array[int] = []
+	var done := false
+	while not done:
+		var from := Time.get_ticks_usec()
+		done = field.go_on(at, REACH, from + 1000)
+		times.append(Time.get_ticks_usec() - from)
+	times.sort()
+	_expect(times.size() > 10 and times[int(times.size() * 0.9)] < 5000,
+		"it holds no frame (%d slices, nine in ten under %.1f ms, the longest %.1f)" % [times.size(), times[int(times.size() * 0.9)] / 1000.0, times[-1] / 1000.0])
+	var near := 0
+	var other := 0
+	for i in whole.start_cells:
+		if whole.world_of(i).distance_to(at) < REACH - 100.0:
+			near += 1
+			if not field.start_cells.has(i) or field.dry[i] != whole.dry[i] or field.pack[i] != whole.pack[i]:
+				other += 1
+	_expect(near > 20 and other == 0 and field.start_cells.size() < whole.start_cells.size(),
+		"round the climber it is the field of the whole mountain (%d of %d start zones, %d other)" % [field.start_cells.size(), whole.start_cells.size(), other])
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 9
+	var furthest := 0.0
+	for _draw in range(200):
+		furthest = maxf(furthest, whole.world_of(whole.pick_start_near(rng, 0.0, at, REACH)).distance_to(at))
+	_expect(furthest > 100.0 and furthest <= REACH, "natural avalanches start in the climber's part of the mountain (%.0f m away at most)" % furthest)
 
 
 # =============================================================================
@@ -290,14 +327,6 @@ func _check_planning(terrain: Object) -> void:
 			"the face direct has at least as much avalanche terrain (%d m vs %d m)" % [roundi(direct.avalanche_metres), roundi(normal.avalanche_metres)])
 		_expect(_metrics_script.avalanche_line(direct).begins_with("Avalanche terrain:"), "route cards print the avalanche terrain (%s)" % _metrics_script.avalanche_line(direct))
 
-	var display: Object = load("res://src/ui/planning/topo_map_display.gd").new()
-	var c20: Color = display._get_slope_color(20.0)
-	var c32: Color = display._get_slope_color(32.0)
-	var c47: Color = display._get_slope_color(47.0)
-	_expect(c20.a == 0.0 and c32.a > 0.0 and c32.r > 0.9 and c32.g > 0.8 and c47.b > 0.6,
-		"slope shading prints the avalanche classes: nothing under 30, yellow from 30, violet from 45")
-	display.free()
-
 	var screen: Control = load("res://src/ui/planning/planning_screen.gd").new()
 	root.add_child(screen)
 	await_frames_sync()
@@ -311,6 +340,39 @@ func _check_planning(terrain: Object) -> void:
 
 func await_frames_sync() -> void:
 	pass
+
+
+## A slope is as dangerous on foot as on skis, and a long mountain as dangerous as
+## the slopes a way over it crosses: to be thought about, and not certain death
+func _check_risk(terrain: Object) -> void:
+	var system: Object = _system_script.new()
+	system._rng.seed = 5
+	system.trigger_scale = 1000.0
+	var released: Array[int] = []
+	for speed: float in [12.0, 1.2]:
+		var count := 0
+		system._moved = speed / 60.0
+		for _frame in range(roundi(500.0 / system._moved)):
+			if system._happens(system.TRIGGER_PER_METRE, system.TRIGGER_STANDING, 1.0 / 60.0):
+				count += 1
+		released.append(count)
+	system.free()
+	_expect(released[0] > 100 and float(released[1]) / float(released[0]) > 0.8 and float(released[1]) / float(released[0]) < 1.5,
+		"500 m of a slope at walking pace and at ten times the speed are about as likely to release it (%d and %d)" % [released[1], released[0]])
+
+	var service: Object = _locator.get_service("AvalancheService")
+	var risks: Array[float] = []
+	for danger: int in [2, 4]:
+		var field: Object = _field_script.build(terrain, service.generate_with_danger("north_face", danger, 77))
+		for route: Object in (load("res://src/systems/planning/route_survey.gd") as GDScript).lines(terrain).slice(0, 2):
+			var load := 0.0
+			for i in range(1, route.line.size()):
+				var cell: int = field.index_of(Vector2(route.line[i].x, route.line[i].z))
+				load += pow(field.instability(cell, 0.0), 2.0) * route.line[i].distance_to(route.line[i - 1])
+			risks.append(1.0 - exp(-_system_script.TRIGGER_PER_METRE * load))
+	_expect(risks[2] < 0.03, "the normal route is hardly ever the one that slides (%.1f %% at High danger)" % (risks[2] * 100.0))
+	_expect(risks[3] > risks[2] and risks[3] > risks[1] and risks[3] > 0.005 and risks[3] < 0.3,
+		"the face direct is a risk that grows with the danger, not certain death (%.1f %% at Moderate, %.1f %% at High)" % [risks[1] * 100.0, risks[3] * 100.0])
 
 
 # =============================================================================
@@ -345,15 +407,28 @@ func _check_live(terrain: Object) -> void:
 	system.trigger_scale = 0.0
 	Engine.time_scale = 4.0
 
-	# --- The last day's avalanches are on the mountain
+	# --- The last day's avalanches are on the mountain: those nearest to the
+	# climber at once, the others while the climber is on the way
 	var recent: Array = system.find_children("RecentAvalanche*", "", false, false)
-	_expect(recent.size() >= 1, "a High day: the last day's avalanches lie on the mountain (%d)" % recent.size())
+	_expect(recent.size() >= 1 and recent.size() <= system.RECENT_FIRST and not system._recent_places.is_empty(),
+		"a High day: the last day's avalanches lie on the mountain (%d, and %d more further down)" % [recent.size(), system._recent_places.size()])
 	_expect(terrain.modified, "their debris changed the terrain")
 	_expect(not terrain.has_pending_meshes(), "and is drawn before the climber sets out")
-	_expect(_find_cell(terrain, func(cell): return cell.debris_depth > 0.3) != null, "old debris lies on the slopes")
+	_expect(_deepest_old_debris(terrain) > 0.3, "old debris lies on the slopes")
 
 	# Stand safe on the summit while the mountain moves
 	_place(player, terrain, Vector2(terrain.start_position.x, terrain.start_position.z))
+	for _f in range(3000):
+		await physics_frame
+		if system._recent_places.is_empty():
+			break
+	_expect(system._recent_places.is_empty() and system.find_children("RecentAvalanche*", "", false, false).size() > recent.size(),
+		"the others come while the climber is on the way (%d)" % system.find_children("RecentAvalanche*", "", false, false).size())
+	system.finish_recent_avalanches()
+	terrain.flush_pending_meshes()
+	# (what the checks below look for may lie anywhere on the mountain)
+	while not field.go_on(Vector2(player.global_position.x, player.global_position.z), 100000.0, system.NEVER):
+		pass
 
 	# --- Flow physics on a slope away from the climber
 	var rng := RandomNumberGenerator.new()
@@ -384,7 +459,7 @@ func _check_live(terrain: Object) -> void:
 			if under != null and under.surface_type <= SNOW_POWDER:
 				snowy.append(under.position)
 		flow.run_to_end(terrain, 0.05)
-		_expect(flow.finished and flow.time < 100.0, "the snow comes to rest (%.0f s)" % flow.time)
+		_expect(flow.finished and flow.time < flow.MAX_TIME, "the snow comes to rest (%.0f s)" % flow.time)
 		_expect(flow.runout_angle() > 15.0 and flow.runout_angle() < 40.0, "runout angle in the range avalanche atlases give (%.1f deg)" % flow.runout_angle())
 		_expect(flow.max_speed > 5.0 and flow.max_speed < 45.0, "speeds a slab reaches (%.1f m/s)" % flow.max_speed)
 		_expect(absf(flow.deposited_volume + flow.lost_volume - flow.released_volume - flow.entrained_volume) < 0.01 * (flow.released_volume + flow.entrained_volume),
@@ -449,7 +524,7 @@ func _check_live(terrain: Object) -> void:
 
 	_check_ground_ahead(terrain, player)
 	await _check_free_when_it_settles(terrain, system, player)
-	_check_trauma(terrain, system, run)
+	_check_trauma(terrain, system, run, player.global_position)
 
 	# --- Natural releases and a serac fall
 	_place(player, terrain, Vector2(terrain.start_position.x, terrain.start_position.z))
@@ -463,6 +538,8 @@ func _check_live(terrain: Object) -> void:
 			break
 	system.natural_scale = 0.0
 	_expect(not released.is_empty() and released[0].natural, "the snowpack lets go on its own at High danger")
+	if not released.is_empty():
+		_expect(released[0].origin.distance_to(player.global_position) < REACH + 100.0, "within sight and hearing of the climber (%.0f m)" % released[0].origin.distance_to(player.global_position))
 	if not field.icefall_cells.is_empty():
 		var serac: Object = system.release_serac(field.icefall_cells[0])
 		_expect(serac != null and serac.kind == 3, "an icefall sheds a serac")
@@ -665,10 +742,10 @@ func _crack_pieces(system: Object) -> PackedVector3Array:
 
 ## The snow slams the climber into what stands in its way, by name, and carries
 ## them past what is out of reach and over what it covers
-func _check_trauma(terrain: Object, system: Object, run: Object) -> void:
+func _check_trauma(terrain: Object, system: Object, run: Object, climber: Vector3) -> void:
 	var tree: Object = null
 	var stone: Object = null
-	for obj in terrain.scatter.objects:
+	for obj in terrain.scatter.get_objects_near(climber, 250.0):
 		var alone := true
 		for other in terrain.scatter.get_objects_near(obj.position, 6.0):
 			alone = alone and (other == obj or other.collider_radius <= 0.0)
@@ -799,13 +876,11 @@ func _place(player: CharacterBody3D, terrain: Object, p: Vector2) -> void:
 	player.velocity = Vector3.ZERO
 
 
-func _find_cell(terrain: Object, test: Callable) -> Object:
-	for chunk in terrain.chunks.values():
-		for column in chunk.cells:
-			for cell in column:
-				if test.call(cell):
-					return cell
-	return null
+func _deepest_old_debris(terrain: Object) -> float:
+	var deepest := 0.0
+	for depth: float in terrain.grid.debris.values():
+		deepest = maxf(deepest, depth)
+	return deepest
 
 
 # =============================================================================

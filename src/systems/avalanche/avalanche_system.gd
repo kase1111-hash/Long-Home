@@ -3,17 +3,21 @@ extends Node
 ## Avalanches during a descent: triggering, warning signs, natural releases,
 ## the flow itself, being caught, buried and dug out.
 ##
-## Triggering. Every step on an unstable slope (AvalancheField) loads the
-## weak layer: the hazard per second grows with the square of the
+## Triggering. Every metre of an unstable slope (AvalancheField) that is
+## crossed loads the weak layer anew: the hazard grows with the square of the
 ## instability and with the load (a walker or a kicked step more than a
-## skier, a crash or a hard landing most of all). Slab problems give warning
+## skier, a crash or a hard landing most of all). It goes by metres and not by
+## seconds, so that a slope is as dangerous on foot as on skis, and a route as
+## dangerous as the slopes it crosses. Slab problems give warning
 ## first: a collapse ("whumpf") underfoot or cracks shooting out from the
 ## skis, and a collapse can release a steep slope nearby (remote trigger).
 ##
 ## Natural releases follow the danger (none at Low, several an hour at High)
 ## and the warmth (wet snow in the afternoon); icefalls shed seracs, most in
-## the afternoon. Before the run, the last day's naturals have already run:
-## crowns and debris are on the mountain to be read.
+## the afternoon. They start on the slopes round the climber (NATURAL_REACH):
+## what comes down further away on a mountain of several kilometres nobody
+## sees or hears. Before the run, the last day's naturals have already run:
+## crowns and debris are on the mountain to be read, all along the route.
 ##
 ## The flow (AvalancheFlow) runs over the real terrain; when it stops, the
 ## bed it slid off and the debris it left are carved into the heightfield.
@@ -33,13 +37,24 @@ extends Node
 # CONSTANTS
 # =============================================================================
 
-## Release hazard per second at instability 1 (scaled by instability squared)
-const TRIGGER_RATE := 0.012
-## Collapses and shooting cracks per second at slab instability 1
-const SIGN_RATE := 0.035
+## Release hazard at instability 1 (scaled by instability squared): per metre
+## that is crossed, and per second of standing on it
+const TRIGGER_PER_METRE := 0.0004
+const TRIGGER_STANDING := 0.0001
+## Collapses and shooting cracks at slab instability 1, likewise
+const SIGN_PER_METRE := 0.002
+const SIGN_STANDING := 0.0005
+## So many of them at most on a route of this length (metres), and in proportion
+## on a longer one, up to three times as many
+const MOST_SIGNS := 12
+const SIGNS_LENGTH := 1000.0
+## Further than this in one step is not walked or ridden (metres)
+const LONGEST_STEP := 3.0
 ## A collapse can release a steep slope this far away (metres)
 const REMOTE_REACH := 25.0
-## Natural releases per game hour, by the day's highest danger (1-5)
+## Natural releases and serac falls start this close to the climber (metres)
+const NATURAL_REACH := 400.0
+## Natural releases there per game hour, by the day's highest danger (1-5)
 const NATURAL_RATE: Array[float] = [0.0, 0.0, 0.15, 0.8, 3.0, 8.0]
 ## Serac falls per game hour from a glacier's icefalls in afternoon warmth
 const ICEFALL_RATE := 0.6
@@ -48,8 +63,24 @@ const SLAB_AREA: Array[float] = [0.0, 220.0, 1100.0, 4000.0, 10000.0]
 ## Parcels per avalanche (bigger slabs share them out)
 const MAX_PARCELS := 220
 const PRESIM_PARCELS := 70
+## The last day's avalanches: one more for every so many metres of route beyond
+## the first, twice as many at most; they start this near the route (metres),
+## and end this far from the summit and the camp
+const RECENT_LENGTH := 1500.0
+const RECENT_REACH := 230.0
+const RECENT_CLEARANCE := 40.0
+## So many of them, those nearest to the start, are there before the climber sets
+## out. The others are worked out on the way, and only if the climber is not
+## this close to them (metres)
+const RECENT_FIRST := 2
+const RECENT_UNSEEN := 160.0
+## Microseconds of a physics frame for that, and for reading the snowpack ahead
+const RECENT_BUDGET := 1500
+const FIELD_BUDGET := 700
 ## Simulation substep (seconds)
 const SUBSTEP := 1.0 / 30.0
+## Work that is done in one piece has this much time (microseconds)
+const NEVER := 1 << 62
 const MAX_FLOWS := 3
 ## Caught by moving snow this close (metres) and this fast (m/s)
 const CATCH_RADIUS := 3.0
@@ -146,7 +177,16 @@ var _settled: Array[Dictionary] = []
 var pending_restore: Dictionary = {}
 var _natural_clock: float = 0.0
 var _icefall_clock: float = 0.0
-var _signs_left: int = 12
+var _signs_left: int = MOST_SIGNS
+## Where the climber was a physics frame ago (xz), and how far that is (metres)
+var _was_at: Vector2 = Vector2.INF
+var _moved: float = 0.0
+## The last day's avalanches that are still to be laid on the mountain: the place
+## on the route each is to be near. And the one that is being worked out
+var _recent_places: PackedVector2Array = PackedVector2Array()
+var _recent_flow: AvalancheFlow = null
+var _recent_tries: int = 0
+var _recent_dice: RandomNumberGenerator = null
 var _cracks: Array[ShootingCracks] = []
 var _rng := RandomNumberGenerator.new()
 
@@ -182,21 +222,24 @@ func _on_descent_ready() -> void:
 		active = false
 		return
 	var started := Time.get_ticks_msec()
-	field = AvalancheField.build(terrain_service, conditions)
+	field = AvalancheField.begin(terrain_service, conditions)
 	_rng.seed = conditions.seed ^ 0x5A17
+	_signs_left = _most_signs()
 	active = true
 	if saved.is_empty():
-		_place_recent_avalanches()
+		_choose_recent_places()
+		for _k in range(mini(RECENT_FIRST, _recent_places.size())):
+			_place_next_recent(NEVER, true)
 	else:
 		# A run picked up again: the mountain already carries what slid (the
 		# terrain was put back as it was left); show it, and go on from there
 		_restore(saved)
 	if player != null and not player.landed.is_connected(_on_player_landed):
 		player.landed.connect(_on_player_landed)
-	print("[AvalancheSystem] %s danger (%s), %d start cells, %d icefall cells, ready in %d ms" % [
+	print("[AvalancheSystem] %s danger (%s), %d avalanches of the last day lie there, %d more to come, ready in %d ms" % [
 		AvalancheConditions.LEVEL_NAMES[conditions.get_max_danger()],
 		"/".join(Array(conditions.danger).map(func(d: int) -> String: return str(d))),
-		field.start_cells.size(), field.icefall_cells.size(), Time.get_ticks_msec() - started
+		_settled.size(), _recent_places.size(), Time.get_ticks_msec() - started
 	])
 
 
@@ -225,7 +268,11 @@ func _reset() -> void:
 	loading = 1.0
 	_natural_clock = 0.0
 	_icefall_clock = 0.0
-	_signs_left = 12
+	_signs_left = MOST_SIGNS
+	_was_at = Vector2.INF
+	_moved = 0.0
+	_recent_places.clear()
+	_recent_flow = null
 	_settled.clear()
 	field = null
 	active = false
@@ -249,8 +296,13 @@ func _physics_process(delta: float) -> void:
 	if not _resolve():
 		return
 
+	_measure_way()
 	_update_loading(delta)
 	_step_flows(delta)
+	if _recent_places.is_empty():
+		field.go_on(_was_at, NATURAL_REACH + 80.0, Time.get_ticks_usec() + FIELD_BUDGET)
+	elif flows.is_empty():
+		_place_next_recent(Time.get_ticks_usec() + RECENT_BUDGET, false)
 
 	if caught_flow != null or buried:
 		_update_caught(delta)
@@ -262,6 +314,29 @@ func _physics_process(delta: float) -> void:
 	_update_pit(delta)
 	_check_triggers(delta)
 	_check_naturals(delta)
+
+
+## How far the climber has come since the last physics frame, on foot or gliding
+func _measure_way() -> void:
+	var pos := player.global_position
+	var here := Vector2(pos.x, pos.z)
+	_moved = here.distance_to(_was_at) if _was_at.is_finite() else 0.0
+	if _moved > LONGEST_STEP * maxf(Engine.time_scale, 1.0):
+		_moved = 0.0
+	_was_at = here
+
+
+## A long route gives as many warnings as several short ones
+func _most_signs() -> int:
+	return roundi(MOST_SIGNS * clampf(_route_length() / SIGNS_LENGTH, 1.0, 3.0))
+
+
+func _route_length() -> float:
+	var length := 0.0
+	var corridor := terrain_service.corridor
+	for i in range(1, corridor.size()):
+		length += corridor[i].distance_to(corridor[i - 1])
+	return length
 
 
 # =============================================================================
@@ -286,7 +361,9 @@ func wet_activity() -> float:
 func instability_at(p: Vector2) -> float:
 	if field == null:
 		return 0.0
-	return clampf(field.instability(field.index_of(p), wet_activity()) * loading, 0.0, 1.0)
+	var i := field.index_of(p)
+	field.know(i)
+	return clampf(field.instability(i, wet_activity()) * loading, 0.0, 1.0)
 
 
 ## Heavy snow during the run loads the slopes
@@ -303,22 +380,27 @@ func _update_loading(delta: float) -> void:
 # HUMAN TRIGGERS AND WARNING SIGNS
 # =============================================================================
 
-## Load the climber puts on the snowpack now (0 when it cannot)
+## Load the climber puts on the snowpack with every metre now (0 when it cannot)
 func _load_factor() -> float:
 	if player.held_by != null:
 		return 0.0
 	match player.current_state:
-		GameEnums.PlayerMovementState.WALKING, GameEnums.PlayerMovementState.TRAVERSING:
-			return 1.0
 		GameEnums.PlayerMovementState.DOWNCLIMBING:
 			return 1.1  # Kicking steps into the slope
 		GameEnums.PlayerMovementState.SKIING:
-			return 0.8 if player.get_current_speed() > 0.5 else 0.35
+			return 0.8
 		GameEnums.PlayerMovementState.SLIDING:
 			return 0.7
+		GameEnums.PlayerMovementState.WALKING, GameEnums.PlayerMovementState.TRAVERSING, \
 		GameEnums.PlayerMovementState.STANDING, GameEnums.PlayerMovementState.RESTING, GameEnums.PlayerMovementState.ARRESTED:
-			return 0.3
+			return 1.0
 	return 0.0
+
+
+## The chance that something with this hazard happens now: per metre that was
+## crossed since the last look, and per second that went by
+func _happens(per_metre: float, per_second: float, delta: float) -> bool:
+	return _rng.randf() < 1.0 - exp(-trigger_scale * (per_metre * _moved + per_second * delta))
 
 
 func _check_triggers(delta: float) -> void:
@@ -326,24 +408,24 @@ func _check_triggers(delta: float) -> void:
 	# Clinging to the face (downclimbing) loads the slope as much as standing on it
 	if load <= 0.0 or (not player.is_on_floor() and not player.is_clinging()):
 		return
-	var pos := player.global_position
-	var flat := Vector2(pos.x, pos.z)
+	var flat := _was_at
 	if not field.contains(flat):
 		return
 	var i := field.index_of(flat)
+	field.know(i)
 	if field.snow[i] == 0:
 		return
 	var wet := wet_activity()
 	var inst := clampf(field.instability(i, wet) * loading, 0.0, 1.0)
 	if inst > 0.0 and field.slope[i] >= AvalancheField.START_ZONE_SLOPE:
-		var hazard := TRIGGER_RATE * trigger_scale * inst * inst * load
-		if _rng.randf() < 1.0 - exp(-hazard * delta):
+		var hazard := inst * inst * load
+		if _happens(TRIGGER_PER_METRE * hazard, TRIGGER_STANDING * hazard, delta):
 			release(i, false)
 			return
 	var pack := clampf(field.pack[i] * loading, 0.0, 1.0)
 	if pack > 0.05 and _signs_left > 0:
-		var sign_hazard := SIGN_RATE * trigger_scale * pack * pack * load
-		if _rng.randf() < 1.0 - exp(-sign_hazard * delta):
+		var hazard := pack * pack * load
+		if _happens(SIGN_PER_METRE * hazard, SIGN_STANDING * hazard, delta):
 			warning(i)
 
 
@@ -374,6 +456,7 @@ func _remote_target(flat: Vector2) -> int:
 	var best := -1
 	var best_value := 0.15
 	var reach := int(ceil(REMOTE_REACH / AvalancheField.STEP))
+	field.know_round(flat, REMOTE_REACH)
 	var centre := field.index_of(flat)
 	var cx := centre % field.width
 	var cz := centre / field.width
@@ -405,6 +488,7 @@ func shock(magnitude: float) -> void:
 	if not field.contains(flat):
 		return
 	var i := field.index_of(flat)
+	field.know(i)
 	if field.slope[i] < AvalancheField.START_ZONE_SLOPE:
 		return
 	var inst := clampf(field.instability(i, wet_activity()) * loading, 0.0, 1.0)
@@ -428,13 +512,15 @@ func _check_naturals(delta: float) -> void:
 	# Wet snow comes down in the warmth, whatever the morning rating said
 	rate += 1.5 * maxf(wet - 0.5, 0.0) * natural_scale
 	if flows.size() < MAX_FLOWS and _rng.randf() < 1.0 - exp(-rate * game_hours):
-		var start := field.pick_start(_rng, wet)
+		var start := field.pick_start_near(_rng, wet, _was_at, NATURAL_REACH)
 		if start >= 0:
 			release(start, true)
 	if not field.icefall_cells.is_empty():
 		var ice_rate := ICEFALL_RATE * (0.3 + clampf(wet, 0.0, 1.0)) * natural_scale
 		if flows.size() < MAX_FLOWS and _rng.randf() < 1.0 - exp(-ice_rate * game_hours):
-			release_serac(field.icefall_cells[_rng.randi() % field.icefall_cells.size()])
+			var serac := field.pick_icefall_near(_rng, _was_at, NATURAL_REACH)
+			if serac >= 0:
+				release_serac(serac)
 
 
 ## The day's avalanche state as plain data, for a suspended run's save file
@@ -447,6 +533,7 @@ func to_save() -> Dictionary:
 		"icefall_clock": _icefall_clock,
 		"signs_left": _signs_left,
 		"rng_state": _rng.state,
+		"recent_places": _recent_places.duplicate(),
 	}
 
 
@@ -473,7 +560,9 @@ func _restore(data: Dictionary) -> void:
 	loading = maxf(float(data.get("loading", loading)), 0.0)
 	_natural_clock = float(data.get("natural_clock", 0.0))
 	_icefall_clock = float(data.get("icefall_clock", 0.0))
-	_signs_left = clampi(int(data.get("signs_left", _signs_left)), 0, 12)
+	_signs_left = clampi(int(data.get("signs_left", _signs_left)), 0, _most_signs())
+	if data.get("recent_places") is PackedVector2Array:
+		_recent_places = data["recent_places"].duplicate()
 	if data.get("rng_state") is int:
 		_rng.state = data["rng_state"]
 	print("[AvalancheSystem] %d earlier avalanches back on the mountain" % _settled.size())
@@ -505,48 +594,92 @@ func _remember_settled(flow: AvalancheFlow) -> void:
 	})
 
 
-## The last day's naturals: run them to the end before the climber arrives,
-## leaving crowns and debris to be read. Kept clear of the summit and camp.
-func _place_recent_avalanches() -> void:
+## The last day's naturals ran all along the route. Where: one place on each
+## stretch of it, those nearest to the climber first
+func _choose_recent_places() -> void:
 	var count := clampi(roundi(NATURAL_RATE[conditions.get_max_danger()] * 1.6), 0, 4)
 	if conditions.new_snow_cm >= 30.0:
 		count += 1
-	if count == 0:
+	var corridor := terrain_service.corridor
+	if count == 0 or corridor.size() < 2:
 		return
-	var started := Time.get_ticks_msec()
-	var finished: Array[AvalancheFlow] = []
-	var keep_clear: Array[Vector3] = [terrain_service.start_position, terrain_service.goal_position]
-	var tries := 0
-	while finished.size() < count and tries < count * 4:
-		tries += 1
-		var start := field.pick_start(_rng, 0.6)
-		if start < 0:
-			break
-		var flow := _build_flow(start, true, PRESIM_PARCELS)
-		if flow == null:
-			continue
-		var clear := true
+	count = roundi(float(count) * clampf(_route_length() / RECENT_LENGTH, 1.0, 2.0))
+	var places: Array[Vector2] = []
+	for k in range(count):
+		var point := corridor[int(float(corridor.size() - 1) * (float(k) + _rng.randf()) / float(count))]
+		places.append(Vector2(point.x, point.z))
+	var climber := Vector2(player.global_position.x, player.global_position.z)
+	places.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.distance_squared_to(climber) < b.distance_squared_to(climber))
+	_recent_places = PackedVector2Array(places)
+
+
+## Go on with the next of them until this time (Time.get_ticks_usec): read the
+## snowpack there, let it run to its end, and lay its crown and debris on the
+## mountain to be read. Kept clear of the summit and the camp. True when it is
+## there, or when nothing there would slide.
+func _place_next_recent(until_usec: int, at_once: bool) -> bool:
+	var place := _recent_places[0]
+	if _recent_flow == null:
+		if not field.go_on(place, RECENT_REACH, until_usec):
+			return false
+		if _recent_dice == null:
+			_recent_dice = RandomNumberGenerator.new()
+			_recent_dice.seed = hash([conditions.seed, place])
+			_recent_tries = 0
+		_recent_tries += 1
+		_recent_flow = _start_recent(place)
+	while _recent_flow != null and not _recent_flow.finished:
+		_recent_flow.step(0.2, terrain_service)
+		if Time.get_ticks_usec() >= until_usec:
+			return false
+	if _recent_flow != null and _is_in_the_way(_recent_flow, at_once):
+		_recent_flow = null
+	if _recent_flow == null and _recent_tries < 4:
+		return false if until_usec != NEVER else _place_next_recent(until_usec, at_once)
+	if _recent_flow != null:
+		_apply_terrain([_recent_flow], at_once)
+		_show_settled(_recent_flow)
+	_recent_flow = null
+	_recent_dice = null
+	_recent_places.remove_at(0)
+	return true
+
+
+## (with dice of its own: the day's are thrown for what happens on the way)
+func _start_recent(place: Vector2) -> AvalancheFlow:
+	var dice := _rng
+	_rng = _recent_dice
+	var start := field.pick_start_near(_rng, 0.6, place, RECENT_REACH)
+	var flow := _build_flow(start, true, PRESIM_PARCELS, 0.6) if start >= 0 else null
+	_rng = dice
+	return flow
+
+
+## An avalanche of the last day that reaches the summit or the camp, or, once the
+## climber is on the way, one that would appear before their eyes
+func _is_in_the_way(flow: AvalancheFlow, before_the_start: bool) -> bool:
+	for spot: Vector3 in [terrain_service.start_position, terrain_service.goal_position]:
+		var flat := Vector2(spot.x, spot.z)
+		if flow.debris_depth_at(flat) > AvalancheFlow.MIN_DEBRIS:
+			return true
 		for point in flow.slab_points:
-			for spot in keep_clear:
-				if point.distance_to(Vector2(spot.x, spot.z)) < 40.0:
-					clear = false
-		if not clear:
-			continue
-		flow.run_to_end(terrain_service, 0.2)
-		var near_camp := false
-		for spot in keep_clear:
-			if flow.debris_depth_at(Vector2(spot.x, spot.z)) > 0.05:
-				near_camp = true
-		if near_camp:
-			continue
-		finished.append(flow)
-	if finished.is_empty():
-		return
-	# All of it now: the climber is about to look down on it
-	_apply_terrain(finished, true)
-	for flow in finished:
-		_show_settled(flow)
-	print("[AvalancheSystem] %d recent avalanches on the mountain (%d ms)" % [finished.size(), Time.get_ticks_msec() - started])
+			if point.distance_to(flat) < RECENT_CLEARANCE:
+				return true
+	if before_the_start:
+		return false
+	for point in flow.slab_points:
+		if point.distance_to(_was_at) < RECENT_UNSEEN:
+			return true
+	for p in flow.positions:
+		if Vector2(p.x, p.z).distance_to(_was_at) < RECENT_UNSEEN:
+			return true
+	return false
+
+
+## Lay all of them that are still to come on the mountain now
+func finish_recent_avalanches() -> void:
+	while not _recent_places.is_empty():
+		_place_next_recent(NEVER, true)
 
 
 # =============================================================================
@@ -636,8 +769,11 @@ func release_serac(i: int) -> AvalancheFlow:
 
 
 ## Build the flow for a release at field cell i (null when the snow holds)
-func _build_flow(i: int, natural: bool, max_parcels: int) -> AvalancheFlow:
-	var wet := wet_activity() if active else 0.6
+## (wet: how active the wet problems are, by default as they are now)
+func _build_flow(i: int, natural: bool, max_parcels: int, wet: float = -1.0) -> AvalancheFlow:
+	if wet < 0.0:
+		wet = wet_activity()
+	field.know_round(field.world_of(i), AvalancheField.STEP * 2.0)
 	var problem := field.problem_now(i, wet)
 	if problem == null:
 		problem = field.pack_problem_at(i)
@@ -791,6 +927,7 @@ func _apply_terrain(finished: Array, at_once: bool = false) -> void:
 					if nodes.has(field.index_of(terrain_service.vertex_position(key))):
 						deltas[key] = float(deltas.get(key, 0.0)) - flow.slab_depth
 						bed_keys[key] = true
+			field.has_slid(PackedInt32Array(nodes.keys()))
 		for k in flow.deposit:
 			var depth := flow.debris_depth(k)
 			if depth < AvalancheFlow.MIN_DEBRIS:
@@ -1113,6 +1250,7 @@ func snow_pit_result() -> String:
 	pit_timer = -1.0
 	var pos := player.global_position
 	var i := field.index_of(Vector2(pos.x, pos.z))
+	field.know(i)
 	var problem := field.pack_problem_at(i)
 	var value := clampf(field.pack[i] * loading, 0.0, 1.0)
 	var wet_problem := field.problem_now(i, wet_activity())

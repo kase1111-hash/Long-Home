@@ -17,6 +17,10 @@ extends RefCounted
 ## sooner (higher mu, lower xi), wet snow is slow and dense, ice blocks
 ## bounce and grind.
 ##
+## On a slope that goes on for kilometres it is the size that ends an avalanche:
+## the snow spreads out, thins and grinds to a halt after about as far as
+## avalanches of that size run (REACH).
+##
 ## The map ends before the valley does: near its edge the snow meets the
 ## unmapped valley floor (extra friction) and stops there in debris fans.
 
@@ -32,7 +36,13 @@ const GRAVITY := 9.81
 ## A parcel slower than this on ground that holds it stops (m/s)
 const STOP_SPEED := 0.8
 ## Hard limit on an avalanche's running time (seconds)
-const MAX_TIME := 100.0
+const MAX_TIME := 150.0
+## How far the snow of an avalanche gets by size (index 1-4), in metres along the
+## slope, and how much of that again it takes to come to a stand there
+const REACH: Array[float] = [0.0, 130.0, 420.0, 950.0, 1700.0]
+const REACH_TAIL := 0.25
+## The friction that stops it (on slopes up to about 45 degrees)
+const REACH_FRICTION := 0.9
 ## Deposit grid spacing: the terrain vertex spacing (metres)
 const DEPOSIT_STEP := 2.0
 ## Debris is denser than the snow that ran
@@ -42,8 +52,10 @@ const MAX_DEBRIS_DEPTH := 6.0
 ## A parcel can at most double by entrainment (avalanches typically grow
 ## one and a half to three times between release and runout)
 const MAX_GROWTH := 2.0
-## Width of track a parcel sweeps for entrainment (metres)
+## Width of track a parcel sweeps for entrainment (metres), where the slope rises
+## more than this (metres per metre, about 20 degrees)
 const SWEEP_WIDTH := 1.0
+const ENTRAIN_RISE := 0.364
 ## A parcel creeping slower than this for CREEP_TIME has stopped (m/s, s)
 const CREEP_SPEED := 1.5
 const CREEP_TIME := 2.5
@@ -76,6 +88,8 @@ var mu: float = 0.3
 var xi: float = 1100.0
 ## Flow height for the drag term (metres)
 var flow_height: float = 1.5
+## Metres of slope it covers before it thins out (REACH)
+var reach: float = 420.0
 ## Snow available to entrain along the track (metres)
 var entrain_depth: float = 0.1
 var slab_depth: float = 0.5
@@ -93,6 +107,8 @@ var volumes: PackedFloat32Array = PackedFloat32Array()
 var start_volumes: PackedFloat32Array = PackedFloat32Array()
 var moving: PackedByteArray = PackedByteArray()
 var _slow_time: PackedFloat32Array = PackedFloat32Array()
+## How far each parcel has come (metres)
+var _come: PackedFloat32Array = PackedFloat32Array()
 
 ## Bookkeeping (m^3 of snow as it ran, before compaction)
 var released_volume: float = 0.0
@@ -125,21 +141,25 @@ func configure(flow_kind: int, flow_size: int, depth: float, seed_value: int) ->
 	_rng.seed = seed_value
 	mu = SLAB_MU[size]
 	xi = SLAB_XI[size]
+	reach = REACH[size]
 	flow_height = clampf(depth * 2.0 + float(size) * 0.4, 0.8, 4.0)
 	entrain_depth = clampf(depth * 0.12, 0.03, 0.12)
 	match kind:
 		Kind.LOOSE:
 			mu = 0.42
 			xi = 600.0
+			reach *= 0.7
 			flow_height = 0.8
 			entrain_depth = clampf(depth * 0.25, 0.04, 0.15)
 		Kind.WET:
 			mu += 0.06
 			xi *= 0.45
+			reach *= 0.7
 			flow_height += 0.5
 		Kind.ICE:
 			mu = 0.3
 			xi = 900.0
+			reach *= 0.7
 			flow_height = 1.2
 			entrain_depth = 0.02
 
@@ -152,6 +172,7 @@ func add_parcel(position: Vector3, volume: float, initial_velocity: Vector3 = Ve
 	start_volumes.append(volume)
 	moving.append(1)
 	_slow_time.append(0.0)
+	_come.append(0.0)
 	released_volume += volume
 
 
@@ -159,7 +180,7 @@ func add_parcel(position: Vector3, volume: float, initial_velocity: Vector3 = Ve
 # SIMULATION
 # =============================================================================
 
-## Advance the flow. terrain gives heights, normals and surfaces.
+## Advance the flow. terrain gives heights, slopes and surfaces.
 func step(dt: float, terrain: TerrainService) -> void:
 	if finished:
 		return
@@ -167,17 +188,23 @@ func step(dt: float, terrain: TerrainService) -> void:
 	var any_moving := false
 	var top_speed := 0.0
 	var count := positions.size()
+	var ground := terrain.grid
+	var overview := terrain.overview
+	var drag := GRAVITY / (xi * flow_height)
 	for i in range(count):
 		if moving[i] == 0:
 			continue
 		var p := positions[i]
-		var cell := terrain.get_cell_at(p)
-		if cell == null or not terrain.has_terrain_at(p):
+		var vertex := ground.index_at(p)
+		if vertex < 0:
 			_leave(i)
 			continue
-		var n := cell.normal
+		var gradient := ground.gradient(vertex)
+		var n := Vector3(-gradient.x, 1.0, -gradient.y).normalized()
 		var cos_theta := clampf(n.y, 0.05, 1.0)
 		var friction := mu + _edge_friction(p, terrain)
+		if _come[i] > reach:
+			friction += REACH_FRICTION * minf((_come[i] / reach - 1.0) / REACH_TAIL, 1.0)
 		# Gravity along the slope plane
 		var g_vec := Vector3(0.0, -GRAVITY, 0.0)
 		var g_tan := g_vec - n * g_vec.dot(n)
@@ -191,7 +218,7 @@ func step(dt: float, terrain: TerrainService) -> void:
 		var a := g_tan
 		if speed > 0.01:
 			var dir := v / speed
-			a -= dir * (resist + GRAVITY * speed * speed / (xi * flow_height))
+			a -= dir * (resist + drag * speed * speed)
 			# Turbulence spreads the flow sideways a little
 			var side := n.cross(dir).normalized()
 			a += side * _rng.randf_range(-1.0, 1.0) * minf(speed * 0.12, 2.0)
@@ -202,14 +229,15 @@ func step(dt: float, terrain: TerrainService) -> void:
 		v = new_v
 		speed = v.length()
 		var next := p + v * dt
-		if not terrain.has_terrain_at(next):
+		if not ground.contains(next):
 			# Runs on past the edge of the mapped mountain, out of the game
 			_leave(i)
 			continue
-		next.y = terrain.get_height_at(next) + FLOW_LIFT
+		next.y = ground.height_at(next) + FLOW_LIFT
 		p = next
 		positions[i] = p
 		velocities[i] = v
+		_come[i] += speed * dt
 		top_speed = maxf(top_speed, speed)
 		if p.y < lowest.y:
 			lowest = p
@@ -222,12 +250,12 @@ func step(dt: float, terrain: TerrainService) -> void:
 		else:
 			_slow_time[i] = 0.0
 		# Loose snow of the track joins the flow
-		if kind != Kind.ICE and speed > 4.0 and TractionModel.is_snow(cell.surface_type) and cell.slope_angle > 20.0:
+		if kind != Kind.ICE and speed > 4.0 and gradient.length_squared() > ENTRAIN_RISE * ENTRAIN_RISE and volumes[i] < start_volumes[i] * MAX_GROWTH \
+				and TractionModel.is_snow(overview.surfaces[overview.node_at(p)]):
 			var grow := entrain_depth * SWEEP_WIDTH * speed * dt
 			grow = minf(grow, start_volumes[i] * MAX_GROWTH - volumes[i])
-			if grow > 0.0:
-				volumes[i] += grow
-				entrained_volume += grow
+			volumes[i] += grow
+			entrained_volume += grow
 		any_moving = true
 	max_speed = maxf(max_speed, top_speed)
 	if not any_moving or time >= MAX_TIME:
@@ -237,7 +265,7 @@ func step(dt: float, terrain: TerrainService) -> void:
 		finished = true
 
 
-## Run to the end in one go (recent avalanches before the run; tests)
+## Run to the end in one go
 func run_to_end(terrain: TerrainService, dt: float = 0.1) -> void:
 	while not finished:
 		step(dt, terrain)
