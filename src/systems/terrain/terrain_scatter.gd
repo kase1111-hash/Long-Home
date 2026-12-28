@@ -587,11 +587,21 @@ func _on_terrain_updated() -> void:
 	for square: Vector2i in squares:
 		_changed_squares[square] = true
 		var chunk: ScatterChunk = _chunks.get(square)
-		var standing: Array = chunk.objects if chunk != null else layout.blocks.get(square, [])
-		for obj: ScatterObject in standing:
+		for obj: ScatterObject in _standing_on(square, chunk):
 			if round_it.has(ground.node_of(Vector2(obj.position.x, obj.position.z))):
 				_move_object(obj, square, chunk, obj.placed_height + _lowered_under(obj, changes), moved)
 	rings.touch(moved)
+
+
+## The big blocks of a chunk, and whatever is made of its detail so far
+func _standing_on(square: Vector2i, chunk: ScatterChunk) -> Array[ScatterObject]:
+	var all: Array[ScatterObject] = []
+	if chunk != null:
+		all.append_array(chunk.objects)
+	# (one that has only just been begun does not have its blocks yet)
+	if chunk == null or chunk.known == 0:
+		all.append_array(layout.blocks.get(square, []))
+	return all
 
 
 ## The ground is again as it was at first: so is all that stands on it
@@ -604,8 +614,7 @@ func undo_changes() -> void:
 		_lower_tree(tree, ground.square_of(Vector2(place.x, place.z)), {}, moved)
 	for square: Vector2i in _changed_squares:
 		var chunk: ScatterChunk = _chunks.get(square)
-		var standing: Array = chunk.objects if chunk != null else layout.blocks.get(square, [])
-		for obj: ScatterObject in standing:
+		for obj: ScatterObject in _standing_on(square, chunk):
 			_move_object(obj, square, chunk, obj.placed_height, moved)
 	_changed_squares.clear()
 	rings.touch(moved)
@@ -785,8 +794,9 @@ func count_by_kind() -> Dictionary:
 		for block: ScatterObject in blocks:
 			counts[block.kind] += 1
 	for chunk: ScatterChunk in _chunks.values():
-		for n in range(chunk.known, chunk.objects.size()):
-			counts[chunk.objects[n].kind] += 1
+		if chunk.is_done():
+			for n in range(chunk.known, chunk.objects.size()):
+				counts[chunk.objects[n].kind] += 1
 	return counts
 
 

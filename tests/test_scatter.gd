@@ -1659,8 +1659,11 @@ func _check_lowered_ground(terrain: Object) -> void:
 	terrain.undo_changes()
 	_expect(_digest(_things) == whole and _astray_from_objects(terrain, middle) == 0, "a fresh mountain is whole")
 	var round_it: Array = _made.keys().filter(func(square: Vector2i) -> bool: return scatter.ground.square_rect(square).grow(30.0).has_point(_flat(middle)))
-	for square: Vector2i in round_it:
-		scatter.drop_detail(square + terrain.first_chunk)
+	for n in range(round_it.size()):
+		scatter.drop_detail(round_it[n] + terrain.first_chunk)
+		# (some of them have been begun)
+		for _step in range(n % 4 * 2):
+			scatter.detail_step(round_it[n] + terrain.first_chunk, 0)
 	terrain.edit_heights(_flat(middle), 14.0, slab)
 	var floating := 0
 	for tree in scatter.forest.near(_flat(middle), 14.0):
