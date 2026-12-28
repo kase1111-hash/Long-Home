@@ -534,12 +534,21 @@ func _process(_delta: float) -> void:
 ## down to the debris it leaves (floor_depth below the surface), then redo
 ## the analysis, surfaces, meshes and colliders of the chunks it touched
 func carve_crevasse_section(crevasse: GlacierField.Crevasse, center: Vector2, floor_depth: float) -> void:
-	var previous := crevasse.collapsed.duplicate()
-	crevasse.collapsed.append(center)
 	var half_length := GlacierField.SECTION_HALF_LENGTH
 	var half_width := maxf(crevasse.width * 0.5, 1.1)
 	var along_dir := crevasse.direction_at(center)
 	var radius := half_length + half_width + 4.0
+	# (The ground there is read while the bridge still stands: what falls in was
+	# snow, whether anybody has been near or not)
+	var reach := Vector3(radius + grid.cell_size, 0.0, radius + grid.cell_size)
+	var middle := Vector3(center.x, 0.0, center.y)
+	var first := chunk_coords_at(middle - reach)
+	var last := chunk_coords_at(middle + reach)
+	for z in range(first.y, last.y + 1):
+		for x in range(first.x, last.x + 1):
+			TerrainChunk.work_on(chunks, Vector2i(x, z), TerrainChunk.Stage.SURFACES, surface_classifier, TerrainDetail.NEVER)
+	var previous := crevasse.collapsed.duplicate()
+	crevasse.collapsed.append(center)
 	var cut_at := func(p: Vector2) -> float:
 		# Already open from an earlier fall
 		for c in previous:
