@@ -70,6 +70,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The replay's camera no longer gets stuck behind a snow bank that rises behind the climber.
 - In a run that was set aside, edges cut out of the snow are still snow when you come back.
 - Trees and boulders far from the climber go down with the ground too when an avalanche takes it.
+- The tent at the high camp stands on free ground, with no boulder in it.
+- Whoever falls through a snow bridge always lands on its snow, close to the wall too, and with a
+  broken leg the climb out goes at a crawl instead of taking minutes for every few metres.
+- Whoever turns back below the summit sees how far they have come down from there.
 
 ### Added (after play-testing)
 
