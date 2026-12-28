@@ -125,8 +125,13 @@ const SPINDRIFT_WIND_MIN := 13.0
 const SPINDRIFT_WIND_FULL := 26.0
 const SPINDRIFT_WIND_SMOOTHING := 4.0
 
-## Cloud sheet altitude above the highest terrain
+## Cloud sheet altitude above the highest terrain, and the least and the most it
+## may be above the camera (metres). It fades out a few kilometres away: seen from
+## the foot of a high mountain, a sheet above the summit would leave the sky empty
+## but for a patch overhead
 const CLOUD_ALTITUDE_ABOVE_SUMMIT := 420.0
+const CLOUDS_ABOVE_CAMERA_MIN := 250.0
+const CLOUDS_ABOVE_CAMERA_MAX := 700.0
 
 ## Colours when the sun is well below the horizon
 const NIGHT_TOP := Color(0.010, 0.016, 0.045)
@@ -642,7 +647,7 @@ func _on_terrain_service_ready(service: Object) -> void:
 		terrain_service.terrain_loaded.connect(_on_terrain_loaded)
 		terrain_service.terrain_updated.connect(_on_terrain_updated)
 	# The mountain is usually loaded before this node exists
-	if not terrain_service.is_loading and not terrain_service.chunks.is_empty():
+	if terrain_service.is_loaded():
 		_on_terrain_loaded(terrain_service.current_mountain)
 
 
@@ -1141,8 +1146,8 @@ func _follow_clouds() -> void:
 	var camera := get_viewport().get_camera_3d()
 	if camera == null:
 		return
-	# Never let the sheet come down onto the camera if the altitude is stale
-	var altitude := maxf(_cloud_altitude, camera.global_position.y + 250.0)
+	var height := camera.global_position.y
+	var altitude := clampf(_cloud_altitude, height + CLOUDS_ABOVE_CAMERA_MIN, height + CLOUDS_ABOVE_CAMERA_MAX)
 	clouds.follow(camera.global_position, altitude)
 
 
@@ -1237,7 +1242,7 @@ func _get_wind_speed() -> float:
 func _has_loose_snow() -> bool:
 	if _precipitation_form == PrecipitationForm.SNOW or _precipitation_form == PrecipitationForm.SLEET:
 		return true
-	if terrain_service == null or terrain_service.chunks.is_empty():
+	if terrain_service == null or not terrain_service.is_loaded():
 		return true
 	var target := _get_follow_target()
 	if target == null or not terrain_service.has_terrain_at(target.global_position):
@@ -1259,7 +1264,7 @@ func _get_air_temperature() -> float:
 
 ## Elevation of the lowest playable terrain, or INF when no terrain is loaded
 func _get_terrain_floor() -> float:
-	if terrain_service != null and not terrain_service.chunks.is_empty():
+	if terrain_service != null and terrain_service.is_loaded():
 		var floor_y := terrain_service.terrain_bounds_min.y
 		if is_finite(floor_y):
 			return floor_y

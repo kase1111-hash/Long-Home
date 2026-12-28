@@ -30,14 +30,19 @@ uniform vec2 bed_dip = vec2(0.12, 0.05);
 uniform float bed_height = 18.0;
 // How white the trees are, 0 to 1
 uniform float snow_on_trees = 0.5;
-// The middle of the square, half way up the mountain
+// The middle of the mountain, half way up, and its middle line: the way it runs
+// (xz, unit length), how far to either end, and how much it rises for each metre
 uniform vec3 middle = vec3(0.0);
+uniform vec2 line_along = vec2(0.0, 1.0);
+uniform float line_half = 0.0;
+uniform float line_rise = 0.0;
 // The lake: its middle, and the directions along and across it, divided by half
 // its length and width
 uniform vec2 lake_middle = vec2(0.0);
 uniform vec2 lake_along = vec2(0.003, 0.0);
 uniform vec2 lake_across = vec2(0.0, 0.005);
-// The far edge melts into the haze between these distances from the middle
+// The far edge melts into the haze between these distances from the middle line,
+// and in any case before the camera sees no further
 uniform float melt_from = 2950.0;
 uniform float melt_at = 3420.0;
 uniform vec4 haze_color : source_color = vec4(0.72, 0.81, 0.92, 1.0);
@@ -48,26 +53,40 @@ varying vec3 ground_pos;
 varying vec3 ground_normal;
 // 0 on the land, more than 0 on the curtain behind it
 varying float curtain;
-// The direction in which a place lies from the middle, as an angle: once with
-// the leap from half a turn to minus half a turn on the far side, once with it on
-// the near side, so that every triangle has one without a leap in it
+// The way to a place from the nearest point of the middle line, how far along the
+// line that point is, and the direction as an angle: 0 straight out to the side,
+// a quarter turn beyond either end of the line (the same on both sides, so there
+// is no leap in it)
+varying vec3 out_there;
 varying vec2 around;
 
 // Pixels along the side of noise_map (TerrainGenerator.NOISE_SIZE)
 const float MAP_SIZE = 256.0;
+// The camera sees this far (player.tscn)
+const float SIGHT = 6000.0;
 
 
 void vertex() {
 	// Behind the land hangs a curtain (its normals point down): the bank of haze
 	// that a fog puts below the sky. On a clear day it is folded away
-	curtain = NORMAL.y < 0.0 ? 1.0 : 0.0;
-	if (curtain > 0.0 && fade > 0.999) {
-		VERTEX.y = middle.y - 2000.0;
+	curtain = 0.0;
+	if (NORMAL.y < 0.0) {
+		curtain = 1.0;
+		if (fade > 0.999) {
+			VERTEX.y = middle.y - 2000.0;
+		}
+		// From one end of a long mountain it would hang too far off at the other
+		vec2 off = VERTEX.xz - CAMERA_POSITION_WORLD.xz;
+		VERTEX.xz -= off * max(1.0 - 0.96 * SIGHT / max(length(off), 1.0), 0.0);
 	}
 	ground_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	ground_normal = mat3(MODEL_MATRIX) * NORMAL;
-	vec2 out_there = ground_pos.xz - middle.xz;
-	around = vec2(atan(out_there.y, out_there.x), atan(-out_there.y, -out_there.x) + PI);
+	vec2 from_middle = ground_pos.xz - middle.xz;
+	float along = clamp(dot(from_middle, line_along), -line_half, line_half);
+	out_there = vec3(from_middle.x - line_along.x * along, ground_pos.y - middle.y - line_rise * along, from_middle.y - line_along.y * along);
+	float beyond = dot(out_there.xz, line_along);
+	float aside = dot(out_there.xz, vec2(line_along.y, -line_along.x));
+	around = vec2(atan(beyond, max(abs(aside), 0.01)), along);
 }
 
 
@@ -216,8 +235,7 @@ void fragment() {
 		// Trees are drawn as they are seen from the mountain. Rows of them lie on
 		// the slope at equal steps of height; their size doubles now and then with
 		// the distance, so that they stay a few pixels high
-		vec3 from_middle = p - middle;
-		float away = length(from_middle.xz);
+		float away = length(out_there.xz);
 		float ragged = clamp(wood * 1.5 - 0.25 + 1.2 * (patches.r - 0.5), 0.0, 1.0);
 		// Close by, or on the first slopes below the rim, the pattern would show
 		// that it is flat. Real trees stand there, and between them there is little
@@ -229,8 +247,10 @@ void fragment() {
 		float seen = (1.0 - smoothstep(1230.0, 2770.0, far)) * (1.0 - open);
 		if (seen > 0.0) {
 			float reach = exp2(floor(log2(away) + 0.35 * (patches.g - 0.5)));
-			float turn = from_middle.x > 0.0 ? around.x : around.y - (from_middle.z < 0.0 ? TAU : 0.0);
-			vec3 tree = conifers(vec2(turn * floor(reach / 6.2), from_middle.y / away * reach / 6.4), ragged);
+			// (Along the mountain the trees stand as far apart as in the middle of
+			// such a step)
+			float tree_at = around.x * reach / 6.2 + around.y / 9.3;
+			vec3 tree = conifers(vec2(tree_at, out_there.y / away * reach / 6.4), ragged);
 			vec3 own_color = mix(vec3(0.075, 0.115, 0.085), vec3(0.15, 0.20, 0.125), tree.y) * (0.55 + 0.75 * tree.x);
 			float dusted = snow_on_trees * smoothstep(0.35, 0.9, tree.x + 0.5 * (tree.y - 0.5));
 			own_color = mix(own_color, vec3(0.70, 0.74, 0.78), dusted * 0.55);
@@ -266,14 +286,16 @@ void fragment() {
 	// In fog what is far off takes the colour of the haze, and where it stands
 	// above the horizon the sky comes through: the sky has never quite the colour
 	// of the haze, and a ridge must not show against it. What is near is left to
-	// the fog alone, like the terrain beside it.
+	// the fog alone, like the terrain beside it. On a clear day the same happens
+	// where the land ends, and where the camera sees no further.
 	// (The land is drawn after the sky, from the inside outwards, and hides what
 	// lies behind it: so there is only the sky to come through. Where next to
 	// nothing is left of it, it does not hide the clouds either)
 	float lost = (1.0 - fade) * smoothstep(200.0, 800.0, far);
-	float melted = max(smoothstep(melt_from, melt_at, length(p.xz - middle.xz)), lost);
+	lost = max(lost, smoothstep(melt_from, melt_at, length(out_there.xz)));
+	lost = max(lost, smoothstep(0.86 * SIGHT, 0.975 * SIGHT, far));
 	float above = 0.0;
-	if (fade < 1.0) {
+	if (lost > 0.0) {
 		above = smoothstep(-0.11, 0.0, (INV_VIEW_MATRIX * vec4(VERTEX / far, 0.0)).y);
 	}
 	ALPHA = 1.0 - above * lost;
@@ -284,9 +306,9 @@ void fragment() {
 	if (ALPHA < 0.05) {
 		discard;
 	}
-	ALBEDO = albedo * (1.0 - melted);
-	EMISSION = haze_color.rgb * melted;
+	ALBEDO = albedo * (1.0 - lost);
+	EMISSION = haze_color.rgb * lost;
 	NORMAL = normalize(mat3(VIEW_MATRIX) * normal);
 	ROUGHNESS = rough;
-	SPECULAR = shine * (1.0 - melted);
+	SPECULAR = shine * (1.0 - lost);
 }

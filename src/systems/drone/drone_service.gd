@@ -141,6 +141,8 @@ func _spawn_drone() -> void:
 	# Create drone camera
 	drone_camera = DroneCamera.new()
 	drone_camera.name = "DroneCamera"
+	# As far as the climber sees: the land round the mountain ends there
+	drone_camera.far = 6000.0
 	drone.add_child(drone_camera)
 	drone.drone_camera = drone_camera
 	ServiceLocator.register_service("DroneCamera", drone_camera)
